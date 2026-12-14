@@ -21,13 +21,13 @@ export func getRouteMeta(route) {
     const p = normalizePath(route)
     if p === "/install" {
         return {
-            title: "Install — upped",
+            title: "Install | upped",
             description: "Install upped with one-line curl or wget, attach via AI agent plugins, or compile from source for direct manual control."
         }
     }
     if p === "/playground" {
         return {
-            title: "Router Simulator — upped",
+            title: "Router Simulator | upped",
             description: "Interactive multi-agent model router and token quota simulator for Claude Code, Codex, Gemini CLI, Cursor, and OpenCode."
         }
     }
@@ -36,18 +36,18 @@ export func getRouteMeta(route) {
         for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
             if DOC_CHAPTERS[i].slug === slug {
                 return {
-                    title: DOC_CHAPTERS[i].title + " — upped Docs",
+                    title: DOC_CHAPTERS[i].title + " | upped Docs",
                     description: DOC_CHAPTERS[i].description
                 }
             }
         }
         return {
-            title: "Documentation — upped",
+            title: "Documentation | upped",
             description: "Reference documentation for ~/.upped canonical store, private-first GitHub sync, community extensions, model routing, built-in upcom P2P, and doctor & tune."
         }
     }
     return {
-        title: "upped — Portable AI Dev Extension Kit & Multi-Agent Router",
+        title: "upped | Portable AI Dev Extension Kit & Multi-Agent Router",
         description: "Collect skills, MCP server definitions, personal prompt memory, quota-aware multi-agent routing, and built-in upcom P2P agent communication in one canonical store."
     }
 }
