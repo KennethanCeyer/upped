@@ -1,0 +1,53 @@
+# Agent Integration Guide
+
+`upped` maps each AI coding agent's native configuration paths into a single canonical layout inside `~/.upped`. The table below lists the paths inspected by `upped scan`, updated by `upped apply`, and wired by `upped plug`.
+
+| Agent ID | Tool | Skills Directory | MCP Config File | Rules / Memory File |
+| --- | --- | --- | --- | --- |
+| `gemini` | Antigravity / Gemini | `~/.gemini/config/skills` | `~/.gemini/config/mcp_config.json` | `~/.gemini/GEMINI.md` |
+| `claude` | Claude Code | `~/.claude/skills` | `~/.claude.json` | `~/.claude/CLAUDE.md` |
+| `codex` | Codex CLI | `~/.codex/skills` | `~/.codex/mcp.json` | `~/.codex/AGENTS.md` |
+| `cursor` | Cursor | `~/.cursor/skills` | `~/.cursor/mcp.json` | `~/.cursor/rules/upped.mdc` |
+| `copilot` | GitHub Copilot | `~/.copilot/skills` | `~/.copilot/mcp-config.json` | `~/.copilot/copilot-instructions.md` |
+| `opencode` | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/opencode.json` | `~/.config/opencode/AGENTS.md` |
+
+## One-Line Plugin Attach
+
+Run `plug` to install both the bundled `upped` skill and the local `upped mcp` server entry into every detected agent.
+
+```bash
+upped plug
+```
+
+Existing MCP servers and unrelated keys inside each config file are preserved. To attach to one specific agent, pass its id, such as `upped plug claude`.
+
+Once attached, agents can call twelve local MCP tools over stdio:
+
+- `upped_scan`: Scan local agents and generalize skills and MCP servers
+- `upped_list`: List tracked skills, MCP servers, installed packs, and memory stats
+- `upped_apply`: Propagate tracked items to local agents with optional dry-run preview
+- `upped_sync`: Sync `~/.upped` to GitHub with private-tier safety checks
+- `upped_get`: Pull and install a public community extension pack
+- `upped_memory_save`: Save a personal prompt memory entry
+- `upped_memory_search`: Search stored memory entries
+- `upped_usage`: Summarize unified token usage across agents
+- `upped_doctor`: Run diagnostics and optional safe auto-fixes
+- `upped_tune`: Analyze token overhead and optionally apply optimizations
+- `upped_route`: Inspect routing priorities, token quotas, and execution modes
+- `upped_run`: Plan or run a routed prompt across configured agents
+
+## Portable Execution Mode Translation
+
+`upped run` maps unified mode flags to each agent's native immediate-invoke, approval, and sandboxing syntax:
+
+| Agent | Invoke Pattern | `--safe` | `--auto` | `--sandbox` | `--yolo` |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | `claude --model <m> ... -p <prompt>` | `--permission-mode default` | `--permission-mode acceptEdits` | `--permission-mode plan` | `--dangerously-skip-permissions` |
+| `codex` | `codex exec -m <m> ... <prompt>` | `--sandbox read-only` | `--full-auto` | `--sandbox workspace-write` | `--dangerously-bypass-approvals-and-sandbox` |
+| `gemini` | `gemini -m <m> ... -p <prompt>` | default | `--approval-mode auto_edit` | `--sandbox` | `--yolo` |
+| `copilot` | `copilot --model <m> ... -p <prompt>` | default | `--allow-all-tools` | `--deny-tool shell` | `--allow-all-tools --allow-all-paths` |
+| `opencode` | `opencode run -m <m> ... <prompt>` | default | `--auto` | `--readonly` | `--auto` |
+
+To point a route at a custom wrapper binary, pass `--bin <path>` to `upped route set <agent>` or set `UPPED_AGENT_BIN_<AGENT>` in your environment.
+
+To detach `upped` later without affecting other tools, run `upped unplug` or `upped unplug claude`.

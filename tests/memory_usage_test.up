@@ -1,0 +1,123 @@
+# Unit & integration tests for personal prompt memory and unified token usage tracking
+
+import os
+import file
+import path
+import process
+import term
+import shellQuote, uppedMemoryFile from paths
+import memAdd, memList, memFind, memRemove, memDeduplicate, memTotalTokens, memExportMarkdown, estimateTokens from memory
+import usageEstimateCost, usageRecord, usageSummarize, formatTokensShort, usageFormatDashboard from usage
+
+func makeMemUsageSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_mu_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home/.claude"))
+    file.mkdirAll(path.join(root, "home/.gemini"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    return root
+}
+
+test "personal prompt memory CRUD, search, dedup, tokens, and recovery" {
+    iso = makeMemUsageSandbox("mem")
+    assertEq(estimateTokens(""), 0)
+    assertGt(estimateTokens("Keep functions short and readable."), 5)
+
+    assertEq(memAdd("", "tag"), "")
+    id1 = memAdd("Prefer minimal CLI output without emoji", "style")
+    id2 = memAdd("Always run up lint and coverage checks", "quality")
+    id3 = memAdd("Prefer minimal CLI output without emoji", "dup")
+    assertEq(id1, "m1")
+    assertEq(id2, "m2")
+    assertEq(id3, "m3")
+
+    all = memList()
+    assertEq(len(all), 3)
+    assertGt(memTotalTokens(), 15)
+
+    hits1 = memFind("emoji")
+    assertEq(len(hits1), 2)
+    hits2 = memFind("quality")
+    assertEq(len(hits2), 1)
+    assertEq(hits2[0].id, "m2")
+    assertEq(len(memFind("")), 3)
+
+    removedDups = memDeduplicate()
+    assertEq(removedDups, 1)
+    assertEq(len(memList()), 2)
+
+    md = memExportMarkdown()
+    assertTrue(md.contains("<!-- upped:start -->"))
+    assertTrue(md.contains("[style]"))
+
+    assertTrue(memRemove("m1"))
+    assertFalse(memRemove("m999"))
+    assertFalse(memRemove(""))
+    assertEq(len(memList()), 1)
+
+    # Corrupt memory.json recovers cleanly
+    file.writeAll(uppedMemoryFile(), "not json")
+    assertEq(len(memList()), 0)
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "unified token usage recording, multi-agent log ingestion, cost estimation, and dashboard" {
+    iso = makeMemUsageSandbox("usage")
+    home = path.join(iso, "home")
+
+    # Empty dashboard
+    term.setColor(false)
+    emptySum = usageSummarize(30)
+    assertEq(emptySum.entries, 0)
+    assertTrue(usageFormatDashboard(emptySum, 30).contains("no usage records"))
+
+    # Cost tiers
+    cFlash = usageEstimateCost("gemini-3.5-flash", 1000000, 1000000)
+    cPro = usageEstimateCost("gemini-pro", 1000000, 1000000)
+    cOpus = usageEstimateCost("claude-opus-4", 1000000, 1000000)
+    cDef = usageEstimateCost("custom-local", 1000000, 1000000)
+    assertLt(cFlash, cPro)
+    assertLt(cPro, cOpus)
+    assertGt(cDef, 0.0)
+
+    # Invalid recordings rejected
+    assertFalse(usageRecord("", "m", 10, 10))
+    assertFalse(usageRecord("claude", "m", -1, 10))
+
+    # Record via upped ledger + drop external agent JSONL logs (with corrupt line + old record)
+    assertTrue(usageRecord("gemini", "gemini-3.5-flash", 12000, 4000))
+    assertTrue(usageRecord("codex", "gpt-5-codex", 30000, 10000))
+    file.writeAll(path.join(home, ".claude/usage.jsonl"),
+        "{\"ts\":0,\"agent\":\"claude\",\"model\":\"claude-sonnet-4\",\"input_tokens\":50000,\"output_tokens\":20000}\n" +
+        "{corrupt line\n" +
+        "{\"ts\":1000,\"agent\":\"claude\",\"model\":\"old-model\",\"input\":999,\"output\":1}\n"
+    )
+
+    sum30 = usageSummarize(30)
+    assertEq(sum30.entries, 3)
+    assertEq(sum30.inputTokens, 92000)
+    assertEq(sum30.outputTokens, 34000)
+    assertEq(sum30.totalTokens, 126000)
+    assertGt(sum30.estimatedCostUsd, 0.0)
+    assertEq(sum30.byAgent["claude"], 70000)
+    assertEq(sum30.byAgent["codex"], 40000)
+    assertEq(sum30.byAgent["gemini"], 16000)
+
+    assertEq(formatTokensShort(500), "500")
+    assertEq(formatTokensShort(12500), "12.5k")
+    assertEq(formatTokensShort(2500000), "2.50M")
+
+    dash = usageFormatDashboard(sum30, 30)
+    assertTrue(dash.contains("126.0k"))
+    assertTrue(dash.contains("claude"))
+    assertTrue(dash.contains("gemini-3.5-flash"))
+
+    # All-time includes old timestamped entry too
+    sumAll = usageSummarize(0)
+    assertEq(sumAll.entries, 4)
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}

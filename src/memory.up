@@ -1,0 +1,172 @@
+# Personal prompt memory store (add, list, find, remove, token footprint, export)
+
+import file
+import json
+import time
+import uppedMemoryFile from paths
+import storeInit from store
+import renderMemoryMarkdown from apply
+
+class MemoryItem {
+    id: str
+    tag: str
+    text: str
+    tokens: int
+    createdAt: int
+
+    func init(id: str, tag: str, text: str, tokens: int, createdAt: int) {
+        this.id = id
+        this.tag = tag
+        this.text = text
+        this.tokens = tokens
+        this.createdAt = createdAt
+    }
+}
+
+func estimateTokens(s: str) -> int {
+    n = len(s.trim())
+    if n == 0 { return 0 }
+    return (n + 3) // 4
+}
+
+func memLoadDoc() -> Json {
+    mp = uppedMemoryFile()
+    if !file.exists(mp) {
+        d = json.object()
+        d.setStr("schema", "upped-memory/v1")
+        d.set("items", json.array())
+        return d
+    }
+    doc = json.parse(file.readAll(mp))
+    if !doc.isValid() || doc.kind() != "object" || !doc.has("items") {
+        d = json.object()
+        d.setStr("schema", "upped-memory/v1")
+        d.set("items", json.array())
+        return d
+    }
+    return doc
+}
+
+func memSaveDoc(doc: Json) -> bool {
+    storeInit()
+    return file.writeAll(uppedMemoryFile(), doc.stringify() + "\n") >= 0
+}
+
+func memNextId(items: Json) -> str {
+    maxNum = 0
+    for i in range(items.len()) {
+        rawId = items.at(i).get("id").asStr()
+        if rawId.startsWith("m") && len(rawId) > 1 {
+            num = rawId.readN(1, len(rawId) - 1).toStr().toInt()
+            if num > maxNum { maxNum = num }
+        }
+    }
+    return "m" + str(maxNum + 1)
+}
+
+func memAdd(text: str, tag: str) -> str {
+    clean = text.trim()
+    if clean == "" { return "" }
+    doc = memLoadDoc()
+    items = doc.get("items")
+    id = memNextId(items)
+    it = json.object()
+    it.setStr("id", id)
+    it.setStr("tag", tag.trim())
+    it.setStr("text", clean)
+    it.setInt("tokens", estimateTokens(clean))
+    it.setInt("createdAt", time.nowSec())
+    items.push(it)
+    doc.set("items", items)
+    if !memSaveDoc(doc) { return "" }
+    return id
+}
+
+func memList() -> list<MemoryItem> {
+    out = list<MemoryItem>()
+    doc = memLoadDoc()
+    items = doc.get("items")
+    for i in range(items.len()) {
+        it = items.at(i)
+        out.push(MemoryItem(
+            it.get("id").asStr(),
+            it.get("tag").asStr(),
+            it.get("text").asStr(),
+            it.get("tokens").asInt(),
+            it.get("createdAt").asInt()
+        ))
+    }
+    return out
+}
+
+func memFind(query: str) -> list<MemoryItem> {
+    q = query.toLower().trim()
+    all = memList()
+    if q == "" { return all }
+    out = list<MemoryItem>()
+    for i in range(len(all)) {
+        it = all[i]
+        if it.text.toLower().contains(q) || it.tag.toLower().contains(q) || it.id.toLower() == q {
+            out.push(it)
+        }
+    }
+    return out
+}
+
+func memRemove(id: str) -> bool {
+    target = id.trim()
+    if target == "" { return false }
+    doc = memLoadDoc()
+    items = doc.get("items")
+    next = json.array()
+    found = false
+    for i in range(items.len()) {
+        it = items.at(i)
+        if it.get("id").asStr() == target {
+            found = true
+        } else {
+            next.push(it)
+        }
+    }
+    if !found { return false }
+    doc.set("items", next)
+    return memSaveDoc(doc)
+}
+
+func memDeduplicate() -> int {
+    doc = memLoadDoc()
+    items = doc.get("items")
+    seen = Map<str, int>()
+    next = json.array()
+    removed = 0
+    for i in range(items.len()) {
+        it = items.at(i)
+        key = it.get("text").asStr().toLower().trim()
+        if seen.has(key) {
+            removed += 1
+        } else {
+            seen[key] = 1
+            next.push(it)
+        }
+    }
+    if removed > 0 {
+        doc.set("items", next)
+        memSaveDoc(doc)
+    }
+    return removed
+}
+
+func memTotalTokens() -> int {
+    all = memList()
+    total = 0
+    for i in range(len(all)) {
+        t = all[i].tokens
+        if t <= 0 { t = estimateTokens(all[i].text) }
+        total += t
+    }
+    return total
+}
+
+func memExportMarkdown() -> str {
+    return renderMemoryMarkdown()
+}

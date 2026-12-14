@@ -1,0 +1,161 @@
+# Tests for doctor (--fix), tune (--apply), and one-line plug/unplug
+
+import os
+import file
+import path
+import json
+import process
+import term
+import shellQuote, uppedMcpDir, uppedManifestPath, uppedTuneFile from paths
+import storeInit, storeSaveSkill, storeSaveMcp, storeLoadManifest, storeSaveManifest from store
+import memAdd from memory
+import usageRecord from usage
+import doctorRun, doctorFormat, doctorCommandAvailable from doctor
+import tuneRun, tuneFormat from tune
+import plugAttach, plugDetach from plug
+
+func makeDtpSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_dtp_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home/.claude"))
+    file.mkdirAll(path.join(root, "home/.gemini/config"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    return root
+}
+
+test "doctor detects issues and --fix remediates store and raw secrets" {
+    iso = makeDtpSandbox("doc")
+    home = path.join(iso, "home")
+    term.setColor(false)
+
+    # Uninitialized store check
+    r0 = doctorRun(false)
+    assertLt(r0.score, 100)
+    assertTrue(doctorFormat(r0).contains("upped doctor"))
+
+    # Auto-fix initializes store
+    r1 = doctorRun(true)
+    assertGe(r1.fixedCount, 1)
+    assertTrue(file.exists(uppedManifestPath()))
+
+    # Plant broken agent JSON, missing MCP binary, oversized skill, raw secret in manifest MCP
+    file.writeAll(path.join(home, ".claude.json"), "{bad")
+    storeSaveMcp("broken-bin", "claude", "nonexistent_bin_xyz_999", list<str>(), list<str>(), list<str>(), false)
+
+    # Manually inject an unredacted secret into manifest to verify doctor catches and --fix redacts it
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    srv = mcps.get("broken-bin")
+    ev = json.object()
+    ev.setStr("API_TOKEN", "ghp_leakedsecret999")
+    srv.set("env", ev)
+    mcps.set("broken-bin", srv)
+    doc.set("mcp", mcps)
+    storeSaveManifest(doc)
+
+    # Large skill + embedded secret
+    big = "x".repeat(12500) + "\nkey = ghp_in_skill_12345\n"
+    storeSaveSkill("huge-skill", "gemini", big)
+
+    rBad = doctorRun(false)
+    outBad = doctorFormat(rBad)
+    assertLt(rBad.score, 60)
+    assertTrue(outBad.contains("invalid JSON"))
+    assertTrue(outBad.contains("command not found"))
+    assertTrue(outBad.contains("raw secret"))
+    assertTrue(outBad.contains("potential secret in skill"))
+
+    # Fix redacts MCP secret cleanly
+    rFix = doctorRun(true)
+    assertGe(rFix.fixedCount, 1)
+    fixedDoc = storeLoadManifest()
+    assertEq(fixedDoc.get("mcp").get("broken-bin").get("env").get("API_TOKEN").asStr(), "${API_TOKEN}")
+    assertTrue(doctorCommandAvailable("https://example.com/mcp"))
+    assertFalse(doctorCommandAvailable(""))
+
+    # Edge cases: corrupt manifest, oversized memory, and forced non-private GitHub warning
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "1")
+    for mi in range(20) {
+        memAdd("Long personal engineering memory guideline number " + str(mi) + " " + "detail ".repeat(60), "rule")
+    }
+    file.writeAll(uppedManifestPath(), "{corrupt")
+    rEdge = doctorRun(false)
+    edgeOut = doctorFormat(rEdge)
+    assertTrue(edgeOut.contains("corrupt upped.json"))
+    assertTrue(edgeOut.contains("prompt memory is"))
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "tune analyzes overhead and --apply marks excess MCP lazy and deduplicates memory" {
+    iso = makeDtpSandbox("tune")
+    term.setColor(false)
+    storeInit()
+
+    # Lean state first
+    tLean = tuneRun(false)
+    assertEq(len(tLean.recommendations), 0)
+    assertTrue(tuneFormat(tLean).contains("already lean"))
+
+    # Add 5 eager MCPs, oversized skill, duplicate memory, heavy model usage
+    for i in range(5) {
+        storeSaveMcp("srv-" + str(i), "claude", "sh", list<str>(), list<str>(), list<str>(), false)
+    }
+    storeSaveSkill("big-ref", "gemini", "word ".repeat(1200))
+    memAdd("Keep responses minimal", "style")
+    memAdd("Keep responses minimal", "style")
+    usageRecord("claude", "claude-opus-4", 80000, 20000)
+
+    tAna = tuneRun(false)
+    assertGe(len(tAna.recommendations), 4)
+    assertGt(tAna.estimatedSavings, 2000)
+    anaOut = tuneFormat(tAna)
+    assertTrue(anaOut.contains("mcp-lazy"))
+    assertTrue(anaOut.contains("skill-trim"))
+    assertTrue(anaOut.contains("memory-dedup"))
+    assertTrue(anaOut.contains("model-routing"))
+
+    tApp = tuneRun(true)
+    assertTrue(tApp.applied)
+    assertEq(tApp.lazyMarked, 2)
+    assertEq(tApp.memoryDeduped, 1)
+    assertTrue(file.exists(uppedTuneFile()))
+    assertTrue(tuneFormat(tApp).contains("applied"))
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "one-line plug and unplug attach upped skill and local MCP without clobbering existing servers" {
+    iso = makeDtpSandbox("plug")
+    home = path.join(iso, "home")
+    file.writeAll(path.join(home, ".claude.json"), """{"mcpServers":{"keep-me":{"command":"keep","args":[]}}}""")
+
+    rep = plugAttach("all")
+    assertEq(len(rep.agentsPlugged), 2)
+    assertTrue(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
+    assertTrue(file.exists(path.join(home, ".gemini/config/skills/upped/SKILL.md")))
+
+    clDoc = json.parse(file.readAll(path.join(home, ".claude.json")))
+    assertTrue(clDoc.get("mcpServers").has("keep-me"))
+    assertTrue(clDoc.get("mcpServers").has("upped"))
+    assertEq(clDoc.get("mcpServers").get("upped").get("args").at(0).asStr(), "mcp")
+
+    # Explicit target even if agent not yet present
+    repCur = plugAttach("cursor")
+    assertEq(len(repCur.agentsPlugged), 1)
+    assertTrue(file.exists(path.join(home, ".cursor/mcp.json")))
+
+    # Unplug preserves keep-me
+    det = plugDetach("claude")
+    assertEq(len(det), 1)
+    clAfter = json.parse(file.readAll(path.join(home, ".claude.json")))
+    assertTrue(clAfter.get("mcpServers").has("keep-me"))
+    assertFalse(clAfter.get("mcpServers").has("upped"))
+    assertFalse(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}

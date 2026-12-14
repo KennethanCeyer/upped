@@ -1,0 +1,171 @@
+# Context & token optimization engine (`upped tune [--apply]`)
+
+import file
+import path
+import json
+import time
+import term
+import uppedMcpDir, uppedTuneFile from paths
+import storeLoadManifest, storeSaveManifest, storeReadSkill from store
+import memList, memDeduplicate, memTotalTokens, estimateTokens from memory
+import usageSummarize from usage
+import uiHeader, uiSection, uiKv, uiOk, uiWarn, uiInfo from ui
+
+class TuneRecommendation {
+    category: str
+    savingsTokens: int
+    detail: str
+
+    func init(category: str, savingsTokens: int, detail: str) {
+        this.category = category
+        this.savingsTokens = savingsTokens
+        this.detail = detail
+    }
+}
+
+class TuneReport {
+    recommendations: list<TuneRecommendation>
+    estimatedSavings: int
+    applied: bool
+    lazyMarked: int
+    memoryDeduped: int
+
+    func init(applied: bool) {
+        this.recommendations = list<TuneRecommendation>()
+        this.estimatedSavings = 0
+        this.applied = applied
+        this.lazyMarked = 0
+        this.memoryDeduped = 0
+    }
+
+    func addRec(cat: str, savings: int, detail: str) {
+        this.recommendations.push(TuneRecommendation(cat, savings, detail))
+        this.estimatedSavings += savings
+    }
+}
+
+func tuneRun(doApply: bool) -> TuneReport {
+    rep = TuneReport(doApply)
+    doc = storeLoadManifest()
+
+    # 1. Analyze eager MCP servers (each eager MCP schema costs ~1200 context tokens per turn)
+    mcps = doc.get("mcp")
+    mks = mcps.keys()
+    mks.sort()
+    eagerNames = list<str>()
+    for i in range(len(mks)) {
+        mn = mks[i]
+        srv = mcps.get(mn)
+        isLazy = false
+        if srv.has("lazy") { isLazy = srv.get("lazy").asBool() }
+        if !isLazy { eagerNames.push(mn) }
+    }
+    if len(eagerNames) > 3 {
+        excess = len(eagerNames) - 3
+        saveTok = excess * 1200
+        rep.addRec("mcp-lazy", saveTok, str(len(eagerNames)) + " eager MCP servers; deferring " + str(excess) + " saves ~" + str(saveTok) + " tokens/session")
+        if doApply {
+            for i in range(3, len(eagerNames)) {
+                mn = eagerNames[i]
+                srv = mcps.get(mn)
+                srv.setBool("lazy", true)
+                mcps.set(mn, srv)
+                mp = path.join(uppedMcpDir(), mn + ".json")
+                file.writeAll(mp, srv.stringify() + "\n")
+                rep.lazyMarked += 1
+            }
+            doc.set("mcp", mcps)
+            storeSaveManifest(doc)
+        }
+    }
+
+    # 2. Analyze oversized skills
+    skills = doc.get("skills")
+    sks = skills.keys()
+    sks.sort()
+    for i in range(len(sks)) {
+        sn = sks[i]
+        body = storeReadSkill(sn)
+        toks = estimateTokens(body)
+        if toks > 1000 {
+            saveTok = toks - 600
+            rep.addRec("skill-trim", saveTok, "skill '" + sn + "' (~" + str(toks) + " tokens): move reference tables to external docs")
+        }
+    }
+
+    # 3. Analyze duplicate personal prompt memory
+    mems = memList()
+    seen = Map<str, int>()
+    dupCount = 0
+    dupToks = 0
+    for i in range(len(mems)) {
+        k = mems[i].text.toLower().trim()
+        if seen.has(k) {
+            dupCount += 1
+            dupToks += estimateTokens(mems[i].text)
+        } else {
+            seen[k] = 1
+        }
+    }
+    if dupCount > 0 {
+        rep.addRec("memory-dedup", dupToks, str(dupCount) + " duplicate memory item(s) (~" + str(dupToks) + " tokens)")
+        if doApply {
+            rep.memoryDeduped = memDeduplicate()
+        }
+    }
+
+    memTot = memTotalTokens()
+    if memTot > 1500 {
+        rep.addRec("memory-budget", memTot - 1000, "memory prompt block is ~" + str(memTot) + " tokens; keep core rules under 1000 tokens")
+    }
+
+    # 4. Model routing check from usage telemetry
+    us = usageSummarize(30)
+    if us.totalTokens > 0 {
+        heavyToks = 0
+        mkeys = us.byModel.keys()
+        for i in range(len(mkeys)) {
+            ml = mkeys[i].toLower()
+            if ml.contains("opus") || ml.contains("pro") || ml.contains("gpt-5") {
+                heavyToks += us.byModel[mkeys[i]]
+            }
+        }
+        if heavyToks * 100 // us.totalTokens >= 70 {
+            rep.addRec("model-routing", heavyToks // 4, "70%+ tokens on heavy models; route routine lookups to flash/mini tier")
+        }
+    }
+
+    if doApply {
+        prof = json.object()
+        prof.setStr("schema", "upped-tune/v1")
+        prof.setInt("appliedAt", time.nowSec())
+        prof.setInt("lazyMarked", rep.lazyMarked)
+        prof.setInt("memoryDeduped", rep.memoryDeduped)
+        prof.setInt("estimatedSavingsTokens", rep.estimatedSavings)
+        file.writeAll(uppedTuneFile(), prof.stringify() + "\n")
+    }
+    return rep
+}
+
+func tuneFormat(rep: TuneReport) -> str {
+    sb = StrBuf()
+    sub = "analyze"
+    if rep.applied { sub = "applied" }
+    sb.append(uiHeader("upped tune", sub) + "\n")
+    if len(rep.recommendations) == 0 {
+        sb.append("  " + uiOk("environment is already lean; no optimization needed") + "\n")
+        return sb.str()
+    }
+    for i in range(len(rep.recommendations)) {
+        r = rep.recommendations[i]
+        sb.append("  " + uiWarn("[" + r.category + "] " + r.detail) + "\n")
+    }
+    sb.append(uiSection("summary") + "\n")
+    sb.append(uiKv("est. savings", term.bold(term.green("~" + str(rep.estimatedSavings) + " tokens"))) + "\n")
+    if rep.applied {
+        sb.append("  " + uiOk("applied: " + str(rep.lazyMarked) + " mcp lazy, " + str(rep.memoryDeduped) + " memory deduped") + "\n")
+    } else {
+        sb.append("  " + uiInfo("run `upped tune --apply` to apply safe optimizations") + "\n")
+    }
+    return sb.str()
+}

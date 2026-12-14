@@ -1,0 +1,344 @@
+# Built-in local stdio JSON-RPC 2.0 MCP server (`upped mcp`)
+
+import io
+import json
+import term
+import storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames from store
+import scannerScanAll, scannerDetectAgents from scanner
+import applyToAgents from apply
+import syncPush, syncCheckPrivateTier from sync
+import extGet from extensions
+import memAdd, memFind, memList, memTotalTokens from memory
+import usageSummarize, usageFormatDashboard from usage
+import doctorRun, doctorFormat from doctor
+import tuneRun, tuneFormat from tune
+import routeLoadConfig, routeFormatTable, routeExecute from router
+
+func mcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
+    t = json.object()
+    t.setStr("name", name)
+    t.setStr("description", desc)
+    schema = json.object()
+    schema.setStr("type", "object")
+    schema.set("properties", props)
+    reqArr = json.array()
+    for i in range(len(required)) { reqArr.pushStr(required[i]) }
+    schema.set("required", reqArr)
+    t.set("inputSchema", schema)
+    return t
+}
+
+func mcpProp(ty: str, desc: str) -> Json {
+    p = json.object()
+    p.setStr("type", ty)
+    p.setStr("description", desc)
+    return p
+}
+
+func mcpBuildToolsList() -> Json {
+    tools = json.array()
+
+    pScan = json.object()
+    pScan.set("agent", mcpProp("string", "Optional agent id (gemini, claude, codex, cursor, copilot, opencode, or all)"))
+    tools.push(mcpMakeTool("upped_scan", "Scan local AI agents and generalize skills and MCP servers into ~/.upped", pScan, list<str>()))
+
+    tools.push(mcpMakeTool("upped_list", "List tracked skills, MCP servers, packs, memory count, and detected agents", json.object(), list<str>()))
+
+    pApply = json.object()
+    pApply.set("agent", mcpProp("string", "Target agent id or all"))
+    pApply.set("dryRun", mcpProp("boolean", "Preview changes without writing files"))
+    tools.push(mcpMakeTool("upped_apply", "Apply tracked skills, MCP servers, and memory to local agents", pApply, list<str>()))
+
+    pSync = json.object()
+    pSync.set("repo", mcpProp("string", "Optional GitHub repository name (default: upped-kit)"))
+    pSync.set("public", mcpProp("boolean", "Explicitly request a public repository"))
+    pSync.set("acceptPublic", mcpProp("boolean", "Explicit user consent if private repo is unavailable on account tier"))
+    pSync.set("message", mcpProp("string", "Optional commit message"))
+    tools.push(mcpMakeTool("upped_sync", "Sync canonical upped kit to GitHub with private-tier safety check", pSync, list<str>()))
+
+    pGet = json.object()
+    pGet.set("spec", mcpProp("string", "Public extension repo slug (owner/repo) or URL"))
+    tools.push(mcpMakeTool("upped_get", "Pull and install a public upped community extension", pGet, ["spec"]))
+
+    pMemSave = json.object()
+    pMemSave.set("text", mcpProp("string", "Personal prompt memory or engineering rule to remember"))
+    pMemSave.set("tag", mcpProp("string", "Optional category tag"))
+    tools.push(mcpMakeTool("upped_memory_save", "Save a personal prompt memory entry synced across agents", pMemSave, ["text"]))
+
+    pMemSearch = json.object()
+    pMemSearch.set("query", mcpProp("string", "Search substring across memory text and tags"))
+    tools.push(mcpMakeTool("upped_memory_search", "Search stored personal prompt memory entries", pMemSearch, list<str>()))
+
+    pUsage = json.object()
+    pUsage.set("days", mcpProp("integer", "Lookback window in days (0 = all time)"))
+    tools.push(mcpMakeTool("upped_usage", "Summarize unified token usage across local AI agents", pUsage, list<str>()))
+
+    pDoc = json.object()
+    pDoc.set("fix", mcpProp("boolean", "Automatically fix safe issues such as raw MCP secrets"))
+    tools.push(mcpMakeTool("upped_doctor", "Run health diagnostics on skills, MCPs, secrets, memory, and sync", pDoc, list<str>()))
+
+    pTune = json.object()
+    pTune.set("apply", mcpProp("boolean", "Apply safe context and token optimizations"))
+    tools.push(mcpMakeTool("upped_tune", "Analyze and optimize context token overhead across MCPs, skills, and memory", pTune, list<str>()))
+
+    tools.push(mcpMakeTool("upped_route", "Inspect agent routing priorities, token budgets, modes, and remaining quota", json.object(), list<str>()))
+
+    pRun = json.object()
+    pRun.set("prompt", mcpProp("string", "Prompt to route and execute"))
+    pRun.set("agent", mcpProp("string", "Optional explicit agent override"))
+    pRun.set("model", mcpProp("string", "Optional model override"))
+    pRun.set("mode", mcpProp("string", "Portable execution mode: safe, auto, sandbox, or yolo"))
+    pRun.set("dryRun", mcpProp("boolean", "Preview chosen route and native CLI flags without executing"))
+    tools.push(mcpMakeTool("upped_run", "Route and execute a prompt across configured agents by priority and token quota", pRun, ["prompt"]))
+
+    return tools
+}
+
+func mcpToolTextResult(text: str, isErr: bool) -> Json {
+    res = json.object()
+    content = json.array()
+    item = json.object()
+    item.setStr("type", "text")
+    item.setStr("text", text)
+    content.push(item)
+    res.set("content", content)
+    if isErr { res.setBool("isError", true) }
+    return res
+}
+
+func mcpDispatchTool(name: str, args: Json) -> Json {
+    term.setColor(false)
+    if name == "upped_scan" {
+        ag = ""
+        if args.has("agent") { ag = args.get("agent").asStr() }
+        rep = scannerScanAll(ag)
+        out = "Scanned " + str(len(rep.agentsDetected)) + " agent(s): " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s), " + str(rep.secretsRedacted) + " secret(s) redacted."
+        return mcpToolTextResult(out, false)
+    }
+    if name == "upped_list" {
+        skills = storeSkillNames()
+        mcps = storeMcpNames()
+        packs = storePackNames()
+        mems = memList()
+        agents = scannerDetectAgents()
+        out = "agents: " + agents.join(", ") + "\n" +
+            "skills (" + str(len(skills)) + "): " + skills.join(", ") + "\n" +
+            "mcp (" + str(len(mcps)) + "): " + mcps.join(", ") + "\n" +
+            "packs (" + str(len(packs)) + "): " + packs.join(", ") + "\n" +
+            "memory (" + str(len(mems)) + ", ~" + str(memTotalTokens()) + " tokens)"
+        return mcpToolTextResult(out, false)
+    }
+    if name == "upped_apply" {
+        ag = "all"
+        dry = false
+        if args.has("agent") && args.get("agent").asStr() != "" { ag = args.get("agent").asStr() }
+        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
+        rep = applyToAgents(ag, dry)
+        mode = "Applied"
+        if dry { mode = "Dry-run" }
+        out = mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)."
+        return mcpToolTextResult(out, false)
+    }
+    if name == "upped_sync" {
+        repo = ""
+        wantPub = false
+        accPub = false
+        msg = ""
+        if args.has("repo") { repo = args.get("repo").asStr() }
+        if args.has("public") { wantPub = args.get("public").asBool() }
+        if args.has("acceptPublic") { accPub = args.get("acceptPublic").asBool() }
+        if args.has("message") { msg = args.get("message").asStr() }
+        # Never block on stdin confirmation inside MCP stdio server: require explicit acceptPublic flag
+        tier = syncCheckPrivateTier()
+        if tier.ok && !tier.canPrivate && !accPub {
+            return mcpToolTextResult("CAUTION: Private repository is unavailable on this GitHub tier (" + tier.reason + "). Ask the user for explicit consent and re-call upped_sync with acceptPublic=true to create a PUBLIC repository.", true)
+        }
+        sr = syncPush(repo, wantPub, accPub, msg)
+        return mcpToolTextResult(sr.message, !sr.ok)
+    }
+    if name == "upped_get" {
+        spec = ""
+        if args.has("spec") { spec = args.get("spec").asStr() }
+        er = extGet(spec, true)
+        return mcpToolTextResult(er.message, !er.ok)
+    }
+    if name == "upped_memory_save" {
+        txt = ""
+        tag = ""
+        if args.has("text") { txt = args.get("text").asStr() }
+        if args.has("tag") { tag = args.get("tag").asStr() }
+        id = memAdd(txt, tag)
+        if id == "" { return mcpToolTextResult("memory text is required", true) }
+        return mcpToolTextResult("saved memory " + id, false)
+    }
+    if name == "upped_memory_search" {
+        q = ""
+        if args.has("query") { q = args.get("query").asStr() }
+        hits = memFind(q)
+        if len(hits) == 0 { return mcpToolTextResult("no matching memory entries", false) }
+        sb = StrBuf()
+        for i in range(len(hits)) {
+            h = hits[i]
+            tagS = ""
+            if h.tag != "" { tagS = " [" + h.tag + "]" }
+            sb.append(h.id + tagS + ": " + h.text + "\n")
+        }
+        return mcpToolTextResult(sb.str().trim(), false)
+    }
+    if name == "upped_usage" {
+        days = 30
+        if args.has("days") { days = args.get("days").asInt() }
+        sum = usageSummarize(days)
+        return mcpToolTextResult(usageFormatDashboard(sum, days).trim(), false)
+    }
+    if name == "upped_doctor" {
+        fix = false
+        if args.has("fix") { fix = args.get("fix").asBool() }
+        rep = doctorRun(fix)
+        return mcpToolTextResult(doctorFormat(rep).trim(), false)
+    }
+    if name == "upped_tune" {
+        doAp = false
+        if args.has("apply") { doAp = args.get("apply").asBool() }
+        rep = tuneRun(doAp)
+        return mcpToolTextResult(tuneFormat(rep).trim(), false)
+    }
+    if name == "upped_route" {
+        cfg = routeLoadConfig()
+        return mcpToolTextResult(routeFormatTable(cfg).trim(), false)
+    }
+    if name == "upped_run" {
+        pr = ""
+        ag = ""
+        mdl = ""
+        md = ""
+        dry = false
+        if args.has("prompt") { pr = args.get("prompt").asStr() }
+        if args.has("agent") { ag = args.get("agent").asStr() }
+        if args.has("model") { mdl = args.get("model").asStr() }
+        if args.has("mode") { md = args.get("mode").asStr() }
+        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
+        rr = routeExecute(pr, ag, mdl, md, list<str>(), dry)
+        if !rr.ok { return mcpToolTextResult(rr.message, true) }
+        if dry {
+            return mcpToolTextResult(rr.message + "\ncommand: " + rr.commandLine, false)
+        }
+        return mcpToolTextResult(rr.output + "\n[" + rr.message + "]", false)
+    }
+    return mcpToolTextResult("unknown tool: " + name, true)
+}
+
+func mcpAttachId(resp: Json, req: Json) {
+    if !req.has("id") { return }
+    idJ = req.get("id")
+    k = idJ.kind()
+    if k == "int" { resp.setInt("id", idJ.asInt()) }
+    else if k == "string" { resp.setStr("id", idJ.asStr()) }
+}
+
+func mcpMakeError(req: Json, code: int, msg: str) -> str {
+    resp = json.object()
+    resp.setStr("jsonrpc", "2.0")
+    mcpAttachId(resp, req)
+    err = json.object()
+    err.setInt("code", code)
+    err.setStr("message", msg)
+    resp.set("error", err)
+    return resp.stringify()
+}
+
+func mcpHandleRequest(raw: str) -> str {
+    t = raw.trim()
+    if t == "" { return "" }
+    req = json.parse(t)
+    if !req.isValid() || req.kind() != "object" {
+        emptyReq = json.object()
+        return mcpMakeError(emptyReq, -32700, "parse error")
+    }
+    method = ""
+    if req.has("method") { method = req.get("method").asStr() }
+
+    # Notifications have no id and expect no reply
+    if method.startsWith("notifications/") || !req.has("id") {
+        return ""
+    }
+
+    resp = json.object()
+    resp.setStr("jsonrpc", "2.0")
+    mcpAttachId(resp, req)
+
+    if method == "initialize" {
+        res = json.object()
+        res.setStr("protocolVersion", "2024-11-05")
+        caps = json.object()
+        caps.set("tools", json.object())
+        res.set("capabilities", caps)
+        info = json.object()
+        info.setStr("name", "upped")
+        info.setStr("version", "0.1.0")
+        res.set("serverInfo", info)
+        resp.set("result", res)
+        return resp.stringify()
+    }
+    if method == "ping" {
+        resp.set("result", json.object())
+        return resp.stringify()
+    }
+    if method == "tools/list" {
+        res = json.object()
+        res.set("tools", mcpBuildToolsList())
+        resp.set("result", res)
+        return resp.stringify()
+    }
+    if method == "tools/call" {
+        params = req.get("params")
+        tname = ""
+        targs = json.object()
+        if params.kind() == "object" {
+            if params.has("name") { tname = params.get("name").asStr() }
+            if params.has("arguments") && params.get("arguments").kind() == "object" {
+                targs = params.get("arguments")
+            }
+        }
+        resp.set("result", mcpDispatchTool(tname, targs))
+        return resp.stringify()
+    }
+    return mcpMakeError(req, -32601, "method not found: " + method)
+}
+
+func mcpServeStdio() -> int {
+    while true {
+        line = term.readLinePrompt("")
+        if term.eof() && line == "" { break }
+        t = line.trim()
+        if t == "" { continue }
+        # Support optional Content-Length framed messages transparently
+        if t.toLower().startsWith("content-length:") {
+            nStr = t.readN(15, len(t) - 15).toStr().trim()
+            clen = nStr.toInt()
+            # Consume blank header separator line
+            while true {
+                h = term.readLinePrompt("")
+                if h.trim() == "" || term.eof() { break }
+            }
+            sb = StrBuf()
+            for i in range(clen) {
+                b = io.read_byte()
+                if b < 0 { break }
+                sb.appendByte(byte(b))
+            }
+            reply = mcpHandleRequest(sb.str())
+            if reply != "" {
+                io.print("Content-Length: " + str(len(reply)) + "\r\n\r\n" + reply)
+                io.flush()
+            }
+            continue
+        }
+        reply = mcpHandleRequest(t)
+        if reply != "" {
+            io.print(reply + "\n")
+            io.flush()
+        }
+    }
+    return 0
+}

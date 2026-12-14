@@ -1,0 +1,236 @@
+# Multi-agent registry, auto-detection, and canonical skill/MCP scanner
+
+import file
+import path
+import json
+import upHomeDir from paths
+import storeInit, storeSaveSkill, storeSaveMcp, storeSetAgents from store
+
+class AgentSpec {
+    id: str
+    label: str
+    rootDir: str
+    skillsDir: str
+    mcpFile: str
+    mcpKey: str
+    rulesFile: str
+
+    func init(id: str, label: str, rootDir: str, skillsDir: str, mcpFile: str, mcpKey: str, rulesFile: str) {
+        this.id = id
+        this.label = label
+        this.rootDir = rootDir
+        this.skillsDir = skillsDir
+        this.mcpFile = mcpFile
+        this.mcpKey = mcpKey
+        this.rulesFile = rulesFile
+    }
+}
+
+class ScanReport {
+    agentsDetected: list<str>
+    skillsImported: int
+    mcpsImported: int
+    secretsRedacted: int
+    warnings: list<str>
+
+    func init() {
+        this.agentsDetected = list<str>()
+        this.skillsImported = 0
+        this.mcpsImported = 0
+        this.secretsRedacted = 0
+        this.warnings = list<str>()
+    }
+}
+
+func scannerAllAgents() -> list<AgentSpec> {
+    home = upHomeDir()
+    out = list<AgentSpec>()
+    out.push(AgentSpec(
+        "gemini",
+        "Antigravity / Gemini",
+        path.join(home, ".gemini"),
+        path.join(home, ".gemini/config/skills"),
+        path.join(home, ".gemini/config/mcp_config.json"),
+        "mcpServers",
+        path.join(home, ".gemini/GEMINI.md")
+    ))
+    out.push(AgentSpec(
+        "claude",
+        "Claude Code",
+        path.join(home, ".claude"),
+        path.join(home, ".claude/skills"),
+        path.join(home, ".claude.json"),
+        "mcpServers",
+        path.join(home, ".claude/CLAUDE.md")
+    ))
+    out.push(AgentSpec(
+        "codex",
+        "Codex CLI",
+        path.join(home, ".codex"),
+        path.join(home, ".codex/skills"),
+        path.join(home, ".codex/mcp.json"),
+        "mcpServers",
+        path.join(home, ".codex/AGENTS.md")
+    ))
+    out.push(AgentSpec(
+        "cursor",
+        "Cursor",
+        path.join(home, ".cursor"),
+        path.join(home, ".cursor/skills"),
+        path.join(home, ".cursor/mcp.json"),
+        "mcpServers",
+        path.join(home, ".cursor/rules/upped.mdc")
+    ))
+    out.push(AgentSpec(
+        "copilot",
+        "GitHub Copilot",
+        path.join(home, ".copilot"),
+        path.join(home, ".copilot/skills"),
+        path.join(home, ".copilot/mcp-config.json"),
+        "mcpServers",
+        path.join(home, ".copilot/copilot-instructions.md")
+    ))
+    out.push(AgentSpec(
+        "opencode",
+        "OpenCode",
+        path.join(home, ".config/opencode"),
+        path.join(home, ".config/opencode/skills"),
+        path.join(home, ".config/opencode/opencode.json"),
+        "mcp",
+        path.join(home, ".config/opencode/AGENTS.md")
+    ))
+    return out
+}
+
+func scannerFindAgent(agentId: str) -> AgentSpec? {
+    specs = scannerAllAgents()
+    q = agentId.toLower().trim()
+    for i in range(len(specs)) {
+        if specs[i].id == q {
+            return specs[i]
+        }
+    }
+    return nil
+}
+
+func scannerAgentPresent(spec: AgentSpec) -> bool {
+    if file.isDir(spec.rootDir) { return true }
+    if file.isDir(spec.skillsDir) { return true }
+    if file.exists(spec.mcpFile) { return true }
+    if file.exists(spec.rulesFile) { return true }
+    return false
+}
+
+func scannerDetectAgents() -> list<str> {
+    specs = scannerAllAgents()
+    out = list<str>()
+    for i in range(len(specs)) {
+        if scannerAgentPresent(specs[i]) {
+            out.push(specs[i].id)
+        }
+    }
+    return out
+}
+
+func scannerImportSkillsFromDir(skillsDir: str, source: str, rep: ScanReport) {
+    if !file.isDir(skillsDir) { return }
+    entries = file.listDir(skillsDir)
+    entries.sort()
+    for i in range(len(entries)) {
+        ent = entries[i]
+        if ent.startsWith(".") { continue }
+        full = path.join(skillsDir, ent)
+        if file.isDir(full) {
+            skillMd = path.join(full, "SKILL.md")
+            if file.exists(skillMd) {
+                content = file.readAll(skillMd)
+                if len(content.trim()) > 0 {
+                    if storeSaveSkill(ent, source, content) {
+                        rep.skillsImported += 1
+                    }
+                }
+            }
+        } else if ent.endsWith(".md") {
+            baseName = ent.readN(0, len(ent) - 3).toStr()
+            content = file.readAll(full)
+            if len(content.trim()) > 0 {
+                if storeSaveSkill(baseName, source, content) {
+                    rep.skillsImported += 1
+                }
+            }
+        }
+    }
+}
+
+func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanReport) {
+    if !file.exists(mcpFile) { return }
+    raw = file.readAll(mcpFile)
+    if raw.trim() == "" { return }
+    doc = json.parse(raw)
+    if !doc.isValid() || doc.kind() != "object" {
+        rep.warnings.push("invalid JSON in " + mcpFile)
+        return
+    }
+    if !doc.has(mcpKey) { return }
+    servers = doc.get(mcpKey)
+    if servers.kind() != "object" {
+        rep.warnings.push("expected object at " + mcpKey + " in " + mcpFile)
+        return
+    }
+    names = servers.keys()
+    names.sort()
+    for i in range(len(names)) {
+        sname = names[i]
+        if sname == "upped" { continue }
+        srv = servers.get(sname)
+        if srv.kind() != "object" { continue }
+        cmd = ""
+        if srv.has("command") { cmd = srv.get("command").asStr() }
+        if cmd == "" && srv.has("url") { cmd = srv.get("url").asStr() }
+        if cmd == "" { continue }
+
+        args = list<str>()
+        if srv.has("args") && srv.get("args").kind() == "array" {
+            aj = srv.get("args")
+            for k in range(aj.len()) {
+                args.push(aj.at(k).asStr())
+            }
+        }
+
+        envKeys = list<str>()
+        envVals = list<str>()
+        if srv.has("env") && srv.get("env").kind() == "object" {
+            ej = srv.get("env")
+            eks = ej.keys()
+            eks.sort()
+            for k in range(len(eks)) {
+                ek = eks[k]
+                envKeys.push(ek)
+                envVals.push(ej.get(ek).asStr())
+            }
+        }
+
+        lazy = false
+        if srv.has("lazy") { lazy = srv.get("lazy").asBool() }
+        redacted = storeSaveMcp(sname, source, cmd, args, envKeys, envVals, lazy)
+        rep.mcpsImported += 1
+        rep.secretsRedacted += redacted
+    }
+}
+
+func scannerScanAll(filterAgent: str) -> ScanReport {
+    storeInit()
+    rep = ScanReport()
+    specs = scannerAllAgents()
+    flt = filterAgent.toLower().trim()
+    for i in range(len(specs)) {
+        sp = specs[i]
+        if flt != "" && flt != "all" && sp.id != flt { continue }
+        if !scannerAgentPresent(sp) { continue }
+        rep.agentsDetected.push(sp.id)
+        scannerImportSkillsFromDir(sp.skillsDir, sp.id, rep)
+        scannerImportMcpFile(sp.mcpFile, sp.mcpKey, sp.id, rep)
+    }
+    storeSetAgents(rep.agentsDetected)
+    return rep
+}

@@ -1,0 +1,144 @@
+# One-line plugin attach (`upped plug [agent|all]`): installs upped skill + local MCP server into major agents
+
+import os
+import file
+import path
+import json
+import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
+
+class PlugReport {
+    agentsPlugged: list<str>
+    skillFiles: list<str>
+    mcpFiles: list<str>
+
+    func init() {
+        this.agentsPlugged = list<str>()
+        this.skillFiles = list<str>()
+        this.mcpFiles = list<str>()
+    }
+}
+
+func plugResolveBinary() -> str {
+    ov = os.env("UPPED_BIN")
+    if ov != "" { return ov }
+    return "upped"
+}
+
+func plugEmbeddedSkill() -> str {
+    return """---
+name: upped
+description: Manage AI dev extensions, skills, local MCP servers, personal prompt memory, GitHub sync, token usage tracking, health checks, and optimization through the upped CLI and local MCP server. Use whenever the user asks to sync, back up, reinstall, inspect, diagnose, or optimize their AI agent setup across machines or agents.
+---
+
+# upped — AI Dev Extension Kit
+
+Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, MCP servers, prompt memory, usage metrics, and environment sync across agents.
+
+## Commands & Tools
+
+- Scan local agents: `upped_scan` (`upped scan`)
+- List tracked bundle: `upped_list` (`upped ls`)
+- Sync to GitHub: `upped_sync` (`upped sync`) — private by default; requires explicit consent before creating a public repo when private is unavailable
+- Reinstall to agents: `upped_apply` (`upped apply`)
+- Pull public extension: `upped_get` (`upped get <owner/repo>`)
+- Personal prompt memory: `upped_memory_save`, `upped_memory_search` (`upped mem add`, `upped mem find`)
+- Token usage, health, optimization: `upped_usage`, `upped_doctor`, `upped_tune`
+- Priority and quota-based model routing: `upped_route`, `upped_run` (`upped route`, `upped run "<prompt>" --auto|--sandbox|--yolo`)
+"""
+}
+
+func plugOneAgent(spec: AgentSpec, binCmd: str, skillText: str, rep: PlugReport) {
+    # 1. Install bundled upped SKILL.md
+    sdir = path.join(spec.skillsDir, "upped")
+    file.mkdirAll(sdir)
+    sfile = path.join(sdir, "SKILL.md")
+    file.writeAll(sfile, skillText)
+    rep.skillFiles.push(sfile)
+
+    # 2. Register local upped MCP server without clobbering existing servers
+    root = json.object()
+    if file.exists(spec.mcpFile) {
+        parsed = json.parse(file.readAll(spec.mcpFile))
+        if parsed.isValid() && parsed.kind() == "object" {
+            root = parsed
+        }
+    }
+    servers = json.object()
+    if root.has(spec.mcpKey) && root.get(spec.mcpKey).kind() == "object" {
+        servers = root.get(spec.mcpKey)
+    }
+    entry = json.object()
+    entry.setStr("command", binCmd)
+    args = json.array()
+    args.pushStr("mcp")
+    entry.set("args", args)
+    servers.set("upped", entry)
+    root.set(spec.mcpKey, servers)
+    file.mkdirAll(path.dir(spec.mcpFile))
+    file.writeAll(spec.mcpFile, root.stringify() + "\n")
+    rep.mcpFiles.push(spec.mcpFile)
+    rep.agentsPlugged.push(spec.id)
+}
+
+func plugAttach(targetAgent: str) -> PlugReport {
+    rep = PlugReport()
+    binCmd = plugResolveBinary()
+    skillText = plugEmbeddedSkill()
+    specs = scannerAllAgents()
+    flt = targetAgent.toLower().trim()
+    explicitTarget = flt != "" && flt != "all"
+
+    for i in range(len(specs)) {
+        sp = specs[i]
+        if explicitTarget {
+            if sp.id == flt {
+                plugOneAgent(sp, binCmd, skillText, rep)
+            }
+        } else {
+            if scannerAgentPresent(sp) {
+                plugOneAgent(sp, binCmd, skillText, rep)
+            }
+        }
+    }
+    return rep
+}
+
+func plugDetach(targetAgent: str) -> list<str> {
+    removed = list<str>()
+    specs = scannerAllAgents()
+    flt = targetAgent.toLower().trim()
+    explicitTarget = flt != "" && flt != "all"
+
+    for i in range(len(specs)) {
+        sp = specs[i]
+        if explicitTarget && sp.id != flt { continue }
+        if !explicitTarget && !scannerAgentPresent(sp) { continue }
+
+        touched = false
+        sfile = path.join(path.join(sp.skillsDir, "upped"), "SKILL.md")
+        if file.exists(sfile) {
+            file.remove(sfile)
+            touched = true
+        }
+        if file.exists(sp.mcpFile) {
+            root = json.parse(file.readAll(sp.mcpFile))
+            if root.isValid() && root.has(sp.mcpKey) && root.get(sp.mcpKey).kind() == "object" {
+                servers = root.get(sp.mcpKey)
+                if servers.has("upped") {
+                    next = json.object()
+                    ks = servers.keys()
+                    for k in range(len(ks)) {
+                        if ks[k] != "upped" {
+                            next.set(ks[k], servers.get(ks[k]))
+                        }
+                    }
+                    root.set(sp.mcpKey, next)
+                    file.writeAll(sp.mcpFile, root.stringify() + "\n")
+                    touched = true
+                }
+            }
+        }
+        if touched { removed.push(sp.id) }
+    }
+    return removed
+}

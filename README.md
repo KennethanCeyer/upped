@@ -1,0 +1,247 @@
+<p align="center">
+  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="440" alt="upped logo" />
+  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="440" alt="upped logo" />
+</p>
+
+<p align="center">
+  AI dev extension kit bundling skills, a local MCP server, and a minimal CLI for portable agent setups.
+</p>
+
+`upped` collects skills, MCP server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup and maintenance for you.
+
+Switching computers or adding a new AI coding tool usually means copying skill files, re-entering MCP configurations, and repeating the same personal instructions by hand. `upped` tracks those pieces in one canonical directory, keeps them under Git version control, and restores them on another machine with a single command.
+
+![upped demo](./docs/assets/demo_dark.svg#gh-dark-mode-only)
+![upped demo](./docs/assets/demo_light.svg#gh-light-mode-only)
+
+## Installation
+
+Choose the setup path that matches how you work: install the `upped` binary first, attach it to your AI agents as a plugin, or wire every file and command by hand for direct control.
+
+### 1. Install `upped`
+
+![upped install demo](./docs/assets/install_dark.svg#gh-dark-mode-only)
+![upped install demo](./docs/assets/install_light.svg#gh-light-mode-only)
+
+Install `upped` in one command with `curl` (or `wget`). The script fetches `KennethanCeyer/upped`, compiles an optimized binary with `up`, and installs it to `~/.local/bin/upped`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh
+```
+
+With `wget`:
+
+```bash
+wget -qO- https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh
+```
+
+Then initialize `~/.upped` by scanning the AI agents already on your machine:
+
+```bash
+upped init
+```
+
+To install into a different directory or pin a branch or tag, pass `UPPED_INSTALL_DIR` or `UPPED_REF` (for example `curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | UPPED_INSTALL_DIR=/usr/local/bin UPPED_REF=v0.1.0 sh`).
+
+During `upped init`, any sensitive environment values such as API keys or access tokens are automatically replaced with `${VAR}` placeholders so raw credentials stay off remote repositories. Inspect what was collected with `upped ls`, or run `upped` with no arguments to open the interactive shell.
+
+### 2. Install via Agent Plugins
+
+Attach the bundled `upped` skill and local MCP server (`upped mcp`) so your AI coding agents can scan, sync, route, save memory, and run diagnostics on your behalf.
+
+To register `upped` across every detected agent in one line without overwriting existing MCP servers, run `plug`.
+
+```bash
+upped plug
+```
+
+You can also install into a specific agent through `upped plug <agent>` or through each agent's own plugin and MCP commands:
+
+```bash
+# Claude Code (bundled plugin manifest or MCP CLI)
+claude plugin install ./plugins/claude-plugin.json
+claude mcp add upped -- upped mcp
+
+# Antigravity / Gemini
+gemini mcp add upped upped mcp
+upped plug gemini
+
+# Codex CLI
+codex mcp add upped -- upped mcp
+upped plug codex
+
+# Cursor, GitHub Copilot, and OpenCode
+upped plug cursor
+upped plug copilot
+upped plug opencode
+```
+
+To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twelve MCP tools exposed to agents.
+
+### 3. Manual Installation and Direct Control
+
+If you prefer to build from source and manage every configuration file explicitly without `upped plug`, clone the repository, compile `upped`, copy the skill file, and register the local MCP entry yourself using [plugins/mcp-entry.json](./plugins/mcp-entry.json).
+
+First, build the binary and copy the skill into your agent's skills directory (for example Claude Code or Gemini):
+
+```bash
+git clone https://github.com/KennethanCeyer/upped.git
+cd upped
+up build -O2 -o ~/.local/bin/upped src/main.up
+mkdir -p ~/.claude/skills/upped
+cp skills/upped/SKILL.md ~/.claude/skills/upped/SKILL.md
+```
+
+Next, add the `upped` entry under `mcpServers` in your agent's MCP config file (`~/.claude.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/mcp.json`, `~/.cursor/mcp.json`, `~/.copilot/mcp-config.json`, or `~/.config/opencode/opencode.json`):
+
+```json
+{
+  "mcpServers": {
+    "upped": {
+      "command": "upped",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+From there, control every step directly through the CLI or interactive shell, including custom store locations via `UPPED_HOME` and dry-run previews before writing any file:
+
+```bash
+export UPPED_HOME="$HOME/.upped"
+upped scan
+upped ls
+upped apply --dry-run
+upped apply
+```
+
+Every subsequent workflow below works the same way whether triggered by an agent plugin or invoked directly in your terminal.
+
+## Syncing to GitHub and Restoring Elsewhere
+
+To back up your kit to GitHub, run one command.
+
+```bash
+upped sync
+```
+
+When a new repository needs to be created, `upped` checks whether your GitHub account tier supports private repositories. If private repositories are available, `upped` creates a private repository by default, and you can pass `--public` if you intentionally want a public one. If your account tier does not allow private repositories, `upped` defaults to public, prints a clear caution notice, and asks for your explicit consent before creating anything.
+
+Setting up a second computer takes one line.
+
+```bash
+upped pull yourname/upped-kit
+```
+
+This pulls your repository into `~/.upped` and applies your skills, MCP servers, and personal memory across every detected agent on the new machine, including Claude Code, Antigravity, Gemini, Codex, Cursor, Copilot, and OpenCode. Existing unrelated servers and manual rules files remain untouched.
+
+Before making large changes, save a version tag so you can return to a known working setup at any time.
+
+```bash
+upped tag v1.0.0
+upped history
+upped rollback v1.0.0
+```
+
+Keeping tagged snapshots lets you test new skills or MCP servers without risking your daily setup.
+
+## Pulling Public Community Extensions
+
+When someone publishes a public `upped` extension repository on GitHub, install it in one line using the repository slug.
+
+```bash
+upped get owner/repo
+```
+
+Pin a specific release or branch by adding `@tag`, such as `upped get owner/repo@v1.0.0`. The extension's skills and MCP definitions are imported, secret fields are parameterized, and local agents are updated automatically. Remove an installed pack just as quickly.
+
+```bash
+upped rm owner/repo
+```
+
+If you want to publish your own extension pack for others to pull, see the [Extension Guide](./docs/EXTENSIONS.md).
+
+## Routing Prompts by Priority and Token Quota
+
+When you use multiple AI coding agents with separate token limits, `upped` can route prompts automatically in priority order. It drains your highest-priority agent until its token budget for the rolling window is exhausted, then spills over to the next configured agent automatically. If the active agent fails or hits a rate limit, `upped` falls back to the next eligible route.
+
+```bash
+upped route
+upped route set claude --priority 1 --budget 500000 --model claude-sonnet-4 --mode auto
+upped route set codex --priority 2 --budget 500000 --model gpt-5-codex --mode sandbox
+upped route set gemini --priority 3 --budget 0 --model gemini-3.5-flash --mode auto
+```
+
+Because each agent CLI uses different flags for immediate execution, auto-approval, and seatbelt sandboxing, `upped run` provides four portable execution modes and translates them automatically to the chosen agent's native arguments: `--safe` for conservative or read-only approval, `--auto` for automatic edits, `--sandbox` for restricted seatbelt execution, and `--yolo` for full non-interactive bypass. See the full flag table in the [Agent Integration Guide](./docs/AGENTS.md#portable-execution-mode-translation).
+
+```bash
+upped run "fix failing tests in src/" --auto
+upped run "review recent diff" --sandbox
+upped run "refactor auth module" --auto --dry-run
+upped run "inspect logs" --auto -- --max-turns 5
+```
+
+Any flags placed after `--` are passed through directly to the underlying agent binary, and reusable per-agent flags can be saved once with `upped route set <agent> --arg <flag>`.
+
+## Managing Prompt Memory and Token Usage
+
+Personal rules that you repeat across sessions can be stored once and synced to every agent's instructions file.
+
+```bash
+upped mem add "Always run tests and lint before committing" --tag workflow
+upped mem ls
+upped mem find lint
+upped apply
+```
+
+`upped` writes memory entries strictly between `<!-- upped:start -->` and `<!-- upped:end -->` markers so any handwritten instructions outside that block stay intact.
+
+To see how many tokens your agents consume over time, check the unified usage dashboard.
+
+```bash
+upped usage
+upped usage 7
+upped usage add claude claude-sonnet-4 12000 4000
+```
+
+The dashboard aggregates usage records across agents and displays totals, estimated cost, and visual breakdowns by agent and by model.
+
+## Diagnostics and Optimization
+
+When an agent setup feels slow or broken, run `doctor` and `tune` to inspect and clean up your configuration.
+
+```bash
+upped doctor
+upped doctor --fix
+```
+
+`doctor` checks manifest validity, malformed agent JSON files, missing MCP binaries, exposed secret keys, oversized skills, memory size, and GitHub authentication status, then reports a health score with concrete fixes. Adding `--fix` automatically repairs safe issues such as uninitialized stores and unredacted MCP environment secrets.
+
+To trim unnecessary context overhead, run `tune`.
+
+```bash
+upped tune
+upped tune --apply
+```
+
+`tune` estimates token savings from deferring excess eager MCP servers, trimming large skills, removing duplicate memory items, and balancing heavy model usage. Passing `--apply` marks excess MCP servers as lazy, deduplicates memory entries, and writes the optimized profile.
+
+## Security and Limitations
+
+> [!WARNING]
+> **No guarantee on agent execution or heuristic secret redaction.** AI coding agents invoked through `upped run` or connected via `upped mcp` can make mistakes, execute unintended shell commands, or modify and delete files. Always review changes and isolate high-risk workflows.
+
+Keep the following operational boundaries in mind when running `upped`:
+
+- **Autonomous execution modes:** Flags such as `--auto` and `--yolo` forward permissive approval modes to third-party agent CLIs. Confirm the target command with `--dry-run` first, and prefer `--safe` or `--sandbox` for unfamiliar repositories.
+- **Best-effort secret redaction:** `upped init`, `upped scan`, and `upped doctor` replace common token and credential patterns with `${VAR}` placeholders, but pattern-based scanning cannot guarantee catching every secret format. Always review `git diff` inside `~/.upped` before running `upped sync`, especially when syncing to a public repository.
+- **Third-party extension packs:** Running `upped get owner/repo` imports skills and MCP server definitions from an external repository that may run arbitrary local commands once applied. Inspect any community repository before installing it.
+- **Environment responsibility and liability:** Security depends on your local machine permissions, GitHub visibility settings, and underlying agent versions. `upped` is built on the experimental `up` toolchain and is provided as-is without warranty or liability for unintended agent actions, data loss, or credential exposure.
+
+## Further Reading
+
+Browse the full command list in the [Command Reference](./docs/COMMANDS.md), check supported agent paths and MCP tools in the [Agent Integration Guide](./docs/AGENTS.md), or learn how to package a shareable pack in the [Extension Guide](./docs/EXTENSIONS.md).
+
+## License
+
+Released under the [Apache License 2.0](LICENSE).

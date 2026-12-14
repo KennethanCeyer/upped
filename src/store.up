@@ -1,0 +1,288 @@
+# Canonical ~/.upped manifest and asset store
+
+import file
+import path
+import json
+import crypto
+import time
+import uppedRoot, uppedManifestPath, uppedSkillsDir, uppedMcpDir, uppedMemoryFile, uppedPacksDir, uppedEnsureDirs, sanitizeName from paths
+import parameterizeEnv from secrets
+
+func storeDefaultManifest() -> Json {
+    doc = json.object()
+    doc.setStr("schema", "upped/v1")
+    doc.setStr("version", "0.1.0")
+    doc.setStr("repo", "")
+    doc.setStr("visibility", "private")
+    doc.set("skills", json.object())
+    doc.set("mcp", json.object())
+    doc.set("packs", json.object())
+    doc.set("agents", json.array())
+    return doc
+}
+
+func storeInit() -> bool {
+    if !uppedEnsureDirs() { return false }
+    mp = uppedManifestPath()
+    if !file.exists(mp) {
+        doc = storeDefaultManifest()
+        file.writeAll(mp, doc.stringify() + "\n")
+    }
+    memP = uppedMemoryFile()
+    if !file.exists(memP) {
+        mdoc = json.object()
+        mdoc.setStr("schema", "upped-memory/v1")
+        mdoc.set("items", json.array())
+        file.writeAll(memP, mdoc.stringify() + "\n")
+    }
+    return true
+}
+
+func storeLoadManifest() -> Json {
+    mp = uppedManifestPath()
+    if !file.exists(mp) {
+        return storeDefaultManifest()
+    }
+    raw = file.readAll(mp)
+    doc = json.parse(raw)
+    if !doc.isValid() || doc.kind() != "object" {
+        return storeDefaultManifest()
+    }
+    if !doc.has("skills") || doc.get("skills").kind() != "object" {
+        doc.set("skills", json.object())
+    }
+    if !doc.has("mcp") || doc.get("mcp").kind() != "object" {
+        doc.set("mcp", json.object())
+    }
+    if !doc.has("packs") || doc.get("packs").kind() != "object" {
+        doc.set("packs", json.object())
+    }
+    if !doc.has("agents") || doc.get("agents").kind() != "array" {
+        doc.set("agents", json.array())
+    }
+    return doc
+}
+
+func storeSaveManifest(doc: Json) -> bool {
+    uppedEnsureDirs()
+    n = file.writeAll(uppedManifestPath(), doc.stringify() + "\n")
+    return n >= 0
+}
+
+func extractSkillDescription(content: str) -> str {
+    lines = content.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln.startsWith("description:") {
+            rest = ln.readN(12, len(ln) - 12).toStr().trim()
+            if rest == "" || rest == ">" || rest == ">-" || rest == "|" || rest == "|-" {
+                if i + 1 < len(lines) {
+                    nxt = lines[i + 1].trim()
+                    if nxt != "" && nxt != "---" { return nxt }
+                }
+                continue
+            }
+            if len(rest) >= 2 && rest.startsWith("\"") && rest.endsWith("\"") {
+                return rest.readN(1, len(rest) - 2).toStr()
+            }
+            return rest
+        }
+    }
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln.startsWith("# ") {
+            return ln.readN(2, len(ln) - 2).toStr().trim()
+        }
+    }
+    return "Custom skill"
+}
+
+func storeSaveSkill(rawName: str, source: str, content: str) -> bool {
+    storeInit()
+    name = sanitizeName(rawName)
+    sdir = path.join(uppedSkillsDir(), name)
+    file.mkdirAll(sdir)
+    sp = path.join(sdir, "SKILL.md")
+    if file.writeAll(sp, content) < 0 { return false }
+
+    doc = storeLoadManifest()
+    skills = doc.get("skills")
+    entry = json.object()
+    entry.setStr("source", source)
+    entry.setStr("description", extractSkillDescription(content))
+    entry.setStr("path", "skills/" + name + "/SKILL.md")
+    entry.setStr("hash", crypto.sha256(content))
+    entry.setInt("bytes", len(content))
+    skills.set(name, entry)
+    doc.set("skills", skills)
+    return storeSaveManifest(doc)
+}
+
+func storeReadSkill(rawName: str) -> str {
+    name = sanitizeName(rawName)
+    sp = path.join(path.join(uppedSkillsDir(), name), "SKILL.md")
+    if !file.exists(sp) { return "" }
+    return file.readAll(sp)
+}
+
+func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys: list<str>, envVals: list<str>, lazy: bool) -> int {
+    storeInit()
+    name = sanitizeName(rawName)
+    redactedCount = 0
+
+    entry = json.object()
+    entry.setStr("name", name)
+    entry.setStr("source", source)
+    entry.setStr("command", cmd)
+    argsJ = json.array()
+    for i in range(len(args)) {
+        argsJ.pushStr(args[i])
+    }
+    entry.set("args", argsJ)
+
+    envJ = json.object()
+    for i in range(len(envKeys)) {
+        k = envKeys[i]
+        v = envVals[i]
+        safeV = parameterizeEnv(k, v)
+        if safeV != v { redactedCount += 1 }
+        envJ.setStr(k, safeV)
+    }
+    entry.set("env", envJ)
+    entry.setBool("lazy", lazy)
+    entry.setInt("updatedAt", time.nowSec())
+
+    mp = path.join(uppedMcpDir(), name + ".json")
+    file.writeAll(mp, entry.stringify() + "\n")
+
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    mcps.set(name, entry)
+    doc.set("mcp", mcps)
+    storeSaveManifest(doc)
+    return redactedCount
+}
+
+func storeSetAgents(agents: list<str>) -> bool {
+    doc = storeLoadManifest()
+    arr = json.array()
+    for i in range(len(agents)) {
+        arr.pushStr(agents[i])
+    }
+    doc.set("agents", arr)
+    return storeSaveManifest(doc)
+}
+
+func storeSetRepo(repo: str, visibility: str) -> bool {
+    doc = storeLoadManifest()
+    doc.setStr("repo", repo)
+    if visibility != "" {
+        doc.setStr("visibility", visibility)
+    }
+    return storeSaveManifest(doc)
+}
+
+func storeRemoveSkill(rawName: str) -> bool {
+    name = sanitizeName(rawName)
+    doc = storeLoadManifest()
+    skills = doc.get("skills")
+    if !skills.has(name) { return false }
+    newSkills = json.object()
+    ks = skills.keys()
+    for i in range(len(ks)) {
+        if ks[i] != name {
+            newSkills.set(ks[i], skills.get(ks[i]))
+        }
+    }
+    doc.set("skills", newSkills)
+    sp = path.join(path.join(uppedSkillsDir(), name), "SKILL.md")
+    if file.exists(sp) { file.remove(sp) }
+    return storeSaveManifest(doc)
+}
+
+func storeRemoveMcp(rawName: str) -> bool {
+    name = sanitizeName(rawName)
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    if !mcps.has(name) { return false }
+    newMcps = json.object()
+    ks = mcps.keys()
+    for i in range(len(ks)) {
+        if ks[i] != name {
+            newMcps.set(ks[i], mcps.get(ks[i]))
+        }
+    }
+    doc.set("mcp", newMcps)
+    mp = path.join(uppedMcpDir(), name + ".json")
+    if file.exists(mp) { file.remove(mp) }
+    return storeSaveManifest(doc)
+}
+
+func storeRecordPack(packId: str, url: str, skillNames: list<str>, mcpNames: list<str>) -> bool {
+    doc = storeLoadManifest()
+    packs = doc.get("packs")
+    p = json.object()
+    p.setStr("id", packId)
+    p.setStr("url", url)
+    p.setInt("installedAt", time.nowSec())
+    sj = json.array()
+    for i in range(len(skillNames)) { sj.pushStr(skillNames[i]) }
+    mj = json.array()
+    for i in range(len(mcpNames)) { mj.pushStr(mcpNames[i]) }
+    p.set("skills", sj)
+    p.set("mcp", mj)
+    packs.set(packId, p)
+    doc.set("packs", packs)
+    return storeSaveManifest(doc)
+}
+
+func storeRemovePack(packId: str) -> bool {
+    doc = storeLoadManifest()
+    packs = doc.get("packs")
+    if !packs.has(packId) { return false }
+    p = packs.get(packId)
+    pskills = p.get("skills")
+    for i in range(pskills.len()) {
+        storeRemoveSkill(pskills.at(i).asStr())
+    }
+    pmcps = p.get("mcp")
+    for i in range(pmcps.len()) {
+        storeRemoveMcp(pmcps.at(i).asStr())
+    }
+    doc2 = storeLoadManifest()
+    packs2 = doc2.get("packs")
+    newPacks = json.object()
+    ks = packs2.keys()
+    for i in range(len(ks)) {
+        if ks[i] != packId {
+            newPacks.set(ks[i], packs2.get(ks[i]))
+        }
+    }
+    doc2.set("packs", newPacks)
+    return storeSaveManifest(doc2)
+}
+
+func storeSkillNames() -> list<str> {
+    doc = storeLoadManifest()
+    ks = doc.get("skills").keys()
+    ks.sort()
+    return ks
+}
+
+func storeMcpNames() -> list<str> {
+    doc = storeLoadManifest()
+    ks = doc.get("mcp").keys()
+    ks.sort()
+    return ks
+}
+
+func storePackNames() -> list<str> {
+    doc = storeLoadManifest()
+    ks = doc.get("packs").keys()
+    ks.sort()
+    return ks
+}
+
+func storePackDir(packId: str) -> str {
+    return path.join(uppedPacksDir(), sanitizeName(packId))
+}

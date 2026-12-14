@@ -1,0 +1,104 @@
+# Portable path & environment helpers for upped (supports UPPED_HOME / HOME isolation for tests)
+
+import os
+import file
+import path
+
+func upHomeDir() -> str {
+    h = os.env("HOME")
+    if h == "" { h = file.tempDir() }
+    return h
+}
+
+func uppedRoot() -> str {
+    ov = os.env("UPPED_HOME")
+    if ov != "" { return ov }
+    return path.join(upHomeDir(), ".upped")
+}
+
+func uppedManifestPath() -> str {
+    return path.join(uppedRoot(), "upped.json")
+}
+
+func uppedSkillsDir() -> str {
+    return path.join(uppedRoot(), "skills")
+}
+
+func uppedMcpDir() -> str {
+    return path.join(uppedRoot(), "mcp")
+}
+
+func uppedMemoryDir() -> str {
+    return path.join(uppedRoot(), "memory")
+}
+
+func uppedMemoryFile() -> str {
+    return path.join(uppedMemoryDir(), "memory.json")
+}
+
+func uppedPacksDir() -> str {
+    return path.join(uppedRoot(), "packs")
+}
+
+func uppedUsageFile() -> str {
+    return path.join(uppedRoot(), "usage.jsonl")
+}
+
+func uppedHistoryFile() -> str {
+    return path.join(uppedRoot(), "shell_history")
+}
+
+func uppedTuneFile() -> str {
+    return path.join(uppedRoot(), "tune.json")
+}
+
+func uppedRouterFile() -> str {
+    return path.join(uppedRoot(), "router.json")
+}
+
+func uppedEnsureDirs() -> bool {
+    root = uppedRoot()
+    ok1 = file.mkdirAll(root)
+    ok2 = file.mkdirAll(uppedSkillsDir())
+    ok3 = file.mkdirAll(uppedMcpDir())
+    ok4 = file.mkdirAll(uppedMemoryDir())
+    ok5 = file.mkdirAll(uppedPacksDir())
+    return ok1 && ok2 && ok3 && ok4 && ok5
+}
+
+func shellQuote(s: str) -> str {
+    sb = StrBuf()
+    sb.append("'")
+    n = len(s)
+    for i in range(n) {
+        b = s.byteAt(i)
+        if b == 39 {
+            sb.append("'\\''")
+        } else {
+            sb.appendByte(byte(b))
+        }
+    }
+    sb.append("'")
+    return sb.str()
+}
+
+func sanitizeName(raw: str) -> str {
+    sb = StrBuf()
+    n = len(raw)
+    for i in range(n) {
+        b = raw.byteAt(i)
+        isLow = b >= 97 && b <= 122
+        isUp = b >= 65 && b <= 90
+        isDig = b >= 48 && b <= 57
+        isOk = isLow || isUp || isDig || b == 45 || b == 95 || b == 46
+        if isOk {
+            if isUp { sb.appendByte(byte(b + 32)) }
+            else { sb.appendByte(byte(b)) }
+        } else {
+            sb.appendByte(byte(45))
+        }
+    }
+    out = sb.str().trim()
+    if out == "" { return "unnamed" }
+    return out
+}

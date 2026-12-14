@@ -1,0 +1,409 @@
+# GitHub sync (gh + git), private-tier check with public caution & explicit consent, and git versioning
+
+import os
+import file
+import path
+import json
+import process
+import term
+import uppedRoot, uppedSkillsDir, uppedMcpDir, shellQuote from paths
+import scanTextForSecrets from secrets
+import storeInit, storeLoadManifest, storeSetRepo from store
+import applyToAgents from apply
+import uiCaution from ui
+
+class TierInfo {
+    ok: bool
+    login: str
+    planName: str
+    canPrivate: bool
+    reason: str
+
+    func init() {
+        this.ok = false
+        this.login = ""
+        this.planName = ""
+        this.canPrivate = false
+        this.reason = ""
+    }
+}
+
+class SyncResult {
+    ok: bool
+    repo: str
+    visibility: str
+    cautionShown: bool
+    message: str
+
+    func init(ok: bool, msg: str) {
+        this.ok = ok
+        this.repo = ""
+        this.visibility = ""
+        this.cautionShown = false
+        this.message = msg
+    }
+}
+
+func syncGhBin() -> str {
+    b = os.env("UPPED_GH_BIN")
+    if b != "" { return b }
+    return "gh"
+}
+
+func syncGitBin() -> str {
+    b = os.env("UPPED_GIT_BIN")
+    if b != "" { return b }
+    return "git"
+}
+
+func syncEnsureGitRepo() -> bool {
+    storeInit()
+    root = uppedRoot()
+    git = syncGitBin()
+    gitDir = path.join(root, ".git")
+    if !file.isDir(gitDir) {
+        rc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " init -q >/dev/null 2>&1")
+        if rc != 0 { return false }
+        # Set safe local fallback identity if user has none configured
+        un = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " config user.name 2>/dev/null").trim()
+        if un == "" {
+            process.exec(shellQuote(git) + " -C " + shellQuote(root) + " config user.name 'upped' >/dev/null 2>&1")
+        }
+        ue = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " config user.email 'upped@local' >/dev/null 2>&1")
+        if ue == "" {
+            # Check existing email first
+            em = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " config user.email 2>/dev/null").trim()
+            if em == "" {
+                process.exec(shellQuote(git) + " -C " + shellQuote(root) + " config user.email 'upped@local' >/dev/null 2>&1")
+            }
+        }
+    }
+    ig = path.join(root, ".gitignore")
+    if !file.exists(ig) {
+        file.writeAll(ig, "shell_history\nusage.jsonl\n.tmp/\n")
+    }
+    return true
+}
+
+func syncScanStoreSecrets() -> list<str> {
+    out = list<str>()
+    mdir = uppedMcpDir()
+    if file.isDir(mdir) {
+        entries = file.listDir(mdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            f = path.join(mdir, entries[i])
+            if !file.isDir(f) {
+                hits = scanTextForSecrets(file.readAll(f))
+                for k in range(len(hits)) {
+                    out.push("mcp/" + entries[i] + " (" + hits[k] + ")")
+                }
+            }
+        }
+    }
+    sdir = uppedSkillsDir()
+    if file.isDir(sdir) {
+        entries = file.listDir(sdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            sm = path.join(path.join(sdir, entries[i]), "SKILL.md")
+            if file.exists(sm) {
+                hits = scanTextForSecrets(file.readAll(sm))
+                for k in range(len(hits)) {
+                    out.push("skills/" + entries[i] + "/SKILL.md (" + hits[k] + ")")
+                }
+            }
+        }
+    }
+    return out
+}
+
+func syncCheckPrivateTier() -> TierInfo {
+    info = TierInfo()
+    gh = syncGhBin()
+    if process.exec("command -v " + shellQuote(gh) + " >/dev/null 2>&1") != 0 && !file.exists(gh) {
+        info.reason = "gh CLI not found; install GitHub CLI or run `gh auth login`"
+        return info
+    }
+    raw = process.capture(shellQuote(gh) + " api user 2>/dev/null").trim()
+    if raw == "" {
+        info.reason = "not authenticated with GitHub; run `gh auth login`"
+        return info
+    }
+    doc = json.parse(raw)
+    if !doc.isValid() || doc.kind() != "object" {
+        info.reason = "unable to parse GitHub user response"
+        return info
+    }
+    if !doc.has("login") || doc.get("login").asStr().trim() == "" {
+        errMsg = "authentication required"
+        if doc.has("message") && doc.get("message").asStr() != "" {
+            errMsg = doc.get("message").asStr()
+        }
+        info.reason = "GitHub auth failed (" + errMsg + "); run `gh auth login`"
+        return info
+    }
+    info.ok = true
+    info.login = doc.get("login").asStr().trim()
+
+    if os.env("UPPED_FORCE_NO_PRIVATE") == "1" {
+        info.canPrivate = false
+        info.planName = "restricted"
+        info.reason = "private repositories unavailable on current tier"
+        return info
+    }
+    if doc.has("private_allowed") && !doc.get("private_allowed").asBool() {
+        info.canPrivate = false
+        info.planName = "public-only"
+        info.reason = "GitHub account policy restricts private repositories"
+        return info
+    }
+    if doc.has("plan") && doc.get("plan").kind() == "object" {
+        pl = doc.get("plan")
+        if pl.has("name") { info.planName = pl.get("name").asStr() }
+        if pl.has("private_repos") {
+            pr = pl.get("private_repos").asInt()
+            if pr > 0 {
+                info.canPrivate = true
+                return info
+            }
+            info.canPrivate = false
+            info.reason = "account plan (" + info.planName + ") reports 0 private repositories available"
+            return info
+        }
+    }
+    # Default modern GitHub accounts include private repositories unless explicitly restricted
+    info.canPrivate = true
+    return info
+}
+
+func syncCommitLocal(msg: str) -> bool {
+    if !syncEnsureGitRepo() { return false }
+    root = uppedRoot()
+    git = syncGitBin()
+    process.exec(shellQuote(git) + " -C " + shellQuote(root) + " add -A >/dev/null 2>&1")
+    st = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " status --porcelain 2>/dev/null").trim()
+    if st == "" { return true }
+    cmsg = msg
+    if cmsg == "" { cmsg = "upped: sync bundle" }
+    rc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " commit -q -m " + shellQuote(cmsg) + " >/dev/null 2>&1")
+    return rc == 0
+}
+
+func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str) -> SyncResult {
+    if !syncEnsureGitRepo() {
+        return SyncResult(false, "failed to initialize local git store")
+    }
+    secretHits = syncScanStoreSecrets()
+    if len(secretHits) > 0 {
+        return SyncResult(false, "blocked sync: detected potential secret in " + secretHits[0] + " (run `upped doctor --fix`)")
+    }
+
+    root = uppedRoot()
+    git = syncGitBin()
+    gh = syncGhBin()
+    doc = storeLoadManifest()
+    targetRepo = repoArg.trim()
+    if targetRepo == "" && doc.has("repo") {
+        targetRepo = doc.get("repo").asStr().trim()
+    }
+
+    originUrl = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " remote get-url origin 2>/dev/null").trim()
+    vis = "private"
+    if wantPublic { vis = "public" }
+    cautionShown = false
+
+    if originUrl == "" {
+        tier = syncCheckPrivateTier()
+        if !tier.ok {
+            return SyncResult(false, tier.reason)
+        }
+        if targetRepo == "" {
+            if tier.login != "" {
+                targetRepo = tier.login + "/upped-kit"
+            } else {
+                targetRepo = "upped-kit"
+            }
+        } else if !targetRepo.contains("/") && tier.login != "" {
+            targetRepo = tier.login + "/" + targetRepo
+        }
+
+        # Check if remote repository already exists
+        existsRc = process.exec(shellQuote(gh) + " repo view " + shellQuote(targetRepo) + " >/dev/null 2>&1")
+        if existsRc == 0 {
+            remoteUrl = process.capture(shellQuote(gh) + " repo view " + shellQuote(targetRepo) + " --json url -q .url 2>/dev/null").trim()
+            if remoteUrl == "" {
+                remoteUrl = "https://github.com/" + targetRepo + ".git"
+            }
+            process.exec(shellQuote(git) + " -C " + shellQuote(root) + " remote add origin " + shellQuote(remoteUrl) + " >/dev/null 2>&1")
+        } else {
+            # Need to create a new repository: enforce tier check + private default + public caution & consent
+            if tier.canPrivate {
+                if wantPublic { vis = "public" }
+                else { vis = "private" }
+            } else {
+                vis = "public"
+                cautionShown = true
+                print(uiCaution(
+                    "Private repository is not available on this GitHub tier",
+                    "Reason: " + tier.reason + "\n" +
+                    "Repository " + targetRepo + " will be created as PUBLIC.\n" +
+                    "Anyone on the internet can read public skills, MCP configs, and memory."
+                ))
+                if !acceptPublic {
+                    agreed = false
+                    if os.env("UPPED_NONINTERACTIVE") != "1" {
+                        agreed = term.confirm("Create PUBLIC repository " + targetRepo + "?", false)
+                    }
+                    if !agreed {
+                        res = SyncResult(false, "cancelled: explicit consent required to create a public repository")
+                        res.cautionShown = true
+                        res.visibility = "public"
+                        res.repo = targetRepo
+                        return res
+                    }
+                }
+            }
+
+            if !syncCommitLocal(commitMsg) {
+                return SyncResult(false, "failed to create initial commit")
+            }
+            visFlag = "--private"
+            if vis == "public" { visFlag = "--public" }
+            createCmd = shellQuote(gh) + " repo create " + shellQuote(targetRepo) + " " + visFlag + " --source=" + shellQuote(root) + " --remote=origin --push >/dev/null 2>&1"
+            crc = process.exec(createCmd)
+            if crc != 0 {
+                res = SyncResult(false, "failed to create GitHub repository " + targetRepo)
+                res.cautionShown = cautionShown
+                res.visibility = vis
+                res.repo = targetRepo
+                return res
+            }
+            storeSetRepo(targetRepo, vis)
+            res = SyncResult(true, "created " + vis + " repo " + targetRepo + " and synced")
+            res.repo = targetRepo
+            res.visibility = vis
+            res.cautionShown = cautionShown
+            return res
+        }
+    }
+
+    if !syncCommitLocal(commitMsg) {
+        return SyncResult(false, "failed to commit changes")
+    }
+    prc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " push -u origin HEAD >/dev/null 2>&1")
+    if prc != 0 {
+        return SyncResult(false, "git push failed; verify remote permissions")
+    }
+    if targetRepo != "" {
+        storeSetRepo(targetRepo, vis)
+    }
+    res = SyncResult(true, "synced to " + targetRepo)
+    res.repo = targetRepo
+    res.visibility = vis
+    res.cautionShown = cautionShown
+    return res
+}
+
+func syncPull(repoSpec: str, doApply: bool) -> SyncResult {
+    root = uppedRoot()
+    git = syncGitBin()
+    spec = repoSpec.trim()
+    if spec != "" {
+        cloneUrl = spec
+        if !spec.startsWith("http://") && !spec.startsWith("https://") && !spec.startsWith("git@") && !spec.startsWith("file://") && !spec.startsWith("/") {
+            cloneUrl = "https://github.com/" + spec + ".git"
+        }
+        if !file.isDir(path.join(root, ".git")) {
+            file.mkdirAll(path.dir(root))
+            rc = process.exec(shellQuote(git) + " clone -q " + shellQuote(cloneUrl) + " " + shellQuote(root) + " >/dev/null 2>&1")
+            if rc != 0 {
+                return SyncResult(false, "failed to clone " + spec)
+            }
+        } else {
+            originUrl = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " remote get-url origin 2>/dev/null").trim()
+            if originUrl == "" {
+                process.exec(shellQuote(git) + " -C " + shellQuote(root) + " remote add origin " + shellQuote(cloneUrl) + " >/dev/null 2>&1")
+            }
+            rc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " pull -q --ff-only origin HEAD >/dev/null 2>&1")
+            if rc != 0 {
+                rc2 = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " pull -q --rebase >/dev/null 2>&1")
+                if rc2 != 0 {
+                    return SyncResult(false, "failed to pull updates from " + spec)
+                }
+            }
+        }
+    } else {
+        if !file.isDir(path.join(root, ".git")) {
+            return SyncResult(false, "no git repository in " + root + "; pass owner/repo")
+        }
+        rc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " pull -q --ff-only >/dev/null 2>&1")
+        if rc != 0 {
+            return SyncResult(false, "git pull failed")
+        }
+    }
+    if doApply {
+        applyToAgents("all", false)
+    }
+    res = SyncResult(true, "pulled latest bundle")
+    res.repo = spec
+    return res
+}
+
+func syncTag(tagName: str, msg: str) -> SyncResult {
+    t = tagName.trim()
+    if t == "" {
+        return SyncResult(false, "tag name is required (example: upped tag v1.0.0)")
+    }
+    if !syncCommitLocal("upped: snapshot " + t) {
+        return SyncResult(false, "failed to commit snapshot before tagging")
+    }
+    root = uppedRoot()
+    git = syncGitBin()
+    tmsg = msg
+    if tmsg == "" { tmsg = "upped snapshot " + t }
+    rc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " tag -a " + shellQuote(t) + " -m " + shellQuote(tmsg) + " >/dev/null 2>&1")
+    if rc != 0 {
+        return SyncResult(false, "failed to create tag " + t + " (already exists?)")
+    }
+    return SyncResult(true, "created version tag " + t)
+}
+
+func syncHistory(limit: int) -> list<str> {
+    out = list<str>()
+    root = uppedRoot()
+    if !file.isDir(path.join(root, ".git")) { return out }
+    lim = limit
+    if lim <= 0 { lim = 15 }
+    git = syncGitBin()
+    raw = process.capture(shellQuote(git) + " -C " + shellQuote(root) + " log --oneline --decorate -n " + str(lim) + " 2>/dev/null").trim()
+    if raw == "" { return out }
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln != "" { out.push(ln) }
+    }
+    return out
+}
+
+func syncRollback(refName: str) -> SyncResult {
+    rf = refName.trim()
+    if rf == "" {
+        return SyncResult(false, "rollback ref is required (tag or commit hash)")
+    }
+    root = uppedRoot()
+    git = syncGitBin()
+    if !file.isDir(path.join(root, ".git")) {
+        return SyncResult(false, "no git history found in " + root)
+    }
+    vrc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " rev-parse --verify " + shellQuote(rf) + " >/dev/null 2>&1")
+    if vrc != 0 {
+        return SyncResult(false, "unknown version ref: " + rf)
+    }
+    crc = process.exec(shellQuote(git) + " -C " + shellQuote(root) + " checkout " + shellQuote(rf) + " -- . >/dev/null 2>&1")
+    if crc != 0 {
+        return SyncResult(false, "failed to restore files from " + rf)
+    }
+    syncCommitLocal("upped: rollback to " + rf)
+    return SyncResult(true, "rolled back store to " + rf)
+}

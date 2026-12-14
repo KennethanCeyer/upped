@@ -1,0 +1,76 @@
+# Minimal monochrome + semantic CLI presentation helpers built on `term`
+# Inspired by blog.sungmin.me and up's restraint: clear hierarchy, hairline rules, zero emoji noise.
+
+import term
+
+func uiHeader(title: str, subtitle: str) -> str {
+    if subtitle == "" {
+        return term.bold(term.cyan(title)) + "\n" + term.gray(term.hr(52))
+    }
+    sub = subtitle
+    if !sub.contains("\x1b[") { sub = term.dim(sub) }
+    return term.bold(term.cyan(title)) + "  " + sub + "\n" + term.gray(term.hr(52))
+}
+
+func uiSection(title: str) -> str {
+    return "\n" + term.bold(term.cyan(title))
+}
+
+func uiOk(msg: str) -> str {
+    return term.bold(term.green("ok")) + "   " + msg
+}
+
+func uiWarn(msg: str) -> str {
+    return term.bold(term.yellow("warn")) + " " + msg
+}
+
+func uiErr(msg: str) -> str {
+    return term.bold(term.red("err")) + "  " + msg
+}
+
+func uiInfo(msg: str) -> str {
+    return term.bold(term.cyan("info")) + " " + msg
+}
+
+func uiCaution(title: str, detail: str) -> str {
+    bar = term.yellow(term.hr(48))
+    return bar + "\n" + term.bold(term.yellow("CAUTION: " + title)) + "\n" + detail + "\n" + bar
+}
+
+func uiPadRight(s: str, width: int) -> str {
+    vis = term.visibleLen(s)
+    if vis >= width { return s }
+    diff = width - vis
+    sb = StrBuf()
+    sb.append(s)
+    for i in range(diff) {
+        sb.append(" ")
+    }
+    return sb.str()
+}
+
+func uiKv(label: str, val: str) -> str {
+    return "  " + term.dim(uiPadRight(label, 14)) + val
+}
+
+func uiRow(col1: str, col2: str, col3: str) -> str {
+    c1 = col1
+    if !c1.contains("\x1b[") { c1 = term.bold(c1) }
+    c2 = col2
+    if c2 != "" && !c2.contains("\x1b[") { c2 = term.cyan(c2) }
+    return "  " + uiPadRight(c1, 20) + " " + uiPadRight(c2, 16) + " " + term.dim(col3)
+}
+
+func uiMeter(label: str, ratio: float, suffix: str) -> str {
+    rawBar = term.bar(ratio, 20)
+    bar = term.cyan(rawBar)
+    if ratio >= 0.95 { bar = term.red(rawBar) }
+    else if ratio >= 0.70 { bar = term.yellow(rawBar) }
+    else if ratio > 0.0 { bar = term.green(rawBar) }
+    else { bar = term.gray(rawBar) }
+    lbl = label
+    if !lbl.contains("\x1b[") { lbl = term.bold(lbl) }
+    suf = suffix
+    if !suf.contains("\x1b[") { suf = term.dim(suf) }
+    return "  " + uiPadRight(lbl, 18) + " " + bar + " " + suf
+}

@@ -1,0 +1,193 @@
+# Unit and E2E tests for priority and token-budget routing, per-agent auto/sandbox flag translation, and automatic fallback
+
+import os
+import file
+import path
+import process
+import term
+import shellQuote from paths
+import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeUpsertRule, routeSetEnabled, routeSetWindow, routeFormatTable from router
+import cmdDispatch from commands
+
+func makeRouterSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_rt_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", "")
+    os.setEnv("UPPED_AGENT_BIN_CODEX", "")
+    os.setEnv("UPPED_AGENT_BIN_GEMINI", "")
+    os.setEnv("UPPED_AGENT_BIN_COPILOT", "")
+    os.setEnv("UPPED_AGENT_BIN_OPENCODE", "")
+    return root
+}
+
+func writeMockAgent(scriptPath: str, tag: str, exitCode: int) {
+    body = "#!/usr/bin/env bash\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
+    file.writeAll(scriptPath, body)
+    process.exec("chmod +x " + shellQuote(scriptPath))
+}
+
+test "per-agent mode flag translation and command builder cover claude, codex, gemini, copilot, opencode" {
+    assertEq(routeNormalizeMode("full-auto"), "auto")
+    assertEq(routeNormalizeMode("seatbelt"), "sandbox")
+    assertEq(routeNormalizeMode("bypass"), "yolo")
+    assertEq(routeNormalizeMode("anything"), "safe")
+
+    assertEq(routeModeArgs("claude", "auto").join(" "), "--permission-mode acceptEdits")
+    assertEq(routeModeArgs("claude", "sandbox").join(" "), "--permission-mode plan")
+    assertEq(routeModeArgs("claude", "yolo").join(" "), "--dangerously-skip-permissions")
+    assertEq(routeModeArgs("claude", "safe").join(" "), "--permission-mode default")
+
+    assertEq(routeModeArgs("codex", "auto").join(" "), "--full-auto")
+    assertEq(routeModeArgs("codex", "sandbox").join(" "), "--sandbox workspace-write")
+    assertEq(routeModeArgs("codex", "yolo").join(" "), "--dangerously-bypass-approvals-and-sandbox")
+    assertEq(routeModeArgs("codex", "safe").join(" "), "--sandbox read-only")
+
+    assertEq(routeModeArgs("gemini", "auto").join(" "), "--approval-mode auto_edit")
+    assertEq(routeModeArgs("gemini", "sandbox").join(" "), "--sandbox")
+    assertEq(routeModeArgs("gemini", "yolo").join(" "), "--yolo")
+
+    assertEq(routeModeArgs("copilot", "auto").join(" "), "--allow-all-tools")
+    assertEq(routeModeArgs("copilot", "sandbox").join(" "), "--deny-tool shell")
+    assertEq(routeModeArgs("copilot", "yolo").join(" "), "--allow-all-tools --allow-all-paths")
+
+    assertEq(routeModeArgs("opencode", "auto").join(" "), "--auto")
+    assertEq(routeModeArgs("opencode", "sandbox").join(" "), "--readonly")
+
+    rClaude = RouteRule("claude", "claude-sonnet-4", 1, 1000, true, "safe", ["--max-turns", "4"], "")
+    c1 = routeBuildCommand(rClaude, "fix bug", "", "auto", ["--verbose"])
+    assertTrue(c1.contains("--model 'claude-sonnet-4'"))
+    assertTrue(c1.contains("'--permission-mode' 'acceptEdits'"))
+    assertTrue(c1.contains("'--max-turns' '4'"))
+    assertTrue(c1.contains("'--verbose'"))
+    assertTrue(c1.contains("-p 'fix bug'"))
+
+    rCodex = RouteRule("codex", "gpt-5-codex", 2, 1000, true, "sandbox", list<str>(), "")
+    c2 = routeBuildCommand(rCodex, "run tests", "gpt-5-mini", "", list<str>())
+    assertTrue(c2.contains("exec -m 'gpt-5-mini'"))
+    assertTrue(c2.contains("'--sandbox' 'workspace-write'"))
+    assertTrue(c2.endsWith("'run tests'"))
+
+    rOc = RouteRule("opencode", "default", 5, 0, true, "safe", list<str>(), "")
+    c3 = routeBuildCommand(rOc, "explain", "", "auto", list<str>())
+    assertTrue(c3.contains("run '--auto' 'explain'"))
+}
+
+test "priority token-budget exhaustion automatically drains priority 1 then spills to priority 2 and 3" {
+    iso = makeRouterSandbox("drain")
+    mockCl = path.join(iso, "mock_claude.sh")
+    mockCx = path.join(iso, "mock_codex.sh")
+    mockGm = path.join(iso, "mock_gemini.sh")
+    writeMockAgent(mockCl, "claude", 0)
+    writeMockAgent(mockCx, "codex", 0)
+    writeMockAgent(mockGm, "gemini", 0)
+
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", mockCl)
+    os.setEnv("UPPED_AGENT_BIN_CODEX", mockCx)
+    os.setEnv("UPPED_AGENT_BIN_GEMINI", mockGm)
+
+    # Set tight budgets: claude=220 tokens (priority 1), codex=220 tokens (priority 2), gemini=unlimited (priority 3)
+    assertTrue(routeUpsertRule("claude", 1, 220, "claude-sonnet-4", "auto", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("codex", 2, 220, "gpt-5-codex", "auto", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("gemini", 3, 0, "gemini-3.5-flash", "auto", list<str>(), false, ""))
+    assertTrue(routeSetEnabled("copilot", false))
+    assertTrue(routeSetEnabled("opencode", false))
+
+    # Run 1 -> drains claude (records ~175 tokens)
+    r1 = routeExecute("audit auth handler", "", "", "", list<str>(), false)
+    assertTrue(r1.ok)
+    assertEq(r1.agent, "claude")
+    assertTrue(r1.output.contains("AGENT=claude"))
+    assertTrue(r1.output.contains("--permission-mode acceptEdits"))
+
+    # Run 2 -> still claude (175 < 220), drains past 220
+    r2 = routeExecute("audit billing handler", "", "", "", list<str>(), false)
+    assertTrue(r2.ok)
+    assertEq(r2.agent, "claude")
+
+    # Run 3 -> claude exhausted (>= 220), automatically spills over to priority 2 (codex)
+    r3 = routeExecute("write unit tests", "", "", "", list<str>(), false)
+    assertTrue(r3.ok)
+    assertEq(r3.agent, "codex")
+    assertTrue(r3.output.contains("AGENT=codex"))
+    assertTrue(r3.output.contains("--full-auto"))
+
+    # Run 4 -> still codex, drains past 220
+    r4 = routeExecute("write integration tests", "", "", "", list<str>(), false)
+    assertTrue(r4.ok)
+    assertEq(r4.agent, "codex")
+
+    # Run 5 -> codex also exhausted, spills over to priority 3 (gemini)
+    r5 = routeExecute("summarize changelog", "", "", "", list<str>(), false)
+    assertTrue(r5.ok)
+    assertEq(r5.agent, "gemini")
+    assertTrue(r5.output.contains("AGENT=gemini"))
+    assertTrue(r5.output.contains("--approval-mode auto_edit"))
+
+    # Dry-run with explicit --agent still works and formats table cleanly
+    term.setColor(false)
+    dry = routeExecute("check dry", "claude", "", "sandbox", ["--extra"], true)
+    assertTrue(dry.ok)
+    assertEq(dry.agent, "claude")
+    assertTrue(dry.commandLine.contains("'--permission-mode' 'plan'"))
+    assertTrue(dry.commandLine.contains("'--extra'"))
+
+    tbl = routeFormatTable(routeLoadConfig())
+    assertTrue(tbl.contains("exhausted"))
+    assertTrue(tbl.contains("disabled"))
+    assertTrue(tbl.contains("unlimited"))
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "automatic fallback on error and CLI route/run subcommands" {
+    iso = makeRouterSandbox("fallback")
+    mockFail = path.join(iso, "mock_fail.sh")
+    mockOk = path.join(iso, "mock_ok.sh")
+    writeMockAgent(mockFail, "rate-limited", 1)
+    writeMockAgent(mockOk, "backup", 0)
+
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", mockFail)
+    os.setEnv("UPPED_AGENT_BIN_CODEX", mockOk)
+
+    assertTrue(routeUpsertRule("claude", 1, 50000, "claude-sonnet-4", "safe", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("codex", 2, 50000, "gpt-5-codex", "sandbox", list<str>(), false, ""))
+    assertTrue(routeSetEnabled("gemini", false))
+    assertTrue(routeSetEnabled("copilot", false))
+    assertTrue(routeSetEnabled("opencode", false))
+
+    # Primary claude fails (exit 1), automatically falls back to codex
+    rr = routeExecute("fix build", "", "", "", list<str>(), false)
+    assertTrue(rr.ok)
+    assertTrue(rr.fallbackUsed)
+    assertEq(rr.attempts, 2)
+    assertEq(rr.agent, "codex")
+
+    # Forced failing agent does not fall back silently
+    rf = routeExecute("fix build", "claude", "", "", list<str>(), false)
+    assertFalse(rf.ok)
+    assertEq(rf.exitCode, 1)
+
+    # Empty prompt rejected cleanly
+    assertFalse(routeExecute("", "", "", "", list<str>(), false).ok)
+
+    # CLI route & run commands
+    term.setColor(false)
+    assertEq(cmdDispatch(["route"]), 0)
+    assertEq(cmdDispatch(["route", "set", "codex", "--priority", "1", "--budget", "90000", "--model", "gpt-5-codex", "--mode", "sandbox", "--arg", "--profile=ci"]), 0)
+    assertEq(cmdDispatch(["route", "window", "7"]), 0)
+    assertEq(cmdDispatch(["route", "enable", "gemini"]), 0)
+    assertEq(cmdDispatch(["route", "disable", "gemini"]), 0)
+    assertEq(cmdDispatch(["route", "disable", "unknown-ag"]), 1)
+    assertEq(cmdDispatch(["route", "badsub"]), 1)
+    assertEq(cmdDispatch(["run", "check status", "--sandbox", "--dry-run", "--", "--timeout", "30"]), 0)
+    assertEq(cmdDispatch(["run", "hello", "--auto"]), 0)
+    assertEq(cmdDispatch(["run"]), 1)
+    assertEq(cmdDispatch(["route", "reset"]), 0)
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}

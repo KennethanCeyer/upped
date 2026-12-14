@@ -1,0 +1,183 @@
+# Unified token usage tracker across AI coding agents
+
+import file
+import path
+import json
+import time
+import term
+import upHomeDir, uppedUsageFile, uppedEnsureDirs from paths
+import uiHeader, uiSection, uiKv, uiMeter from ui
+
+class UsageSummary {
+    entries: int
+    inputTokens: int
+    outputTokens: int
+    totalTokens: int
+    estimatedCostUsd: float
+    byAgent: Map<str, int>
+    byModel: Map<str, int>
+
+    func init() {
+        this.entries = 0
+        this.inputTokens = 0
+        this.outputTokens = 0
+        this.totalTokens = 0
+        this.estimatedCostUsd = 0.0
+        this.byAgent = Map<str, int>()
+        this.byModel = Map<str, int>()
+    }
+}
+
+func usageEstimateCost(model: str, inTok: int, outTok: int) -> float {
+    m = model.toLower()
+    inRate = 2.0
+    outRate = 8.0
+    if m.contains("flash") || m.contains("-mini") || m.startsWith("mini") || m.contains("haiku") || m.contains("lite") {
+        inRate = 0.3
+        outRate = 1.2
+    } else if m.contains("opus") {
+        inRate = 15.0
+        outRate = 75.0
+    } else if m.contains("sonnet") || m.contains("pro") || m.contains("gpt-5") || m.contains("codex") {
+        inRate = 3.0
+        outRate = 15.0
+    }
+    return (float(inTok) * inRate + float(outTok) * outRate) / 1000000.0
+}
+
+func usageRecord(agent: str, model: str, inTok: int, outTok: int) -> bool {
+    if agent.trim() == "" || model.trim() == "" { return false }
+    if inTok < 0 || outTok < 0 { return false }
+    uppedEnsureDirs()
+    rec = json.object()
+    rec.setInt("ts", time.nowSec())
+    rec.setStr("agent", agent.toLower().trim())
+    rec.setStr("model", model.trim())
+    rec.setInt("input", inTok)
+    rec.setInt("output", outTok)
+
+    fp = uppedUsageFile()
+    prev = ""
+    if file.exists(fp) { prev = file.readAll(fp) }
+    line = rec.stringify() + "\n"
+    return file.writeAll(fp, prev + line) >= 0
+}
+
+func usageIngestFile(fp: str, cutoffTs: int, sum: UsageSummary) {
+    if !file.exists(fp) { return }
+    raw = file.readAll(fp)
+    if raw.trim() == "" { return }
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" { continue }
+        doc = json.parse(ln)
+        if !doc.isValid() || doc.kind() != "object" { continue }
+        ts = 0
+        if doc.has("ts") { ts = doc.get("ts").asInt() }
+        if cutoffTs > 0 && ts > 0 && ts < cutoffTs { continue }
+
+        ag = "unknown"
+        if doc.has("agent") && doc.get("agent").asStr() != "" {
+            ag = doc.get("agent").asStr()
+        }
+        md = "default"
+        if doc.has("model") && doc.get("model").asStr() != "" {
+            md = doc.get("model").asStr()
+        }
+        inT = 0
+        outT = 0
+        if doc.has("input") { inT = doc.get("input").asInt() }
+        else if doc.has("input_tokens") { inT = doc.get("input_tokens").asInt() }
+        if doc.has("output") { outT = doc.get("output").asInt() }
+        else if doc.has("output_tokens") { outT = doc.get("output_tokens").asInt() }
+        if inT < 0 { inT = 0 }
+        if outT < 0 { outT = 0 }
+        tot = inT + outT
+        if tot == 0 { continue }
+
+        sum.entries += 1
+        sum.inputTokens += inT
+        sum.outputTokens += outT
+        sum.totalTokens += tot
+        sum.estimatedCostUsd += usageEstimateCost(md, inT, outT)
+
+        prevA = 0
+        if sum.byAgent.has(ag) { prevA = sum.byAgent[ag] }
+        sum.byAgent[ag] = prevA + tot
+
+        prevM = 0
+        if sum.byModel.has(md) { prevM = sum.byModel[md] }
+        sum.byModel[md] = prevM + tot
+    }
+}
+
+func usageSummarize(days: int) -> UsageSummary {
+    sum = UsageSummary()
+    cutoff = 0
+    if days > 0 {
+        cutoff = time.nowSec() - days * 86400
+    }
+    home = upHomeDir()
+    sources = [
+        uppedUsageFile(),
+        path.join(home, ".claude/usage.jsonl"),
+        path.join(home, ".gemini/usage.jsonl"),
+        path.join(home, ".codex/usage.jsonl"),
+        path.join(home, ".copilot/usage.jsonl")
+    ]
+    for i in range(len(sources)) {
+        usageIngestFile(sources[i], cutoff, sum)
+    }
+    return sum
+}
+
+func formatTokensShort(n: int) -> str {
+    if n >= 1000000 {
+        return (float(n) / 1000000.0).toFloat(2) + "M"
+    }
+    if n >= 1000 {
+        return (float(n) / 1000.0).toFloat(1) + "k"
+    }
+    return str(n)
+}
+
+func usageFormatDashboard(sum: UsageSummary, days: int) -> str {
+    label = "all time"
+    if days > 0 { label = "last " + str(days) + "d" }
+    sb = StrBuf()
+    sb.append(uiHeader("upped usage", label) + "\n")
+    if sum.entries == 0 {
+        sb.append(term.dim("  no usage records yet. record with: upped usage add <agent> <model> <in> <out>") + "\n")
+        return sb.str()
+    }
+    summaryBlock = uiKv("entries", str(sum.entries)) + "\n" +
+        uiKv("input", formatTokensShort(sum.inputTokens)) + "\n" +
+        uiKv("output", formatTokensShort(sum.outputTokens)) + "\n" +
+        uiKv("total", term.bold(term.cyan(formatTokensShort(sum.totalTokens)))) + "\n" +
+        uiKv("est. cost", term.bold(term.green("$" + sum.estimatedCostUsd.toFloat(4)))) + "\n"
+    sb.append(summaryBlock)
+
+    sb.append(uiSection("by agent") + "\n")
+    aks = sum.byAgent.keys()
+    aks.sort()
+    for i in range(len(aks)) {
+        ag = aks[i]
+        v = sum.byAgent[ag]
+        ratio = float(v) / float(sum.totalTokens)
+        pct = (ratio * 100.0).toFloat(0) + "%"
+        sb.append(uiMeter(ag, ratio, formatTokensShort(v) + " (" + pct + ")") + "\n")
+    }
+
+    sb.append(uiSection("by model") + "\n")
+    mks = sum.byModel.keys()
+    mks.sort()
+    for i in range(len(mks)) {
+        md = mks[i]
+        v = sum.byModel[md]
+        ratio = float(v) / float(sum.totalTokens)
+        pct = (ratio * 100.0).toFloat(0) + "%"
+        sb.append(uiMeter(md, ratio, formatTokensShort(v) + " (" + pct + ")") + "\n")
+    }
+    return sb.str()
+}

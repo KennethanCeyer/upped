@@ -1,0 +1,83 @@
+# Minimal interactive shell powered by `import term`
+
+import term
+import uppedHistoryFile, uppedEnsureDirs from paths
+import cmdDispatch from commands
+import uiHeader from ui
+
+func shellSplitArgs(line: str) -> list<str> {
+    out = list<str>()
+    cur = StrBuf()
+    inSingle = false
+    inDouble = false
+    hasToken = false
+    n = len(line)
+    for i in range(n) {
+        b = line.byteAt(i)
+        if b == 39 && !inDouble {
+            inSingle = !inSingle
+            hasToken = true
+            continue
+        }
+        if b == 34 && !inSingle {
+            inDouble = !inDouble
+            hasToken = true
+            continue
+        }
+        if (b == 32 || b == 9) && !inSingle && !inDouble {
+            if hasToken {
+                out.push(cur.str())
+                cur = StrBuf()
+                hasToken = false
+            }
+            continue
+        }
+        cur.appendByte(byte(b))
+        hasToken = true
+    }
+    if hasToken {
+        out.push(cur.str())
+    }
+    return out
+}
+
+func shellExecLine(raw: str) -> int {
+    # Returns -1 to exit, 0 to continue
+    line = raw.trim()
+    if line == "" { return 0 }
+    if line == "exit" || line == "quit" || line == "q" || line == "/exit" {
+        return -1
+    }
+    if line == "clear" {
+        term.clear()
+        return 0
+    }
+    term.historyAdd(line)
+    args = shellSplitArgs(line)
+    if len(args) > 0 {
+        cmdDispatch(args)
+    }
+    return 0
+}
+
+func shellRun() -> int {
+    uppedEnsureDirs()
+    histPath = uppedHistoryFile()
+    term.historyLoad(histPath)
+
+    print(uiHeader("upped", "interactive shell, type help or exit"))
+    prompt = term.bold(term.cyan("upped")) + term.dim(" > ")
+
+    while true {
+        raw = term.readLinePrompt(prompt)
+        if term.eof() && raw == "" {
+            break
+        }
+        if shellExecLine(raw) < 0 {
+            break
+        }
+    }
+
+    term.historySave(histPath)
+    return 0
+}

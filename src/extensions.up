@@ -1,0 +1,231 @@
+# One-line community public extension pull (`upped get <owner/repo>`)
+
+import os
+import file
+import path
+import json
+import process
+import uppedRoot, shellQuote, sanitizeName from paths
+import storeInit, storeSaveSkill, storeSaveMcp, storeRecordPack, storeRemovePack, storePackDir from store
+import applyToAgents from apply
+import syncGitBin from sync
+
+class ExtResult {
+    ok: bool
+    packId: str
+    skillsAdded: list<str>
+    mcpsAdded: list<str>
+    message: str
+
+    func init(ok: bool, msg: str) {
+        this.ok = ok
+        this.packId = ""
+        this.skillsAdded = list<str>()
+        this.mcpsAdded = list<str>()
+        this.message = msg
+    }
+}
+
+func extNormalizeSpec(spec: str) -> list<str> {
+    # Returns [packId, cloneUrl, refName]
+    s = spec.trim()
+    refName = ""
+    atIdx = s.lastIndexOf("@")
+    if atIdx > 0 && !s.startsWith("git@") {
+        refName = s.readN(atIdx + 1, len(s) - atIdx - 1).toStr().trim()
+        s = s.readN(0, atIdx).toStr().trim()
+    }
+    if s.startsWith("/") || s.startsWith("./") || s.startsWith("../") || s.startsWith("file://") {
+        base = path.base(s)
+        if base.endsWith(".git") { base = base.readN(0, len(base) - 4).toStr() }
+        if base.endsWith(".upped") { base = base.readN(0, len(base) - 6).toStr() }
+        return [sanitizeName(base), s, refName]
+    }
+    if s.startsWith("https://") || s.startsWith("http://") {
+        clean = s
+        if clean.endsWith("/") { clean = clean.readN(0, len(clean) - 1).toStr() }
+        base = path.base(clean)
+        if base.endsWith(".git") { base = base.readN(0, len(base) - 4).toStr() }
+        return [sanitizeName(base), clean, refName]
+    }
+    # Short GitHub form: owner/repo or owner/repo.upped
+    url = "https://github.com/" + s
+    if !url.endsWith(".git") { url = url + ".git" }
+    return [s, url, refName]
+}
+
+func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
+    # 1. Check skills/ directory
+    skDir = path.join(srcDir, "skills")
+    if file.isDir(skDir) {
+        entries = file.listDir(skDir)
+        entries.sort()
+        for i in range(len(entries)) {
+            ent = entries[i]
+            if ent.startsWith(".") { continue }
+            full = path.join(skDir, ent)
+            if file.isDir(full) {
+                sm = path.join(full, "SKILL.md")
+                if file.exists(sm) {
+                    if storeSaveSkill(ent, "pack:" + packId, file.readAll(sm)) {
+                        res.skillsAdded.push(sanitizeName(ent))
+                    }
+                }
+            } else if ent.endsWith(".md") {
+                nm = ent.readN(0, len(ent) - 3).toStr()
+                if storeSaveSkill(nm, "pack:" + packId, file.readAll(full)) {
+                    res.skillsAdded.push(sanitizeName(nm))
+                }
+            }
+        }
+    } else if file.exists(path.join(srcDir, "SKILL.md")) {
+        # Root single-skill repository
+        sn = sanitizeName(path.base(packId))
+        if storeSaveSkill(sn, "pack:" + packId, file.readAll(path.join(srcDir, "SKILL.md"))) {
+            res.skillsAdded.push(sn)
+        }
+    }
+
+    # 2. Check mcp/ directory (individual JSON files)
+    mDir = path.join(srcDir, "mcp")
+    if file.isDir(mDir) {
+        entries = file.listDir(mDir)
+        entries.sort()
+        for i in range(len(entries)) {
+            ent = entries[i]
+            if !ent.endsWith(".json") { continue }
+            raw = file.readAll(path.join(mDir, ent))
+            doc = json.parse(raw)
+            if !doc.isValid() || doc.kind() != "object" { continue }
+            nm = ent.readN(0, len(ent) - 5).toStr()
+            if doc.has("name") && doc.get("name").asStr() != "" {
+                nm = doc.get("name").asStr()
+            }
+            cmd = ""
+            if doc.has("command") { cmd = doc.get("command").asStr() }
+            if cmd == "" { continue }
+            args = list<str>()
+            if doc.has("args") && doc.get("args").kind() == "array" {
+                aj = doc.get("args")
+                for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
+            }
+            eks = list<str>()
+            evs = list<str>()
+            if doc.has("env") && doc.get("env").kind() == "object" {
+                ej = doc.get("env")
+                ks = ej.keys()
+                ks.sort()
+                for k in range(len(ks)) {
+                    eks.push(ks[k])
+                    evs.push(ej.get(ks[k]).asStr())
+                }
+            }
+            lazy = false
+            if doc.has("lazy") { lazy = doc.get("lazy").asBool() }
+            storeSaveMcp(nm, "pack:" + packId, cmd, args, eks, evs, lazy)
+            res.mcpsAdded.push(sanitizeName(nm))
+        }
+    }
+
+    # 3. Also inspect root upped.json or .upped/upped.json for inline mcp definitions
+    mf = path.join(srcDir, "upped.json")
+    if !file.exists(mf) { mf = path.join(srcDir, ".upped/upped.json") }
+    if file.exists(mf) {
+        mdoc = json.parse(file.readAll(mf))
+        if mdoc.isValid() && mdoc.has("mcp") && mdoc.get("mcp").kind() == "object" {
+            mcps = mdoc.get("mcp")
+            ks = mcps.keys()
+            ks.sort()
+            for i in range(len(ks)) {
+                mn = ks[i]
+                already = false
+                for j in range(len(res.mcpsAdded)) {
+                    if res.mcpsAdded[j] == sanitizeName(mn) { already = true }
+                }
+                if already { continue }
+                srv = mcps.get(mn)
+                if srv.kind() != "object" || !srv.has("command") { continue }
+                cmd = srv.get("command").asStr()
+                if cmd == "" { continue }
+                args = list<str>()
+                if srv.has("args") && srv.get("args").kind() == "array" {
+                    aj = srv.get("args")
+                    for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
+                }
+                eks = list<str>()
+                evs = list<str>()
+                if srv.has("env") && srv.get("env").kind() == "object" {
+                    ej = srv.get("env")
+                    ek = ej.keys()
+                    for k in range(len(ek)) {
+                        eks.push(ek[k])
+                        evs.push(ej.get(ek[k]).asStr())
+                    }
+                }
+                storeSaveMcp(mn, "pack:" + packId, cmd, args, eks, evs, false)
+                res.mcpsAdded.push(sanitizeName(mn))
+            }
+        }
+    }
+}
+
+func extGet(spec: str, doApply: bool) -> ExtResult {
+    storeInit()
+    if spec.trim() == "" {
+        return ExtResult(false, "extension spec required (example: upped get owner/repo)")
+    }
+    parts = extNormalizeSpec(spec)
+    packId = parts[0]
+    cloneUrl = parts[1]
+    refName = parts[2]
+
+    dstDir = storePackDir(packId)
+    if file.isDir(dstDir) {
+        process.exec("rm -rf " + shellQuote(dstDir))
+    }
+
+    if file.isDir(cloneUrl) && !file.isDir(path.join(cloneUrl, ".git")) {
+        # Plain local directory copy
+        file.mkdirAll(dstDir)
+        rc = process.exec("cp -R " + shellQuote(cloneUrl) + "/. " + shellQuote(dstDir) + "/ >/dev/null 2>&1")
+        if rc != 0 {
+            return ExtResult(false, "failed to copy extension from " + cloneUrl)
+        }
+    } else {
+        git = syncGitBin()
+        branchArg = ""
+        if refName != "" { branchArg = " --branch " + shellQuote(refName) }
+        rc = process.exec(shellQuote(git) + " clone -q --depth 1" + branchArg + " " + shellQuote(cloneUrl) + " " + shellQuote(dstDir) + " >/dev/null 2>&1")
+        if rc != 0 {
+            return ExtResult(false, "failed to fetch extension " + spec)
+        }
+    }
+
+    res = ExtResult(true, "")
+    res.packId = packId
+    extImportFromDir(dstDir, packId, res)
+    if len(res.skillsAdded) == 0 && len(res.mcpsAdded) == 0 {
+        process.exec("rm -rf " + shellQuote(dstDir))
+        return ExtResult(false, "no upped skills or MCP entries found in " + spec)
+    }
+    storeRecordPack(packId, cloneUrl, res.skillsAdded, res.mcpsAdded)
+    if doApply {
+        applyToAgents("all", false)
+    }
+    res.message = "installed " + packId + " (" + str(len(res.skillsAdded)) + " skill, " + str(len(res.mcpsAdded)) + " mcp)"
+    return res
+}
+
+func extRemove(packId: str) -> ExtResult {
+    pid = packId.trim()
+    if pid == "" { return ExtResult(false, "pack id required") }
+    ok = storeRemovePack(pid)
+    if !ok { return ExtResult(false, "pack not found: " + pid) }
+    pdir = storePackDir(pid)
+    if file.isDir(pdir) {
+        process.exec("rm -rf " + shellQuote(pdir))
+    }
+    res = ExtResult(true, "removed pack " + pid)
+    res.packId = pid
+    return res
+}

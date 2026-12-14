@@ -1,0 +1,129 @@
+# Unit & integration tests for multi-agent scanner and safe apply engine
+
+import os
+import file
+import path
+import json
+import process
+import shellQuote from paths
+import storeInit, storeSkillNames, storeMcpNames, storeLoadManifest from store
+import scannerAllAgents, scannerFindAgent, scannerDetectAgents, scannerScanAll from scanner
+import applyToAgents, mergeManagedBlock, renderMemoryMarkdown from apply
+import memAdd from memory
+
+func setupMultiAgentSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_sa_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    home = path.join(root, "home")
+    file.mkdirAll(home)
+    os.setEnv("HOME", home)
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+
+    # Gemini setup: 1 dir skill + 1 .md skill + MCP config with secret + manual GEMINI.md
+    file.mkdirAll(path.join(home, ".gemini/config/skills/rust-lint"))
+    file.writeAll(path.join(home, ".gemini/config/skills/rust-lint/SKILL.md"), "---\ndescription: Rust linting guide\n---\n# Rust Lint\n")
+    file.writeAll(path.join(home, ".gemini/config/skills/quick-note.md"), "# Quick Note\nKeep PRs tiny.\n")
+    file.writeAll(path.join(home, ".gemini/config/mcp_config.json"), """{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "ghp_supersecretvalue123", "REGION": "us" }
+    },
+    "upped": { "command": "upped", "args": ["mcp"] }
+  }
+}""")
+    file.writeAll(path.join(home, ".gemini/GEMINI.md"), "# My Manual Rules\nKeep commits clean.\n")
+
+    # Claude setup: existing unrelated MCP server + skill
+    file.mkdirAll(path.join(home, ".claude/skills/deploy"))
+    file.writeAll(path.join(home, ".claude/skills/deploy/SKILL.md"), "# Deploy\nRun smoke tests.\n")
+    file.writeAll(path.join(home, ".claude.json"), """{"theme":"dark","mcpServers":{"local-db":{"command":"db-mcp","args":[]}}}""")
+
+    # OpenCode setup: uses `mcp` key instead of `mcpServers`
+    file.mkdirAll(path.join(home, ".config/opencode/skills"))
+    file.writeAll(path.join(home, ".config/opencode/opencode.json"), """{"mcp":{"docs":{"command":"docs-mcp","args":["serve"],"lazy":true}}}""")
+
+    # Codex setup with corrupt MCP JSON to test resilient warning handling
+    file.mkdirAll(path.join(home, ".codex"))
+    file.writeAll(path.join(home, ".codex/mcp.json"), "{invalid json")
+
+    return root
+}
+
+test "scanner discovers multi-agent setups, redacts secrets, and handles corrupt JSON" {
+    iso = setupMultiAgentSandbox("scan")
+    assertEq(len(scannerAllAgents()), 6)
+    assertTrue(scannerFindAgent("gemini").isSome())
+    assertTrue(scannerFindAgent("unknown-agent").isNil())
+
+    detected = scannerDetectAgents()
+    assertEq(len(detected), 4)
+
+    rep = scannerScanAll("")
+    assertEq(len(rep.agentsDetected), 4)
+    assertEq(rep.skillsImported, 3)
+    assertEq(rep.mcpsImported, 3)
+    assertEq(rep.secretsRedacted, 1)
+    assertEq(len(rep.warnings), 1)
+    assertTrue(rep.warnings[0].contains("invalid JSON"))
+
+    doc = storeLoadManifest()
+    assertEq(doc.get("mcp").get("github").get("env").get("GITHUB_TOKEN").asStr(), "${GITHUB_TOKEN}")
+    assertEq(doc.get("mcp").get("github").get("env").get("REGION").asStr(), "us")
+    assertTrue(doc.get("mcp").get("docs").get("lazy").asBool())
+
+    # Filtered scan on single agent
+    rep2 = scannerScanAll("claude")
+    assertEq(len(rep2.agentsDetected), 1)
+    assertEq(rep2.agentsDetected[0], "claude")
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "apply propagates skills, merges MCP safely, and manages memory block idempotently" {
+    iso = setupMultiAgentSandbox("apply")
+    home = path.join(iso, "home")
+    scannerScanAll("")
+    memAdd("Always run up lint before commit", "workflow")
+
+    # Dry-run writes nothing to cursor
+    dry = applyToAgents("cursor", true)
+    assertTrue(dry.dryRun)
+    assertEq(len(dry.agentsUpdated), 1)
+    assertEq(dry.skillsWritten, 3)
+    assertEq(dry.mcpsWritten, 3)
+    assertEq(dry.memoryInjected, 1)
+    assertFalse(file.exists(path.join(home, ".cursor/mcp.json")))
+
+    # Real apply across all detected agents
+    real = applyToAgents("all", false)
+    assertEq(len(real.agentsUpdated), 4)
+    assertTrue(file.exists(path.join(home, ".claude/skills/rust-lint/SKILL.md")))
+    assertTrue(file.exists(path.join(home, ".gemini/config/skills/deploy/SKILL.md")))
+
+    # Claude unrelated top-level key & existing server preserved
+    clDoc = json.parse(file.readAll(path.join(home, ".claude.json")))
+    assertEq(clDoc.get("theme").asStr(), "dark")
+    assertTrue(clDoc.get("mcpServers").has("local-db"))
+    assertTrue(clDoc.get("mcpServers").has("github"))
+
+    # GEMINI.md manual rules preserved + managed block injected & idempotent on second apply
+    g1 = file.readAll(path.join(home, ".gemini/GEMINI.md"))
+    assertTrue(g1.contains("# My Manual Rules"))
+    assertTrue(g1.contains("<!-- upped:start -->"))
+    assertTrue(g1.contains("Always run up lint before commit"))
+
+    applyToAgents("gemini", false)
+    g2 = file.readAll(path.join(home, ".gemini/GEMINI.md"))
+    assertEq(g1, g2)
+
+    # Removing managed block leaves manual content intact
+    stripped = mergeManagedBlock(g2, "")
+    assertTrue(stripped.contains("# My Manual Rules"))
+    assertFalse(stripped.contains("<!-- upped:start -->"))
+    assertEq(mergeManagedBlock("", "<!-- upped:start -->\nhi\n<!-- upped:end -->"), "<!-- upped:start -->\nhi\n<!-- upped:end -->\n")
+    assertTrue(renderMemoryMarkdown().contains("workflow"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}

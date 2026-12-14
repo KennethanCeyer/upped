@@ -1,0 +1,9 @@
+[package]
+name = "upped"
+version = "0.1.0"
+description = "AI dev extension kit: unified skills, local MCP, prompt memory, GitHub sync, usage tracking, doctor, and tune"
+license = "Apache-2.0"
+
+[dependencies]
+
+[dev]

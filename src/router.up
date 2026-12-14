@@ -1,0 +1,532 @@
+# Priority and token-budget model routing with per-agent auto/sandbox flag translation
+
+import os
+import file
+import path
+import json
+import process
+import term
+import uppedRouterFile, uppedEnsureDirs, shellQuote from paths
+import estimateTokens from memory
+import usageSummarize, usageRecord, formatTokensShort from usage
+import uiHeader, uiSection, uiKv, uiRow, uiMeter, uiOk, uiWarn, uiErr, uiInfo from ui
+
+class RouteRule {
+    agent: str
+    model: str
+    priority: int
+    budgetTokens: int
+    enabled: bool
+    defaultMode: str
+    extraArgs: list<str>
+    binary: str
+
+    func init(agent: str, model: str, priority: int, budgetTokens: int, enabled: bool, defaultMode: str, extraArgs: list<str>, binary: str) {
+        this.agent = agent
+        this.model = model
+        this.priority = priority
+        this.budgetTokens = budgetTokens
+        this.enabled = enabled
+        this.defaultMode = defaultMode
+        this.extraArgs = extraArgs
+        this.binary = binary
+    }
+}
+
+class RouteConfig {
+    windowDays: int
+    fallbackOnError: bool
+    rules: list<RouteRule>
+
+    func init(windowDays: int, fallbackOnError: bool, rules: list<RouteRule>) {
+        this.windowDays = windowDays
+        this.fallbackOnError = fallbackOnError
+        this.rules = rules
+    }
+}
+
+class RouteDecision {
+    ok: bool
+    agent: str
+    model: str
+    mode: str
+    priority: int
+    usedTokens: int
+    budgetTokens: int
+    remainingTokens: int
+    commandLine: str
+    reason: str
+
+    func init(ok: bool, reason: str) {
+        this.ok = ok
+        this.agent = ""
+        this.model = ""
+        this.mode = "safe"
+        this.priority = 0
+        this.usedTokens = 0
+        this.budgetTokens = 0
+        this.remainingTokens = 0
+        this.commandLine = ""
+        this.reason = reason
+    }
+}
+
+class RunResult {
+    ok: bool
+    agent: str
+    model: str
+    mode: str
+    exitCode: int
+    output: str
+    commandLine: str
+    attempts: int
+    fallbackUsed: bool
+    recordedTokens: int
+    message: str
+
+    func init(ok: bool, message: str) {
+        this.ok = ok
+        this.agent = ""
+        this.model = ""
+        this.mode = "safe"
+        this.exitCode = 0
+        this.output = ""
+        this.commandLine = ""
+        this.attempts = 0
+        this.fallbackUsed = false
+        this.recordedTokens = 0
+        this.message = message
+    }
+}
+
+func routeDefaultConfig() -> RouteConfig {
+    rules = list<RouteRule>()
+    rules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "safe", list<str>(), ""))
+    rules.push(RouteRule("codex", "gpt-5-codex", 2, 500000, true, "sandbox", list<str>(), ""))
+    rules.push(RouteRule("gemini", "gemini-3.5-flash", 3, 1000000, true, "safe", list<str>(), ""))
+    rules.push(RouteRule("copilot", "gpt-5", 4, 300000, true, "safe", list<str>(), ""))
+    rules.push(RouteRule("opencode", "default", 5, 0, true, "safe", list<str>(), ""))
+    return RouteConfig(1, true, rules)
+}
+
+func routeLoadConfig() -> RouteConfig {
+    rp = uppedRouterFile()
+    if !file.exists(rp) { return routeDefaultConfig() }
+    doc = json.parse(file.readAll(rp))
+    if !doc.isValid() || doc.kind() != "object" || !doc.has("rules") {
+        return routeDefaultConfig()
+    }
+    wd = 1
+    if doc.has("windowDays") && doc.get("windowDays").asInt() >= 0 {
+        wd = doc.get("windowDays").asInt()
+    }
+    fb = true
+    if doc.has("fallbackOnError") { fb = doc.get("fallbackOnError").asBool() }
+
+    rules = list<RouteRule>()
+    arr = doc.get("rules")
+    if arr.kind() == "array" {
+        for i in range(arr.len()) {
+            it = arr.at(i)
+            if it.kind() != "object" { continue }
+            ag = it.get("agent").asStr().toLower().trim()
+            if ag == "" { continue }
+            md = it.get("model").asStr().trim()
+            pr = it.get("priority").asInt()
+            if pr <= 0 { pr = i + 1 }
+            bg = it.get("budgetTokens").asInt()
+            if bg < 0 { bg = 0 }
+            en = true
+            if it.has("enabled") { en = it.get("enabled").asBool() }
+            dm = "safe"
+            if it.has("defaultMode") && it.get("defaultMode").asStr() != "" {
+                dm = it.get("defaultMode").asStr().toLower().trim()
+            }
+            ex = list<str>()
+            if it.has("extraArgs") && it.get("extraArgs").kind() == "array" {
+                ea = it.get("extraArgs")
+                for k in range(ea.len()) { ex.push(ea.at(k).asStr()) }
+            }
+            bn = ""
+            if it.has("binary") { bn = it.get("binary").asStr().trim() }
+            rules.push(RouteRule(ag, md, pr, bg, en, dm, ex, bn))
+        }
+    }
+    if len(rules) == 0 { return routeDefaultConfig() }
+    return RouteConfig(wd, fb, rules)
+}
+
+func routeSaveConfig(cfg: RouteConfig) -> bool {
+    uppedEnsureDirs()
+    doc = json.object()
+    doc.setStr("schema", "upped-router/v1")
+    doc.setInt("windowDays", cfg.windowDays)
+    doc.setBool("fallbackOnError", cfg.fallbackOnError)
+    arr = json.array()
+    for i in range(len(cfg.rules)) {
+        r = cfg.rules[i]
+        o = json.object()
+        o.setStr("agent", r.agent)
+        o.setStr("model", r.model)
+        o.setInt("priority", r.priority)
+        o.setInt("budgetTokens", r.budgetTokens)
+        o.setBool("enabled", r.enabled)
+        o.setStr("defaultMode", r.defaultMode)
+        o.setStr("binary", r.binary)
+        ea = json.array()
+        for k in range(len(r.extraArgs)) { ea.pushStr(r.extraArgs[k]) }
+        o.set("extraArgs", ea)
+        arr.push(o)
+    }
+    doc.set("rules", arr)
+    return file.writeAll(uppedRouterFile(), doc.stringify() + "\n") >= 0
+}
+
+func routeNormalizeMode(mode: str) -> str {
+    m = mode.toLower().trim()
+    if m == "auto" || m == "full-auto" || m == "edit" { return "auto" }
+    if m == "sandbox" || m == "seatbelt" || m == "plan" { return "sandbox" }
+    if m == "yolo" || m == "bypass" || m == "unsafe" { return "yolo" }
+    return "safe"
+}
+
+func routeModeArgs(agent: str, mode: str) -> list<str> {
+    ag = agent.toLower().trim()
+    m = routeNormalizeMode(mode)
+    if ag == "claude" {
+        if m == "auto" { return ["--permission-mode", "acceptEdits"] }
+        if m == "sandbox" { return ["--permission-mode", "plan"] }
+        if m == "yolo" { return ["--dangerously-skip-permissions"] }
+        return ["--permission-mode", "default"]
+    }
+    if ag == "codex" {
+        if m == "auto" { return ["--full-auto"] }
+        if m == "sandbox" { return ["--sandbox", "workspace-write"] }
+        if m == "yolo" { return ["--dangerously-bypass-approvals-and-sandbox"] }
+        return ["--sandbox", "read-only"]
+    }
+    if ag == "gemini" {
+        if m == "auto" { return ["--approval-mode", "auto_edit"] }
+        if m == "sandbox" { return ["--sandbox"] }
+        if m == "yolo" { return ["--yolo"] }
+        return list<str>()
+    }
+    if ag == "copilot" {
+        if m == "auto" { return ["--allow-all-tools"] }
+        if m == "sandbox" { return ["--deny-tool", "shell"] }
+        if m == "yolo" { return ["--allow-all-tools", "--allow-all-paths"] }
+        return list<str>()
+    }
+    if ag == "opencode" {
+        if m == "auto" || m == "yolo" { return ["--auto"] }
+        if m == "sandbox" { return ["--readonly"] }
+        return list<str>()
+    }
+    return list<str>()
+}
+
+func routeResolveBinary(rule: RouteRule) -> str {
+    envKey = "UPPED_AGENT_BIN_" + rule.agent.toUpper()
+    ov = os.env(envKey).trim()
+    if ov != "" { return ov }
+    if rule.binary != "" { return rule.binary }
+    return rule.agent
+}
+
+func routeBinaryAvailable(binPath: str) -> bool {
+    b = binPath.trim()
+    if b == "" { return false }
+    if b.startsWith("/") { return file.exists(b) }
+    return process.exec("command -v " + shellQuote(b) + " >/dev/null 2>&1") == 0
+}
+
+func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: list<str>) -> str {
+    bin = routeResolveBinary(rule)
+    ag = rule.agent.toLower().trim()
+    mdl = rule.model
+    if modelOv.trim() != "" { mdl = modelOv.trim() }
+    md = rule.defaultMode
+    if modeOv.trim() != "" { md = routeNormalizeMode(modeOv) }
+    else { md = routeNormalizeMode(md) }
+
+    parts = list<str>()
+    parts.push(shellQuote(bin))
+
+    # Agent-specific immediate non-interactive invoke prefix
+    if ag == "codex" {
+        parts.push("exec")
+    } else if ag == "opencode" {
+        parts.push("run")
+    }
+
+    # Model flag
+    if mdl != "" && mdl != "default" {
+        if ag == "claude" || ag == "copilot" {
+            parts.push("--model")
+            parts.push(shellQuote(mdl))
+        } else {
+            parts.push("-m")
+            parts.push(shellQuote(mdl))
+        }
+    }
+
+    # Translated unified auto / seatbelt / sandbox mode flags
+    mArgs = routeModeArgs(ag, md)
+    for i in range(len(mArgs)) {
+        parts.push(shellQuote(mArgs[i]))
+    }
+
+    # Persistent per-agent extra args from router.json
+    for i in range(len(rule.extraArgs)) {
+        parts.push(shellQuote(rule.extraArgs[i]))
+    }
+
+    # Ad-hoc passthrough args supplied after `--`
+    for i in range(len(passthroughArgs)) {
+        parts.push(shellQuote(passthroughArgs[i]))
+    }
+
+    # Prompt delivery per agent invoke convention
+    if ag == "claude" || ag == "gemini" || ag == "copilot" {
+        parts.push("-p")
+        parts.push(shellQuote(prompt))
+    } else {
+        parts.push(shellQuote(prompt))
+    }
+
+    return parts.join(" ")
+}
+
+func routeSortedIndices(rules: list<RouteRule>) -> list<int> {
+    n = len(rules)
+    idx = list<int>()
+    for i in range(n) { idx.push(i) }
+    # Simple stable insertion sort by priority ascending
+    for i in range(1, n) {
+        key = idx[i]
+        keyP = rules[key].priority
+        j = i - 1
+        while j >= 0 && rules[idx[j]].priority > keyP {
+            idx[j + 1] = idx[j]
+            j -= 1
+        }
+        idx[j + 1] = key
+    }
+    return idx
+}
+
+func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: list<str>, requireBinary: bool) -> list<RouteDecision> {
+    out = list<RouteDecision>()
+    us = usageSummarize(cfg.windowDays)
+    order = routeSortedIndices(cfg.rules)
+    forced = forceAgent.toLower().trim()
+
+    for oi in range(len(order)) {
+        r = cfg.rules[order[oi]]
+        if forced != "" {
+            if r.agent != forced { continue }
+        } else {
+            if !r.enabled { continue }
+        }
+
+        used = 0
+        if us.byAgent.has(r.agent) { used = us.byAgent[r.agent] }
+        rem = -1
+        if r.budgetTokens > 0 {
+            rem = r.budgetTokens - used
+            if rem < 0 { rem = 0 }
+            if forced == "" && rem == 0 { continue }
+        }
+
+        bin = routeResolveBinary(r)
+        if requireBinary && !routeBinaryAvailable(bin) { continue }
+
+        d = RouteDecision(true, "selected by priority " + str(r.priority))
+        d.agent = r.agent
+        d.model = r.model
+        if modelOv.trim() != "" { d.model = modelOv.trim() }
+        d.mode = routeNormalizeMode(r.defaultMode)
+        if modeOv.trim() != "" { d.mode = routeNormalizeMode(modeOv) }
+        d.priority = r.priority
+        d.usedTokens = used
+        d.budgetTokens = r.budgetTokens
+        d.remainingTokens = rem
+        d.commandLine = routeBuildCommand(r, prompt, modelOv, modeOv, passthroughArgs)
+        out.push(d)
+    }
+    return out
+}
+
+func routeRunShellCapture(cmdLine: str) -> list<str> {
+    # Returns [exitCodeStr, stdoutStderr]
+    marker = "__UPPED_ROUTE_RC__="
+    wrapped = "(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?"
+    raw = process.capture(wrapped)
+    idx = raw.lastIndexOf(marker)
+    if idx < 0 { return ["1", raw] }
+    outPart = raw.readN(0, idx).toStr().trimEnd()
+    rcPart = raw.readN(idx + len(marker), len(raw) - idx - len(marker)).toStr().trim()
+    return [rcPart, outPart]
+}
+
+func routeExecute(prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: list<str>, dryRun: bool) -> RunResult {
+    cleanPrompt = prompt.trim()
+    if cleanPrompt == "" {
+        return RunResult(false, "prompt is required (example: upped run \"summarize repo\")")
+    }
+    cfg = routeLoadConfig()
+    cands = routeSelectCandidates(cfg, cleanPrompt, forceAgent, modelOv, modeOv, passthroughArgs, !dryRun)
+    if len(cands) == 0 {
+        if forceAgent != "" {
+            return RunResult(false, "agent '" + forceAgent + "' not found or binary unavailable")
+        }
+        return RunResult(false, "no eligible agent route (all budgets exhausted, disabled, or binaries missing)")
+    }
+
+    if dryRun {
+        first = cands[0]
+        res = RunResult(true, "dry-run route: " + first.agent + " (" + first.model + ", mode=" + first.mode + ")")
+        res.agent = first.agent
+        res.model = first.model
+        res.mode = first.mode
+        res.commandLine = first.commandLine
+        return res
+    }
+
+    lastErrOut = ""
+    lastRc = 1
+    for i in range(len(cands)) {
+        c = cands[i]
+        resPair = routeRunShellCapture(c.commandLine)
+        rc = resPair[0].toInt()
+        outText = resPair[1]
+        if rc == 0 {
+            inTok = estimateTokens(cleanPrompt) + 120
+            outTok = estimateTokens(outText) + 40
+            usageRecord(c.agent, c.model, inTok, outTok)
+            rr = RunResult(true, "completed via " + c.agent + " (" + c.model + ", mode=" + c.mode + ")")
+            rr.agent = c.agent
+            rr.model = c.model
+            rr.mode = c.mode
+            rr.exitCode = 0
+            rr.output = outText
+            rr.commandLine = c.commandLine
+            rr.attempts = i + 1
+            rr.fallbackUsed = i > 0
+            rr.recordedTokens = inTok + outTok
+            return rr
+        }
+        lastRc = rc
+        lastErrOut = outText
+        if !cfg.fallbackOnError || forceAgent != "" {
+            fail = RunResult(false, c.agent + " exited with code " + str(rc))
+            fail.agent = c.agent
+            fail.model = c.model
+            fail.mode = c.mode
+            fail.exitCode = rc
+            fail.output = outText
+            fail.commandLine = c.commandLine
+            fail.attempts = i + 1
+            return fail
+        }
+    }
+
+    failAll = RunResult(false, "all " + str(len(cands)) + " eligible agent route(s) failed (last exit " + str(lastRc) + ")")
+    failAll.exitCode = lastRc
+    failAll.output = lastErrOut
+    failAll.attempts = len(cands)
+    return failAll
+}
+
+func routeUpsertRule(agentId: str, priority: int, budgetTokens: int, model: str, mode: str, extraArgs: list<str>, clearArgs: bool, binPath: str) -> bool {
+    ag = agentId.toLower().trim()
+    if ag == "" { return false }
+    cfg = routeLoadConfig()
+    found = false
+    for i in range(len(cfg.rules)) {
+        r = cfg.rules[i]
+        if r.agent == ag {
+            if priority > 0 { r.priority = priority }
+            if budgetTokens >= 0 { r.budgetTokens = budgetTokens }
+            if model != "" { r.model = model }
+            if mode != "" { r.defaultMode = routeNormalizeMode(mode) }
+            if clearArgs { r.extraArgs = list<str>() }
+            if len(extraArgs) > 0 { r.extraArgs = extraArgs }
+            if binPath != "" { r.binary = binPath }
+            found = true
+            break
+        }
+    }
+    if !found {
+        pr = priority
+        if pr <= 0 { pr = len(cfg.rules) + 1 }
+        bg = budgetTokens
+        if bg < 0 { bg = 0 }
+        md = mode
+        if md == "" { md = "safe" }
+        else { md = routeNormalizeMode(md) }
+        mdl = model
+        if mdl == "" { mdl = "default" }
+        cfg.rules.push(RouteRule(ag, mdl, pr, bg, true, md, extraArgs, binPath))
+    }
+    return routeSaveConfig(cfg)
+}
+
+func routeSetEnabled(agentId: str, enabled: bool) -> bool {
+    ag = agentId.toLower().trim()
+    cfg = routeLoadConfig()
+    for i in range(len(cfg.rules)) {
+        if cfg.rules[i].agent == ag {
+            cfg.rules[i].enabled = enabled
+            return routeSaveConfig(cfg)
+        }
+    }
+    return false
+}
+
+func routeSetWindow(days: int) -> bool {
+    if days < 0 { return false }
+    cfg = routeLoadConfig()
+    cfg.windowDays = days
+    return routeSaveConfig(cfg)
+}
+
+func routeFormatTable(cfg: RouteConfig) -> str {
+    us = usageSummarize(cfg.windowDays)
+    order = routeSortedIndices(cfg.rules)
+    winLabel = "all time"
+    if cfg.windowDays > 0 { winLabel = str(cfg.windowDays) + "d window" }
+
+    sb = StrBuf()
+    sb.append(uiHeader("upped route", winLabel) + "\n")
+    for oi in range(len(order)) {
+        r = cfg.rules[order[oi]]
+        used = 0
+        if us.byAgent.has(r.agent) { used = us.byAgent[r.agent] }
+        avail = routeBinaryAvailable(routeResolveBinary(r))
+
+        status = "ready"
+        statusStyled = term.green("ready")
+        if !r.enabled {
+            status = "disabled"
+            statusStyled = term.gray("disabled")
+        } else if r.budgetTokens > 0 && used >= r.budgetTokens {
+            status = "exhausted"
+            statusStyled = term.bold(term.red("exhausted"))
+        } else if !avail {
+            status = "no-bin"
+            statusStyled = term.yellow("no-bin")
+        }
+
+        quotaStr = formatTokensShort(used) + " / unlimited"
+        ratio = 0.0
+        if r.budgetTokens > 0 {
+            quotaStr = formatTokensShort(used) + " / " + formatTokensShort(r.budgetTokens)
+            ratio = float(used) / float(r.budgetTokens)
+        }
+        label = term.bold(term.cyan("#" + str(r.priority))) + " " + term.bold(r.agent)
+        detail = term.magenta(r.model) + " " + term.yellow("[" + r.defaultMode + "]") + " " + statusStyled + " " + term.dim(quotaStr)
+        sb.append(uiMeter(label, ratio, detail) + "\n")
+    }
+    return sb.str()
+}

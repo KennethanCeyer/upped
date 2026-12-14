@@ -1,0 +1,16 @@
+# Build artifacts
+/upped
+/bin/
+*.o
+*.ll
+*.out
+coverage.out
+
+# Editor & OS files
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Local test temp dirs
+.tmp/

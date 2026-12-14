@@ -1,0 +1,413 @@
+# Additional compiled-binary E2E workflows and edge-case branch coverage for upped
+
+import os
+import file
+import path
+import json
+import process
+import term
+import uppedRoot, uppedManifestPath, uppedRouterFile, shellQuote from paths
+import storeInit, storeLoadManifest, storeSaveManifest, extractSkillDescription, storeSaveSkill from store
+import scannerScanAll from scanner
+import applyToAgents, renderMemoryMarkdown from apply
+import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback, syncEnsureGitRepo from sync
+import extGet from extensions
+import memAdd, memRemove, memList from memory
+import usageRecord from usage
+import doctorRun, doctorFormat from doctor
+import tuneAnalyze from tune
+import routeLoadConfig, routeModeArgs, routeBinaryAvailable, routeSortedIndices, routeExecute, routeUpsertRule, routeSetWindow, routeDefaultConfig, routeSaveConfig from router
+import mcpHandleRequest from mcp
+import cmdDispatch, cmdTruncate from commands
+
+func makeEdgeSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_edge_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_NONINTERACTIVE", "1")
+    os.setEnv("GIT_TERMINAL_PROMPT", "0")
+    os.setEnv("UPPED_GH_BIN", "")
+    os.setEnv("UPPED_GIT_BIN", "")
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", "")
+    os.setEnv("UPPED_AGENT_BIN_CODEX", "")
+    os.setEnv("UPPED_AGENT_BIN_GEMINI", "")
+    term.setColor(false)
+    return root
+}
+
+func writeExecScript(p: str, body: str) {
+    file.mkdirAll(path.dir(p))
+    file.writeAll(p, "#!/bin/sh\n" + body + "\n")
+    process.exec("chmod +x " + shellQuote(p))
+}
+
+func makeFakeGhScript(p: str, mode: str) {
+    script = "#!/bin/sh\n"
+    script += "if [ \"$1\" = \"api\" ]; then\n"
+    if mode == "private_ok" {
+        script += "  echo '{\"login\":\"octocat\",\"plan\":{\"name\":\"pro\",\"private_repos\":9999}}'\n"
+    } else {
+        script += "  echo '{\"login\":\"freeuser\",\"plan\":{\"name\":\"free_legacy\",\"private_repos\":0}}'\n"
+    }
+    script += "  exit 0\n"
+    script += "fi\n"
+    script += "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then\n"
+    if mode == "view_exists" {
+        script += "  if [ \"$4\" = \"--json\" ]; then echo ''; fi\n"
+        script += "  exit 0\n"
+    } else {
+        script += "  exit 1\n"
+    }
+    script += "fi\n"
+    script += "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"create\" ]; then\n"
+    if mode == "create_fail" {
+        script += "  exit 1\n"
+    } else {
+        script += "  exit 0\n"
+    }
+    script += "fi\n"
+    script += "exit 0\n"
+    file.mkdirAll(path.dir(p))
+    file.writeAll(p, script)
+    process.exec("chmod +x " + shellQuote(p))
+}
+
+test "compiled binary E2E: routing quota drain, spillover, fallback, and passthrough" {
+    iso = makeEdgeSandbox("bin_route")
+    bin = "./upped"
+    assertTrue(file.exists(bin))
+
+    mockDir = path.join(iso, "bin")
+    logFile = path.join(iso, "calls.log")
+    claudeBin = path.join(mockDir, "mock_claude")
+    codexBin = path.join(mockDir, "mock_codex")
+    geminiBin = path.join(mockDir, "mock_gemini")
+    writeExecScript(claudeBin, "printf 'CLAUDE:%s\\n' \"$*\" >> " + shellQuote(logFile) + "\necho 'claude-reply'")
+    writeExecScript(codexBin, "printf 'CODEX:%s\\n' \"$*\" >> " + shellQuote(logFile) + "\necho 'codex-reply'")
+    writeExecScript(geminiBin, "printf 'GEMINI:%s\\n' \"$*\" >> " + shellQuote(logFile) + "\necho 'gemini-reply'")
+
+    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) +
+        " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) +
+        " UPPED_AGENT_BIN_CLAUDE=" + shellQuote(claudeBin) +
+        " UPPED_AGENT_BIN_CODEX=" + shellQuote(codexBin) +
+        " UPPED_AGENT_BIN_GEMINI=" + shellQuote(geminiBin) + " "
+
+    assertEq(process.exec(envPrefix + bin + " route set claude -p 1 -b 150 -m claude-sonnet-4 --mode auto --arg --verbose >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " route set codex -p 2 -b 400 -m gpt-5-codex --mode sandbox >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " route set gemini -p 3 -b 0 -m gemini-3.5-flash --mode yolo >/dev/null"), 0)
+
+    # First run drains claude (budget 150 < 160+ recorded tokens) with extra passthrough args
+    out1 = process.capture(envPrefix + bin + " run \"first task\" --auto -- --max-turns 3")
+    assertTrue(out1.contains("claude-reply"))
+    assertTrue(out1.contains("completed via claude"))
+
+    # Second run spills over to codex because claude budget is exhausted
+    out2 = process.capture(envPrefix + bin + " run \"second task\" --sandbox")
+    assertTrue(out2.contains("codex-reply"))
+    assertTrue(out2.contains("completed via codex"))
+
+    # Route table shows claude exhausted
+    rtOut = process.capture(envPrefix + bin + " route --no-color")
+    assertTrue(rtOut.contains("exhausted"))
+    assertTrue(rtOut.contains("codex"))
+
+    # Break codex to trigger live error fallback to gemini
+    writeExecScript(codexBin, "echo 'rate limit 429' >&2\nexit 1")
+    out3 = process.capture(envPrefix + bin + " run \"third task\" --yolo")
+    assertTrue(out3.contains("gemini-reply"))
+    assertTrue(out3.contains("fell back to gemini"))
+
+    # Verify exact translated flags recorded by mock binaries
+    calls = file.readAll(logFile)
+    assertTrue(calls.contains("CLAUDE:--model claude-sonnet-4 --permission-mode acceptEdits --verbose --max-turns 3 -p first task"))
+    assertTrue(calls.contains("CODEX:exec -m gpt-5-codex --sandbox workspace-write second task"))
+    assertTrue(calls.contains("GEMINI:-m gemini-3.5-flash --yolo -p third task"))
+
+    # Verify unified usage aggregated tokens across all three agents
+    usOut = process.capture(envPrefix + bin + " usage --no-color")
+    assertTrue(usOut.contains("claude"))
+    assertTrue(usOut.contains("codex"))
+    assertTrue(usOut.contains("gemini"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "compiled binary E2E: lifecycle init, memory, tag, rollback, git pack get/rm, doctor, tune, plug" {
+    iso = makeEdgeSandbox("bin_life")
+    bin = "./upped"
+    assertTrue(file.exists(bin))
+
+    # Seed local claude environment and a real local git extension pack
+    file.mkdirAll(path.join(iso, "home/.claude/skills/core"))
+    file.writeAll(path.join(iso, "home/.claude/skills/core/SKILL.md"), "---\ndescription: Core skill\n---\n# Core\n")
+    file.writeAll(path.join(iso, "home/.claude.json"), """{"mcpServers":{"sh1":{"command":"sh","args":["-c","echo ok"]}}}""")
+
+    packRepo = path.join(iso, "comm_pack")
+    file.mkdirAll(path.join(packRepo, "skills"))
+    file.writeAll(path.join(packRepo, "skills/flat-tip.md"), "# Flat tip\nKeep commands short.\n")
+    file.mkdirAll(path.join(packRepo, ".upped"))
+    file.writeAll(path.join(packRepo, ".upped/upped.json"), """{"mcp":{"inline-tool":{"command":"sh","args":["-c","echo hi"],"env":{"MODE":"fast"}}}}""")
+    process.exec("git -C " + shellQuote(packRepo) + " init -q && git -C " + shellQuote(packRepo) + " checkout -q -b main && git -C " + shellQuote(packRepo) + " config user.name test && git -C " + shellQuote(packRepo) + " config user.email test@local && git -C " + shellQuote(packRepo) + " add -A && git -C " + shellQuote(packRepo) + " commit -q -m init")
+
+    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) +
+        " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) +
+        " UPPED_NONINTERACTIVE=1 "
+
+    assertEq(process.exec(envPrefix + bin + " init >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " mem add \"Always verify coverage\" --tag qa >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " apply >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " tag v1.0.0 \"baseline\" >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " mem add \"Temporary note\" --tag tmp >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " rollback v1.0.0 >/dev/null"), 0)
+
+    memAfter = process.capture(envPrefix + bin + " mem ls --no-color")
+    assertTrue(memAfter.contains("Always verify coverage"))
+    assertFalse(memAfter.contains("Temporary note"))
+
+    # Pull public extension pack from local git repository with explicit @main ref
+    getOut = process.capture(envPrefix + bin + " get " + shellQuote(packRepo + "@main") + " --no-color")
+    assertTrue(getOut.contains("installed"))
+    lsOut = process.capture(envPrefix + bin + " ls --no-color")
+    assertTrue(lsOut.contains("flat-tip"))
+    assertTrue(lsOut.contains("inline-tool"))
+    assertEq(process.exec(envPrefix + bin + " rm comm_pack >/dev/null"), 0)
+
+    # Doctor, tune, plug, unplug
+    assertEq(process.exec(envPrefix + bin + " doctor --fix >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " tune --apply >/dev/null"), 0)
+    assertEq(process.exec(envPrefix + bin + " plug claude >/dev/null"), 0)
+    assertTrue(file.readAll(path.join(iso, "home/.claude.json")).contains("upped"))
+    assertEq(process.exec(envPrefix + bin + " unplug claude >/dev/null"), 0)
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "compiled binary E2E: stdio MCP server invokes upped_route and upped_run" {
+    iso = makeEdgeSandbox("bin_mcp_route")
+    bin = "./upped"
+    assertTrue(file.exists(bin))
+
+    claudeBin = path.join(iso, "bin/mock_claude")
+    writeExecScript(claudeBin, "echo 'mcp-run-ok'")
+
+    reqFile = path.join(iso, "reqs.jsonl")
+    reqs = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_route\",\"arguments\":{}}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_run\",\"arguments\":{\"prompt\":\"audit\",\"mode\":\"auto\",\"dryRun\":true}}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_run\",\"arguments\":{\"prompt\":\"audit\",\"agent\":\"claude\",\"mode\":\"auto\",\"dryRun\":false}}}\n"
+    file.writeAll(reqFile, reqs)
+
+    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) +
+        " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) +
+        " UPPED_AGENT_BIN_CLAUDE=" + shellQuote(claudeBin) + " "
+    out = process.capture(envPrefix + bin + " mcp < " + shellQuote(reqFile))
+    assertTrue(out.contains("upped route"))
+    assertTrue(out.contains("dry-run route"))
+    assertTrue(out.contains("mcp-run-ok"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "router, store, apply, scanner, doctor, extensions, sync, and commands edge branches" {
+    iso = makeEdgeSandbox("branches")
+
+    # 1. Store manifest repair + extractSkillDescription block scalar with empty next line
+    storeInit()
+    file.writeAll(uppedManifestPath(), "{}")
+    repaired = storeLoadManifest()
+    assertEq(repaired.get("skills").kind(), "object")
+    assertEq(repaired.get("mcp").kind(), "object")
+    assertEq(repaired.get("packs").kind(), "object")
+    assertEq(repaired.get("agents").kind(), "array")
+    assertEq(extractSkillDescription("---\ndescription: >-\n---\n# Heading\n"), "Heading")
+
+    # 2. Apply untagged memory + MCP entry without args array
+    memAdd("Untagged rule", "")
+    mb = renderMemoryMarkdown()
+    assertTrue(mb.contains("- Untagged rule"))
+    md = storeLoadManifest()
+    srv = json.object()
+    srv.setStr("command", "sh")
+    md.get("mcp").set("noargs", srv)
+    storeSaveManifest(md)
+    file.mkdirAll(path.join(iso, "home/.claude"))
+    repAp = applyToAgents("claude", false)
+    assertTrue(repAp.mcpsWritten >= 1)
+
+    # 3. Scanner warning when mcpServers is not an object
+    file.writeAll(path.join(iso, "home/.claude.json"), """{"mcpServers":["bad"]}""")
+    scRep = scannerScanAll("claude")
+    assertTrue(len(scRep.warnings) >= 1)
+    assertEq(cmdDispatch(["scan", "claude"]), 0)
+
+    # 4. Router edge cases: corrupt JSON, safe modes, binary check, sorting, upsert new agent, all-fail & empty candidates
+    file.writeAll(uppedRouterFile(), "{broken")
+    cfgDef = routeLoadConfig()
+    assertEq(len(cfgDef.rules), 5)
+    assertEq(len(routeModeArgs("gemini", "safe")), 0)
+    assertEq(len(routeModeArgs("copilot", "safe")), 0)
+    assertEq(len(routeModeArgs("opencode", "safe")), 0)
+    assertEq(len(routeModeArgs("unknown", "auto")), 0)
+    assertFalse(routeBinaryAvailable(""))
+    assertFalse(routeBinaryAvailable("/nonexistent/bin/path"))
+
+    assertTrue(routeUpsertRule("customagent", 0, -1, "", "", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("customagent", 1, 100, "custom-1", "auto", ["--x"], false, "/bin/sh"))
+    assertTrue(routeUpsertRule("customagent", 1, 100, "", "", list<str>(), true, ""))
+    # Force sorting swaps (priority 1 at the end of rules list)
+    cfg2 = routeLoadConfig()
+    ord = routeSortedIndices(cfg2.rules)
+    assertEq(cfg2.rules[ord[0]].agent, "claude")
+    assertFalse(routeSetWindow(-5))
+
+    # Missing forced agent & no eligible routes when binaries missing
+    noForced = routeExecute("hi", "nonexistent_agent", "", "safe", list<str>(), false)
+    assertFalse(noForced.ok)
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", "/nonexistent/claude")
+    os.setEnv("UPPED_AGENT_BIN_CODEX", "/nonexistent/codex")
+    os.setEnv("UPPED_AGENT_BIN_GEMINI", "/nonexistent/gemini")
+    os.setEnv("UPPED_AGENT_BIN_COPILOT", "/nonexistent/copilot")
+    os.setEnv("UPPED_AGENT_BIN_OPENCODE", "/nonexistent/opencode")
+    assertTrue(routeUpsertRule("customagent", 9, 100, "m", "safe", list<str>(), false, "/nonexistent/custom"))
+    noAny = routeExecute("hi", "", "", "safe", list<str>(), false)
+    assertFalse(noAny.ok)
+
+    # All eligible routes failing
+    failBin = path.join(iso, "bin/fail_agent")
+    writeExecScript(failBin, "echo boom\nexit 2")
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", failBin)
+    os.setEnv("UPPED_AGENT_BIN_CODEX", failBin)
+    failAll = routeExecute("hi", "", "", "safe", list<str>(), false)
+    assertFalse(failAll.ok)
+    assertTrue(failAll.message.contains("all"))
+    assertEq(failAll.exitCode, 2)
+
+    # 5. Commands edge branches
+    assertEq(cmdTruncate("abcdef", 3), "abc")
+    assertEq(cmdTruncate("abcdefghij", 6), "abc...")
+    assertEq(cmdDispatch(["route", "window"]), 1)
+    assertEq(cmdDispatch(["route", "window", "-2"]), 1)
+    assertEq(cmdDispatch(["route", "enable"]), 1)
+    assertEq(cmdDispatch(["route", "set"]), 1)
+    assertEq(cmdDispatch(["route", "set", "claude", "--clear-args", "--bin", "/bin/sh", "ignored"]), 0)
+    assertEq(cmdDispatch(["run", "hi", "--yolo", "--dry-run"]), 0)
+    assertEq(cmdDispatch(["run", "hi", "--safe", "--model", "m1", "--dry-run"]), 0)
+    assertEq(cmdDispatch(["run", "hi", "--agent", "nonexistent"]), 1)
+    assertEq(cmdDispatch(["usage", "add", "", "m", "1", "1"]), 1)
+    assertEq(cmdDispatch(["mem", "rm"]), 1)
+    assertEq(cmdDispatch(["mem", "find", "zzznomatch"]), 0)
+    mems = memList()
+    for i in range(len(mems)) { memRemove(mems[i].id) }
+    assertEq(cmdDispatch(["mem", "ls"]), 0)
+    assertEq(cmdDispatch(["mem", "export"]), 0)
+    assertEq(cmdDispatch(["history"]), 0)
+
+    # Empty store list & doctor no-agents + missing git + gh tier branches
+    process.exec("rm -rf " + shellQuote(path.join(iso, "upped")))
+    process.exec("rm -rf " + shellQuote(path.join(iso, "home/.claude")))
+    process.exec("rm -rf " + shellQuote(path.join(iso, "home/.claude.json")))
+    storeInit()
+    assertEq(cmdDispatch(["ls"]), 0)
+
+    os.setEnv("UPPED_GIT_BIN", "/nonexistent/git_bin")
+    dNoGit = doctorRun(false)
+    assertTrue(doctorFormat(dNoGit).contains("git binary not available"))
+    assertTrue(doctorFormat(dNoGit).contains("no local AI agents detected"))
+    os.setEnv("UPPED_GIT_BIN", "")
+
+    # Doctor with gh private_ok & gh private_unavailable + fixedCount formatting
+    ghOk = path.join(iso, "bin/gh_ok")
+    makeFakeGhScript(ghOk, "private_ok")
+    os.setEnv("UPPED_GH_BIN", ghOk)
+    dGhOk = doctorRun(false)
+    assertTrue(doctorFormat(dGhOk).contains("private repo available"))
+
+    ghPub = path.join(iso, "bin/gh_pub")
+    makeFakeGhScript(ghPub, "private_no")
+    os.setEnv("UPPED_GH_BIN", ghPub)
+    dGhPub = doctorRun(false)
+    assertTrue(doctorFormat(dGhPub).contains("private repo unavailable"))
+
+    # Doctor --fix with fixedCount > 0 + low score returning exit 1 via cmdDispatch
+    docBad = storeLoadManifest()
+    badMcp = json.object()
+    badMcp.setStr("command", "nonexistent_mcp_1")
+    badEnv = json.object()
+    badEnv.setStr("API_KEY", "sk-live-secret-9999999999999999")
+    badMcp.set("env", badEnv)
+    docBad.get("mcp").set("leak1", badMcp)
+    storeSaveManifest(docBad)
+    storeSaveSkill("s1", "local", "key sk-1234567890abcdefghijklmnop")
+    storeSaveSkill("s2", "local", "key ghp_1234567890abcdefghijklmnopqrstuv")
+    file.mkdirAll(path.join(iso, "home/.claude"))
+    file.writeAll(path.join(iso, "home/.claude.json"), "{invalid")
+    assertEq(cmdDispatch(["doctor"]), 1)
+    dFix = doctorRun(true)
+    assertTrue(dFix.fixedCount >= 1)
+    assertTrue(doctorFormat(dFix).contains("fixed"))
+
+    # 6. Extensions git clone, .md skill, .upped/upped.json env, reinstall, and clone error
+    packRepo = path.join(iso, "git_pack")
+    file.mkdirAll(path.join(packRepo, "skills"))
+    file.writeAll(path.join(packRepo, "skills/quick.md"), "# Quick\nBody\n")
+    file.mkdirAll(path.join(packRepo, ".upped"))
+    file.writeAll(path.join(packRepo, ".upped/upped.json"), """{"mcp":{"m_inline":{"command":"sh","args":["-c","true"],"env":{"K":"V"}}}}""")
+    process.exec("git -C " + shellQuote(packRepo) + " init -q && git -C " + shellQuote(packRepo) + " checkout -q -b main && git -C " + shellQuote(packRepo) + " config user.name t && git -C " + shellQuote(packRepo) + " config user.email t@t && git -C " + shellQuote(packRepo) + " add -A && git -C " + shellQuote(packRepo) + " commit -q -m init")
+    eg1 = extGet(packRepo + "@main", false)
+    assertTrue(eg1.ok)
+    # Re-install triggers rm -rf dstDir
+    eg2 = extGet(packRepo + "@main", false)
+    assertTrue(eg2.ok)
+    # Bad ref triggers git clone error
+    egBad = extGet(packRepo + "@nonexistent_branch_xyz", false)
+    assertFalse(egBad.ok)
+
+    # 7. Sync edge branches: rollback without .git/empty ref, create fail, view exists, duplicate tag, pull on existing repo
+    process.exec("rm -rf " + shellQuote(path.join(iso, "upped")))
+    storeInit()
+    assertFalse(syncRollback("").ok)
+    assertFalse(syncRollback("v1").ok)
+
+    ghFail = path.join(iso, "bin/gh_create_fail")
+    makeFakeGhScript(ghFail, "create_fail")
+    os.setEnv("UPPED_GH_BIN", ghFail)
+    assertEq(cmdDispatch(["sync", "--public", "--accept-public", "-m", "msg", "myrepo", "--unknown"]), 1)
+
+    # gh repo view exists (returns 0, empty url -> attaches github url -> push fails cleanly)
+    process.exec("rm -rf " + shellQuote(path.join(iso, "upped")))
+    storeInit()
+    ghView = path.join(iso, "bin/gh_view_exists")
+    makeFakeGhScript(ghView, "view_exists")
+    os.setEnv("UPPED_GH_BIN", ghView)
+    srView = syncPush("my-existing", false, false, "")
+    assertFalse(srView.ok)
+
+    # Duplicate tag failure + syncPull on existing git repo without origin
+    bareRemote = path.join(iso, "bare.git")
+    process.exec("git init -q --bare " + shellQuote(bareRemote))
+    process.exec("rm -rf " + shellQuote(path.join(iso, "upped")))
+    storeInit()
+    assertTrue(syncEnsureGitRepo())
+    assertTrue(syncTag("v0.1.0", "first").ok)
+    assertFalse(syncTag("v0.1.0", "dup").ok)
+    process.exec("git -C " + shellQuote(uppedRoot()) + " remote add origin " + shellQuote(bareRemote))
+    process.exec("git -C " + shellQuote(uppedRoot()) + " push -q -u origin HEAD")
+    # Remove origin and test syncPull adding origin and pulling
+    process.exec("git -C " + shellQuote(uppedRoot()) + " remote remove origin")
+    spOk = syncPull(bareRemote, false)
+    assertTrue(spOk.ok)
+    # Failed clone of invalid repo spec
+    process.exec("rm -rf " + shellQuote(path.join(iso, "upped")))
+    assertFalse(syncPull("/nonexistent/repo.git", false).ok)
+
+    # 8. MCP upped_run real execution & upped_sync success path
+    okBin = path.join(iso, "bin/ok_agent")
+    writeExecScript(okBin, "echo 'inproc-mcp-run'")
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", okBin)
+    rRun = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"upped_run","arguments":{"prompt":"check","agent":"claude","mode":"auto","dryRun":false}}}"""))
+    assertFalse(rRun.get("result").get("isError").asBool())
+
+    process.exec("rm -rf " + shellQuote(iso))
+}

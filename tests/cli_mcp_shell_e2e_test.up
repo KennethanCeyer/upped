@@ -1,0 +1,241 @@
+# Full unit + compiled binary E2E tests for CLI, interactive shell, and stdio JSON-RPC 2.0 MCP server
+
+import os
+import file
+import path
+import json
+import process
+import term
+import shellQuote from paths
+import mcpHandleRequest from mcp
+import cmdDispatch from commands
+import shellSplitArgs, shellExecLine from shell
+
+func makeE2eSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_e2e_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home/.claude/skills/hello"))
+    file.writeAll(path.join(root, "home/.claude/skills/hello/SKILL.md"), "---\ndescription: Hello skill\n---\n# Hello\n")
+    file.writeAll(path.join(root, "home/.claude.json"), """{"mcpServers":{"fs":{"command":"sh","args":["-c","echo ok"]}}}""")
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    return root
+}
+
+func resolveUppedBin() -> str {
+    if file.exists("./upped") { return "./upped" }
+    return "~/.local/bin/upped"
+}
+
+test "mcpHandleRequest covers JSON-RPC 2.0 protocol and all 10 upped tools" {
+    iso = makeE2eSandbox("mcp_unit")
+
+    # Initialize & ping & notification
+    rInit = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"""))
+    assertEq(rInit.get("id").asInt(), 1)
+    assertEq(rInit.get("result").get("serverInfo").get("name").asStr(), "upped")
+    assertEq(mcpHandleRequest("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""), "")
+    assertEq(mcpHandleRequest(""), "")
+
+    rPing = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":"p1","method":"ping"}"""))
+    assertEq(rPing.get("id").asStr(), "p1")
+
+    # Parse error & unknown method
+    rBad = json.parse(mcpHandleRequest("{broken"))
+    assertEq(rBad.get("error").get("code").asInt(), -32700)
+    rUnk = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":2,"method":"nope"}"""))
+    assertEq(rUnk.get("error").get("code").asInt(), -32601)
+
+    # tools/list returns all 12 tools
+    rTools = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}"""))
+    assertEq(rTools.get("result").get("tools").len(), 12)
+
+    # Call tools
+    rScan = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"upped_scan","arguments":{}}}"""))
+    assertTrue(rScan.get("result").get("content").at(0).get("text").asStr().contains("Scanned 1"))
+
+    rList = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"upped_list","arguments":{}}}"""))
+    assertTrue(rList.get("result").get("content").at(0).get("text").asStr().contains("hello"))
+
+    rMemSave = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"upped_memory_save","arguments":{"text":"Use camelCase in up","tag":"up"}}}"""))
+    assertTrue(rMemSave.get("result").get("content").at(0).get("text").asStr().contains("m1"))
+
+    rMemSearch = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"upped_memory_search","arguments":{"query":"camelCase"}}}"""))
+    assertTrue(rMemSearch.get("result").get("content").at(0).get("text").asStr().contains("m1"))
+
+    rApply = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"upped_apply","arguments":{"agent":"claude","dryRun":true}}}"""))
+    assertTrue(rApply.get("result").get("content").at(0).get("text").asStr().contains("Dry-run"))
+
+    rUsage = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"upped_usage","arguments":{"days":30}}}"""))
+    assertTrue(rUsage.get("result").get("content").at(0).get("text").asStr().contains("upped usage"))
+
+    rDoc = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"upped_doctor","arguments":{"fix":false}}}"""))
+    assertTrue(rDoc.get("result").get("content").at(0).get("text").asStr().contains("upped doctor"))
+
+    rTune = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"upped_tune","arguments":{"apply":false}}}"""))
+    assertTrue(rTune.get("result").get("content").at(0).get("text").asStr().contains("upped tune"))
+
+    rRoute = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"upped_route","arguments":{}}}"""))
+    assertTrue(rRoute.get("result").get("content").at(0).get("text").asStr().contains("upped route"))
+
+    rRunDry = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"upped_run","arguments":{"prompt":"audit tests","mode":"auto","dryRun":true}}}"""))
+    assertTrue(rRunDry.get("result").get("content").at(0).get("text").asStr().contains("dry-run route"))
+
+    rGetBad = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"upped_get","arguments":{"spec":""}}}"""))
+    assertTrue(rGetBad.get("result").get("isError").asBool())
+
+    rUnkTool = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}"""))
+    assertTrue(rUnkTool.get("result").get("isError").asBool())
+
+    # MCP sync with forced non-private tier must return caution error instead of blocking
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "1")
+    rSyncWarn = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"upped_sync","arguments":{}}}"""))
+    assertTrue(rSyncWarn.get("result").get("isError").asBool())
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "shell argument splitter and command dispatcher cover all subcommands" {
+    iso = makeE2eSandbox("cmd_unit")
+    term.setColor(false)
+
+    sp = shellSplitArgs("mem add \"hello world\" --tag 'my tag'")
+    assertEq(len(sp), 5)
+    assertEq(sp[2], "hello world")
+    assertEq(sp[4], "my tag")
+    assertEq(shellExecLine(""), 0)
+    assertEq(shellExecLine("version"), 0)
+    assertEq(shellExecLine("clear"), 0)
+    print("")
+    assertEq(shellExecLine("exit"), -1)
+
+    assertEq(cmdDispatch(list<str>()), 0)
+    assertEq(cmdDispatch(["help"]), 0)
+    assertEq(cmdDispatch(["version"]), 0)
+    assertEq(cmdDispatch(["init"]), 0)
+    assertEq(cmdDispatch(["scan", "claude"]), 0)
+    assertEq(cmdDispatch(["/ls"]), 0)
+    assertEq(cmdDispatch(["apply", "--dry-run"]), 0)
+    assertEq(cmdDispatch(["apply", "claude"]), 0)
+    assertEq(cmdDispatch(["plug", "claude"]), 0)
+    assertEq(cmdDispatch(["unplug", "claude"]), 0)
+    assertEq(cmdDispatch(["mem", "add", "--tag", "dev", "keep", "it", "minimal"]), 0)
+    assertEq(cmdDispatch(["mem", "ls"]), 0)
+    assertEq(cmdDispatch(["mem", "find", "minimal"]), 0)
+    assertEq(cmdDispatch(["mem", "export"]), 0)
+    assertEq(cmdDispatch(["mem", "rm", "m1"]), 0)
+    assertEq(cmdDispatch(["mem", "rm", "m99"]), 1)
+    assertEq(cmdDispatch(["mem", "badsub"]), 1)
+    assertEq(cmdDispatch(["usage", "add", "claude", "claude-sonnet", "1000", "500"]), 0)
+    assertEq(cmdDispatch(["usage", "7"]), 0)
+    assertEq(cmdDispatch(["usage", "all"]), 0)
+    assertEq(cmdDispatch(["usage", "add", "bad"]), 1)
+    assertEq(cmdDispatch(["tag", "v0.1.0", "init"]), 0)
+    assertEq(cmdDispatch(["history", "5"]), 0)
+    assertEq(cmdDispatch(["rollback", "v0.1.0"]), 0)
+    assertEq(cmdDispatch(["tag"]), 1)
+    assertEq(cmdDispatch(["rollback"]), 1)
+    assertEq(cmdDispatch(["get"]), 1)
+    assertEq(cmdDispatch(["rm"]), 1)
+    assertEq(cmdDispatch(["doctor"]), 0)
+    assertEq(cmdDispatch(["doctor", "--fix"]), 0)
+    assertEq(cmdDispatch(["tune"]), 0)
+    assertEq(cmdDispatch(["tune", "--apply"]), 0)
+    assertEq(cmdDispatch(["mem", "add"]), 1)
+    assertEq(cmdDispatch(["unplug", "cursor"]), 0)
+    assertEq(cmdDispatch(["plug", "nonexistent"]), 0)
+    assertEq(cmdDispatch(["pull"]), 1)
+
+    # Local extension get + ls with pack + rm via cmdDispatch
+    extLocal = path.join(iso, "local-pack")
+    file.mkdirAll(path.join(extLocal, "skills/tip"))
+    file.writeAll(path.join(extLocal, "skills/tip/SKILL.md"), "# Tip\nShort.\n")
+    assertEq(cmdDispatch(["get", extLocal]), 0)
+    assertEq(cmdDispatch(["ls"]), 0)
+    assertEq(cmdDispatch(["rm", "local-pack"]), 0)
+    assertEq(cmdDispatch(["rm", "local-pack"]), 1)
+
+    # Sync via cmdDispatch with mock gh
+    bareC = path.join(iso, "cmd_remote.git")
+    process.exec("git init -q --bare " + shellQuote(bareC))
+    ghC = path.join(iso, "gh_cmd.sh")
+    file.writeAll(ghC, "#!/usr/bin/env bash\nif [ \"$1\" = \"api\" ]; then echo '{\"login\":\"u\",\"plan\":{\"private_repos\":10}}'; exit 0; fi\nif [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then exit 1; fi\nif [ \"$1\" = \"repo\" ] && [ \"$2\" = \"create\" ]; then for a in \"$@\"; do case \"$a\" in --source=*) s=\"${a#--source=}\";; esac; done; git -C \"$s\" remote add origin " + shellQuote(bareC) + "; git -C \"$s\" push -q -u origin HEAD; exit 0; fi\n")
+    process.exec("chmod +x " + shellQuote(ghC))
+    os.setEnv("UPPED_GH_BIN", ghC)
+    assertEq(cmdDispatch(["sync", "--repo", "my-kit", "-m", "cmd sync"]), 0)
+    assertEq(cmdDispatch(["pull", bareC, "--no-apply"]), 0)
+    os.setEnv("UPPED_GH_BIN", "")
+
+    assertEq(cmdDispatch(["unknown-xyz"]), 1)
+
+    term.resetColor()
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "compiled binary E2E: interactive shell, stdio MCP, and public-tier interactive consent" {
+    iso = makeE2eSandbox("bin_e2e")
+    bin = resolveUppedBin()
+    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) + " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) + " "
+
+    # 1. Interactive shell piped session E2E
+    shellIn = "init\nmem add \"prefer concise prose\" --tag docs\nmem ls\nusage add gemini gemini-flash 2000 1000\nusage\n/ls\nexit\n"
+    shellOut = process.capture("printf " + shellQuote(shellIn) + " | " + envPrefix + shellQuote(bin) + " --no-color")
+    assertTrue(shellOut.contains("interactive shell"))
+    assertTrue(shellOut.contains("initialized kit"))
+    assertTrue(shellOut.contains("prefer concise prose"))
+    assertTrue(shellOut.contains("3.0k"))
+    assertTrue(file.exists(path.join(iso, "upped/shell_history")))
+
+    # 2. Stdio MCP E2E (newline-delimited + Content-Length framed)
+    mcpReq1 = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n"
+    mcpReq2 = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_list\",\"arguments\":{}}}\n"
+    mcpOut = process.capture("printf " + shellQuote(mcpReq1 + mcpReq2) + " | " + envPrefix + shellQuote(bin) + " mcp")
+    assertTrue(mcpOut.contains("2024-11-05"))
+    assertTrue(mcpOut.contains("hello"))
+
+    body3 = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}"
+    framed = "Content-Length: " + str(len(body3)) + "\r\n\r\n" + body3
+    mcpOut2 = process.capture("printf " + shellQuote(framed) + " | " + envPrefix + shellQuote(bin) + " mcp")
+    assertTrue(mcpOut2.contains("Content-Length:"))
+    assertTrue(mcpOut2.contains("\"id\":3"))
+
+    # 3. Real CLI public-tier caution + explicit interactive consent ('n' declines, 'y' approves)
+    bare = path.join(iso, "pub_remote.git")
+    process.exec("git init -q --bare " + shellQuote(bare))
+    ghMock = path.join(iso, "gh_nopriv.sh")
+    ghLog = path.join(iso, "gh_nopriv.log")
+    file.writeAll(ghMock, """#!/usr/bin/env bash
+set -e
+echo "$@" >> """ + shellQuote(ghLog) + """
+if [ "$1" = "api" ] && [ "$2" = "user" ]; then
+  echo '{"login":"demo","plan":{"name":"public-only","private_repos":0}}'
+  exit 0
+fi
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
+  exit 1
+fi
+if [ "$1" = "repo" ] && [ "$2" = "create" ]; then
+  src=""
+  for arg in "$@"; do
+    case "$arg" in --source=*) src="${arg#--source=}" ;; esac
+  done
+  git -C "$src" remote add origin """ + shellQuote(bare) + """
+  git -C "$src" push -q -u origin HEAD
+  exit 0
+fi
+""")
+    process.exec("chmod +x " + shellQuote(ghMock))
+    syncEnv = envPrefix + "UPPED_GH_BIN=" + shellQuote(ghMock) + " "
+
+    outNo = process.capture("printf 'n\\n' | " + syncEnv + shellQuote(bin) + " --no-color sync demo-kit")
+    assertTrue(outNo.contains("CAUTION"))
+    assertTrue(outNo.contains("cancelled"))
+
+    outYes = process.capture("printf 'y\\n' | " + syncEnv + shellQuote(bin) + " --no-color sync demo-kit")
+    assertTrue(outYes.contains("CAUTION"))
+    assertTrue(outYes.contains("created public repo"))
+    assertTrue(file.readAll(ghLog).contains("--public"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "upped": {
+      "command": "upped",
+      "args": ["mcp"],
+      "env": {}
+    }
+  }
+}

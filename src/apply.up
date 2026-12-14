@@ -1,0 +1,173 @@
+# Safe cross-agent installation & propagation engine with managed memory blocks
+
+import file
+import path
+import json
+import uppedMemoryFile from paths
+import storeLoadManifest, storeReadSkill from store
+import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
+
+class ApplyReport {
+    agentsUpdated: list<str>
+    skillsWritten: int
+    mcpsWritten: int
+    memoryInjected: int
+    dryRun: bool
+    actions: list<str>
+
+    func init(dryRun: bool) {
+        this.agentsUpdated = list<str>()
+        this.skillsWritten = 0
+        this.mcpsWritten = 0
+        this.memoryInjected = 0
+        this.dryRun = dryRun
+        this.actions = list<str>()
+    }
+}
+
+func renderMemoryMarkdown() -> str {
+    mp = uppedMemoryFile()
+    if !file.exists(mp) { return "" }
+    doc = json.parse(file.readAll(mp))
+    if !doc.isValid() || !doc.has("items") { return "" }
+    items = doc.get("items")
+    if items.len() == 0 { return "" }
+    sb = StrBuf()
+    sb.append("<!-- upped:start -->\n")
+    sb.append("## Personal Memory (managed by upped)\n\n")
+    for i in range(items.len()) {
+        it = items.at(i)
+        tag = it.get("tag").asStr()
+        txt = it.get("text").asStr()
+        if tag != "" {
+            sb.append("- [" + tag + "] " + txt + "\n")
+        } else {
+            sb.append("- " + txt + "\n")
+        }
+    }
+    sb.append("<!-- upped:end -->")
+    return sb.str()
+}
+
+func mergeManagedBlock(existing: str, block: str) -> str {
+    startMark = "<!-- upped:start -->"
+    endMark = "<!-- upped:end -->"
+    sIdx = existing.indexOf(startMark)
+    eIdx = existing.indexOf(endMark)
+    if sIdx >= 0 && eIdx > sIdx {
+        before = existing.readN(0, sIdx).toStr()
+        afterStart = eIdx + len(endMark)
+        after = existing.readN(afterStart, len(existing) - afterStart).toStr()
+        if block == "" {
+            return (before.trimEnd() + "\n" + after.trimStart()).trim() + "\n"
+        }
+        return before + block + after
+    }
+    if block == "" { return existing }
+    if existing.trim() == "" {
+        return block + "\n"
+    }
+    return existing.trimEnd() + "\n\n" + block + "\n"
+}
+
+func applyMcpToFile(mcpFile: str, mcpKey: str, mcpsDoc: Json, dryRun: bool, rep: ApplyReport) {
+    ks = mcpsDoc.keys()
+    ks.sort()
+    if len(ks) == 0 { return }
+
+    root = json.object()
+    if file.exists(mcpFile) {
+        parsed = json.parse(file.readAll(mcpFile))
+        if parsed.isValid() && parsed.kind() == "object" {
+            root = parsed
+        }
+    }
+    servers = json.object()
+    if root.has(mcpKey) && root.get(mcpKey).kind() == "object" {
+        servers = root.get(mcpKey)
+    }
+
+    for i in range(len(ks)) {
+        name = ks[i]
+        src = mcpsDoc.get(name)
+        entry = json.object()
+        entry.setStr("command", src.get("command").asStr())
+        if src.has("args") && src.get("args").kind() == "array" {
+            entry.set("args", src.get("args"))
+        } else {
+            entry.set("args", json.array())
+        }
+        if src.has("env") && src.get("env").kind() == "object" {
+            entry.set("env", src.get("env"))
+        }
+        servers.set(name, entry)
+        rep.mcpsWritten += 1
+        rep.actions.push("mcp " + name + " -> " + mcpFile)
+    }
+
+    if !dryRun {
+        file.mkdirAll(path.dir(mcpFile))
+        root.set(mcpKey, servers)
+        file.writeAll(mcpFile, root.stringify() + "\n")
+    }
+}
+
+func applyToAgent(spec: AgentSpec, doc: Json, memBlock: str, dryRun: bool, rep: ApplyReport) {
+    skills = doc.get("skills")
+    sks = skills.keys()
+    sks.sort()
+    for i in range(len(sks)) {
+        sname = sks[i]
+        content = storeReadSkill(sname)
+        if content == "" { continue }
+        dstDir = path.join(spec.skillsDir, sname)
+        dstFile = path.join(dstDir, "SKILL.md")
+        rep.skillsWritten += 1
+        rep.actions.push("skill " + sname + " -> " + dstFile)
+        if !dryRun {
+            file.mkdirAll(dstDir)
+            file.writeAll(dstFile, content)
+        }
+    }
+
+    mcps = doc.get("mcp")
+    applyMcpToFile(spec.mcpFile, spec.mcpKey, mcps, dryRun, rep)
+
+    if memBlock != "" {
+        existing = ""
+        if file.exists(spec.rulesFile) {
+            existing = file.readAll(spec.rulesFile)
+        }
+        merged = mergeManagedBlock(existing, memBlock)
+        rep.memoryInjected += 1
+        rep.actions.push("memory -> " + spec.rulesFile)
+        if !dryRun {
+            file.mkdirAll(path.dir(spec.rulesFile))
+            file.writeAll(spec.rulesFile, merged)
+        }
+    }
+    rep.agentsUpdated.push(spec.id)
+}
+
+func applyToAgents(targetAgent: str, dryRun: bool) -> ApplyReport {
+    rep = ApplyReport(dryRun)
+    doc = storeLoadManifest()
+    memBlock = renderMemoryMarkdown()
+    specs = scannerAllAgents()
+    flt = targetAgent.toLower().trim()
+    explicitTarget = flt != "" && flt != "all"
+
+    for i in range(len(specs)) {
+        sp = specs[i]
+        if explicitTarget {
+            if sp.id == flt {
+                applyToAgent(sp, doc, memBlock, dryRun, rep)
+            }
+        } else {
+            if scannerAgentPresent(sp) {
+                applyToAgent(sp, doc, memBlock, dryRun, rep)
+            }
+        }
+    }
+    return rep
+}

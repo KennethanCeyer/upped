@@ -1,0 +1,14 @@
+{
+  "name": "upped",
+  "version": "0.1.0",
+  "description": "AI dev extension kit: unified skills, local MCP, prompt memory, model routing, sync, usage, doctor, and tune",
+  "skills": [
+    "skills/upped"
+  ],
+  "mcpServers": {
+    "upped": {
+      "command": "upped",
+      "args": ["mcp"]
+    }
+  }
+}

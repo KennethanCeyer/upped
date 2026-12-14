@@ -1,0 +1,240 @@
+# Environment diagnostics & safe auto-remediation (`upped doctor [--fix]`)
+
+import file
+import path
+import json
+import process
+import term
+import uppedRoot, uppedManifestPath, uppedMcpDir, shellQuote from paths
+import parameterizeEnv, scanTextForSecrets from secrets
+import storeInit, storeLoadManifest, storeSaveManifest, storeReadSkill from store
+import scannerAllAgents, scannerAgentPresent from scanner
+import syncCheckPrivateTier, syncGitBin from sync
+import memTotalTokens from memory
+import uiHeader, uiOk, uiWarn, uiErr, uiKv from ui
+
+class DoctorFinding {
+    level: str
+    code: str
+    message: str
+
+    func init(level: str, code: str, message: str) {
+        this.level = level
+        this.code = code
+        this.message = message
+    }
+}
+
+class DoctorReport {
+    score: int
+    findings: list<DoctorFinding>
+    fixedCount: int
+
+    func init() {
+        this.score = 100
+        this.findings = list<DoctorFinding>()
+        this.fixedCount = 0
+    }
+
+    func add(level: str, code: str, msg: str) {
+        this.findings.push(DoctorFinding(level, code, msg))
+        if level == "err" { this.score -= 18 }
+        else if level == "warn" { this.score -= 7 }
+        if this.score < 0 { this.score = 0 }
+    }
+}
+
+func doctorCommandAvailable(cmd: str) -> bool {
+    c = cmd.trim()
+    if c == "" { return false }
+    if c.startsWith("http://") || c.startsWith("https://") { return true }
+    if c.startsWith("/") { return file.exists(c) }
+    return process.exec("command -v " + shellQuote(c) + " >/dev/null 2>&1") == 0
+}
+
+func doctorRedactStoreMcpSecrets() -> int {
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    ks = mcps.keys()
+    fixed = 0
+    for i in range(len(ks)) {
+        nm = ks[i]
+        srv = mcps.get(nm)
+        if !srv.has("env") || srv.get("env").kind() != "object" { continue }
+        envJ = srv.get("env")
+        eks = envJ.keys()
+        changed = false
+        for k in range(len(eks)) {
+            ek = eks[k]
+            ev = envJ.get(ek).asStr()
+            safe = parameterizeEnv(ek, ev)
+            if safe != ev {
+                envJ.setStr(ek, safe)
+                changed = true
+                fixed += 1
+            }
+        }
+        if changed {
+            srv.set("env", envJ)
+            mcps.set(nm, srv)
+            mp = path.join(uppedMcpDir(), nm + ".json")
+            file.writeAll(mp, srv.stringify() + "\n")
+        }
+    }
+    if fixed > 0 {
+        doc.set("mcp", mcps)
+        storeSaveManifest(doc)
+    }
+    return fixed
+}
+
+func doctorRun(autoFix: bool) -> DoctorReport {
+    rep = DoctorReport()
+
+    # 1. Canonical store check
+    mp = uppedManifestPath()
+    if !file.exists(mp) {
+        if autoFix {
+            storeInit()
+            rep.fixedCount += 1
+            rep.add("ok", "store", "initialized canonical store at " + uppedRoot())
+        } else {
+            rep.add("warn", "store", "canonical store not initialized (run `upped init`)")
+        }
+    } else {
+        raw = file.readAll(mp)
+        parsed = json.parse(raw)
+        if !parsed.isValid() {
+            rep.add("err", "manifest", "corrupt upped.json in " + uppedRoot())
+        } else {
+            rep.add("ok", "manifest", "upped.json valid")
+        }
+    }
+
+    # 2. Agent detection & MCP JSON validity
+    specs = scannerAllAgents()
+    detected = 0
+    for i in range(len(specs)) {
+        sp = specs[i]
+        if !scannerAgentPresent(sp) { continue }
+        detected += 1
+        if file.exists(sp.mcpFile) {
+            raw = file.readAll(sp.mcpFile).trim()
+            if raw != "" {
+                jd = json.parse(raw)
+                if !jd.isValid() {
+                    rep.add("err", "agent-json", sp.id + ": invalid JSON in " + sp.mcpFile)
+                }
+            }
+        }
+    }
+    if detected == 0 {
+        rep.add("warn", "agents", "no local AI agents detected")
+    } else {
+        rep.add("ok", "agents", str(detected) + " local agent environment(s) detected")
+    }
+
+    # 3. MCP binaries & hardcoded secret checks
+    if autoFix {
+        rf = doctorRedactStoreMcpSecrets()
+        if rf > 0 {
+            rep.fixedCount += rf
+            rep.add("ok", "secrets-fix", "parameterized " + str(rf) + " raw secret env value(s)")
+        }
+    }
+
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    mks = mcps.keys()
+    mks.sort()
+    missingCmds = 0
+    secretLeaks = 0
+    for i in range(len(mks)) {
+        mn = mks[i]
+        srv = mcps.get(mn)
+        cmd = srv.get("command").asStr()
+        if !doctorCommandAvailable(cmd) {
+            missingCmds += 1
+            rep.add("warn", "mcp-bin", "mcp '" + mn + "' command not found: " + cmd)
+        }
+        if srv.has("env") && srv.get("env").kind() == "object" {
+            ej = srv.get("env")
+            eks = ej.keys()
+            for k in range(len(eks)) {
+                ek = eks[k]
+                ev = ej.get(ek).asStr()
+                if parameterizeEnv(ek, ev) != ev {
+                    secretLeaks += 1
+                    rep.add("err", "secret", "raw secret in mcp '" + mn + "' env " + ek + " (run `upped doctor --fix`)")
+                }
+            }
+        }
+    }
+    if len(mks) > 0 && missingCmds == 0 {
+        rep.add("ok", "mcp", str(len(mks)) + " MCP command(s) verified")
+    }
+
+    # 4. Skill size & embedded secret checks
+    skills = doc.get("skills")
+    sks = skills.keys()
+    sks.sort()
+    for i in range(len(sks)) {
+        sn = sks[i]
+        content = storeReadSkill(sn)
+        if len(content) > 12000 {
+            rep.add("warn", "skill-size", "skill '" + sn + "' is " + str(len(content)) + " bytes; consider splitting")
+        }
+        hits = scanTextForSecrets(content)
+        if len(hits) > 0 {
+            secretLeaks += len(hits)
+            rep.add("err", "skill-secret", "potential secret in skill '" + sn + "' (" + hits[0] + ")")
+        }
+    }
+    if secretLeaks == 0 {
+        rep.add("ok", "secrets", "no hardcoded secrets detected in tracked store")
+    }
+
+    # 5. Memory footprint check
+    memTok = memTotalTokens()
+    if memTok > 2000 {
+        rep.add("warn", "memory-size", "prompt memory is ~" + str(memTok) + " tokens; run `upped tune`")
+    } else {
+        rep.add("ok", "memory", "prompt memory footprint ~" + str(memTok) + " tokens")
+    }
+
+    # 6. Git & GitHub sync readiness
+    git = syncGitBin()
+    if !doctorCommandAvailable(git) {
+        rep.add("err", "git", "git binary not available")
+    } else {
+        tier = syncCheckPrivateTier()
+        if !tier.ok {
+            rep.add("warn", "github", tier.reason)
+        } else if tier.canPrivate {
+            rep.add("ok", "github", "gh authenticated as " + tier.login + " (private repo available)")
+        } else {
+            rep.add("warn", "github", "gh authenticated as " + tier.login + " (private repo unavailable; public requires consent)")
+        }
+    }
+
+    return rep
+}
+
+func doctorFormat(rep: DoctorReport) -> str {
+    sb = StrBuf()
+    scTxt = "score " + str(rep.score) + "/100"
+    scStyled = term.bold(term.green(scTxt))
+    if rep.score < 50 { scStyled = term.bold(term.red(scTxt)) }
+    else if rep.score < 80 { scStyled = term.bold(term.yellow(scTxt)) }
+    sb.append(uiHeader("upped doctor", scStyled) + "\n")
+    for i in range(len(rep.findings)) {
+        f = rep.findings[i]
+        if f.level == "ok" { sb.append("  " + uiOk(f.message) + "\n") }
+        else if f.level == "warn" { sb.append("  " + uiWarn(f.message) + "\n") }
+        else { sb.append("  " + uiErr(f.message) + "\n") }
+    }
+    if rep.fixedCount > 0 {
+        sb.append("\n" + uiKv("fixed", term.green(str(rep.fixedCount) + " issue(s)")) + "\n")
+    }
+    return sb.str()
+}
