@@ -1,0 +1,598 @@
+import { useState } from 'react'
+import { CodeBlock } from '../components/CodeBlock.upx'
+
+const DEFAULT_AGENTS = [
+    {
+        id: "claude",
+        label: "Claude Code",
+        binary: "claude",
+        model: "claude-sonnet-4",
+        budget: 500000,
+        quotaPct: 72,
+        enabled: true
+    },
+    {
+        id: "codex",
+        label: "Codex",
+        binary: "codex",
+        model: "gpt-5-codex",
+        budget: 500000,
+        quotaPct: 85,
+        enabled: true
+    },
+    {
+        id: "gemini",
+        label: "Gemini CLI",
+        binary: "gemini",
+        model: "gemini-3.5-flash",
+        budget: 1000000,
+        quotaPct: 94,
+        enabled: true
+    },
+    {
+        id: "cursor",
+        label: "Cursor",
+        binary: "cursor-agent",
+        model: "claude-sonnet-4",
+        budget: 400000,
+        quotaPct: 60,
+        enabled: true
+    },
+    {
+        id: "opencode",
+        label: "OpenCode",
+        binary: "opencode",
+        model: "default",
+        budget: 0,
+        quotaPct: 100,
+        enabled: true
+    }
+]
+
+const SAMPLE_PROMPTS = [
+    "fix failing tests in src/",
+    "review recent diff for security issues",
+    "refactor auth middleware and add unit tests",
+    "summarize memory allocations in router.up"
+]
+
+func shellQuote(text) {
+    const clean = text.replaceAll("\"", "\\\"")
+    return "\"" + clean + "\""
+}
+
+func formatTokens(n) {
+    if n <= 0 { return "unlimited" }
+    if n >= 1000000 {
+        return (n / 1000000).toFixed(1) + "M tok"
+    }
+    return Math.round(n / 1000) + "k tok"
+}
+
+func resolveEffectiveMode(autoApprove, osSandbox) {
+    if autoApprove && osSandbox { return "sandbox-auto" }
+    if autoApprove { return "auto" }
+    if osSandbox { return "sandbox" }
+    return "safe"
+}
+
+func buildNativeCommand(agent, prompt, autoApprove, osSandbox, extraArgs) {
+    const id = agent.id
+    const parts = [agent.binary]
+
+    if id === "codex" {
+        parts.push("exec")
+    } else if id === "opencode" {
+        parts.push("run")
+    }
+
+    if agent.model && agent.model !== "default" {
+        if id === "claude" {
+            parts.push("--model")
+            parts.push(agent.model)
+        } else if id === "cursor" {
+            parts.push("--model")
+            parts.push(agent.model)
+        } else {
+            parts.push("-m")
+            parts.push(agent.model)
+        }
+    }
+
+    // Native approval and OS sandbox flag translation
+    if id === "claude" {
+        if autoApprove && osSandbox {
+            parts.push("--permission-mode")
+            parts.push("acceptEdits")
+            parts.push("--sandbox")
+        } else if autoApprove {
+            parts.push("--permission-mode")
+            parts.push("acceptEdits")
+        } else if osSandbox {
+            parts.push("--permission-mode")
+            parts.push("plan")
+        } else {
+            parts.push("--permission-mode")
+            parts.push("default")
+        }
+    } else if id === "codex" {
+        if autoApprove && osSandbox {
+            parts.push("--full-auto")
+            parts.push("--sandbox")
+            parts.push("workspace-write")
+        } else if autoApprove {
+            parts.push("--full-auto")
+        } else if osSandbox {
+            parts.push("--sandbox")
+            parts.push("workspace-write")
+        } else {
+            parts.push("--sandbox")
+            parts.push("read-only")
+        }
+    } else if id === "gemini" {
+        if autoApprove {
+            parts.push("--approval-mode")
+            parts.push("auto_edit")
+        }
+        if osSandbox {
+            parts.push("--sandbox")
+        }
+    } else if id === "cursor" {
+        if autoApprove && osSandbox {
+            parts.push("--force")
+            parts.push("--sandbox")
+            parts.push("enabled")
+        } else if autoApprove {
+            parts.push("--force")
+        } else if osSandbox {
+            parts.push("--sandbox")
+            parts.push("enabled")
+        } else {
+            parts.push("--mode")
+            parts.push("ask")
+        }
+    } else if id === "opencode" {
+        if autoApprove && !osSandbox {
+            parts.push("--auto")
+        } else if osSandbox && !autoApprove {
+            parts.push("--readonly")
+        } else if autoApprove && osSandbox {
+            parts.push("--auto")
+            parts.push("--readonly")
+        }
+    }
+
+    const trimmedExtra = extraArgs.trim()
+    if trimmedExtra !== "" {
+        parts.push(trimmedExtra)
+    }
+
+    const pText = prompt.trim() === "" ? "fix failing tests in src/" : prompt.trim()
+    if id === "claude" || id === "gemini" || id === "cursor" {
+        parts.push("-p")
+        parts.push(shellQuote(pText))
+    } else {
+        parts.push(shellQuote(pText))
+    }
+
+    return parts.join(" ")
+}
+
+func buildUppedCommand(prompt, autoApprove, osSandbox, extraArgs) {
+    const pText = prompt.trim() === "" ? "fix failing tests in src/" : prompt.trim()
+    const parts = ["upped", "run", shellQuote(pText)]
+    if autoApprove && osSandbox {
+        parts.push("--sandbox")
+        parts.push("--auto")
+    } else if autoApprove {
+        parts.push("--auto")
+    } else if osSandbox {
+        parts.push("--sandbox")
+    } else {
+        parts.push("--safe")
+    }
+    const trimmedExtra = extraArgs.trim()
+    if trimmedExtra !== "" {
+        parts.push("--")
+        parts.push(trimmedExtra)
+    }
+    return parts.join(" ")
+}
+
+export func PlaygroundPage({ navigate }) {
+    const [agents, setAgents] = useState(DEFAULT_AGENTS)
+    const [autoApprove, setAutoApprove] = useState(true)
+    const [osSandbox, setOsSandbox] = useState(false)
+    const [prompt, setPrompt] = useState("fix failing tests in src/")
+    const [extraArgs, setExtraArgs] = useState("")
+    const [activePreset, setActivePreset] = useState("balanced")
+
+    const applyPreset = (key) => {
+        setActivePreset(key)
+        if key === "balanced" {
+            setAgents(DEFAULT_AGENTS)
+            setAutoApprove(true)
+            setOsSandbox(false)
+            return
+        }
+        if key === "claude-empty" {
+            setAgents([
+                { id: "claude", label: "Claude Code", binary: "claude", model: "claude-sonnet-4", budget: 500000, quotaPct: 0, enabled: true },
+                { id: "codex", label: "Codex", binary: "codex", model: "gpt-5-codex", budget: 500000, quotaPct: 48, enabled: true },
+                { id: "gemini", label: "Gemini CLI", binary: "gemini", model: "gemini-3.5-flash", budget: 1000000, quotaPct: 90, enabled: true },
+                { id: "cursor", label: "Cursor", binary: "cursor-agent", model: "claude-sonnet-4", budget: 400000, quotaPct: 60, enabled: true },
+                { id: "opencode", label: "OpenCode", binary: "opencode", model: "default", budget: 0, quotaPct: 100, enabled: true }
+            ])
+            setAutoApprove(true)
+            setOsSandbox(false)
+            return
+        }
+        if key === "sandbox-gemini" {
+            setAgents([
+                { id: "gemini", label: "Gemini CLI", binary: "gemini", model: "gemini-3.5-flash", budget: 1000000, quotaPct: 82, enabled: true },
+                { id: "claude", label: "Claude Code", binary: "claude", model: "claude-sonnet-4", budget: 500000, quotaPct: 40, enabled: true },
+                { id: "codex", label: "Codex", binary: "codex", model: "gpt-5-codex", budget: 500000, quotaPct: 65, enabled: true },
+                { id: "cursor", label: "Cursor", binary: "cursor-agent", model: "claude-sonnet-4", budget: 400000, quotaPct: 50, enabled: true },
+                { id: "opencode", label: "OpenCode", binary: "opencode", model: "default", budget: 0, quotaPct: 100, enabled: true }
+            ])
+            setAutoApprove(false)
+            setOsSandbox(true)
+            return
+        }
+        if key === "fallback-opencode" {
+            setAgents([
+                { id: "claude", label: "Claude Code", binary: "claude", model: "claude-sonnet-4", budget: 500000, quotaPct: 0, enabled: true },
+                { id: "codex", label: "Codex", binary: "codex", model: "gpt-5-codex", budget: 500000, quotaPct: 0, enabled: true },
+                { id: "gemini", label: "Gemini CLI", binary: "gemini", model: "gemini-3.5-flash", budget: 1000000, quotaPct: 0, enabled: true },
+                { id: "cursor", label: "Cursor", binary: "cursor-agent", model: "claude-sonnet-4", budget: 400000, quotaPct: 0, enabled: true },
+                { id: "opencode", label: "OpenCode", binary: "opencode", model: "default", budget: 0, quotaPct: 100, enabled: true }
+            ])
+            setAutoApprove(true)
+            setOsSandbox(true)
+        }
+    }
+
+    const moveAgent = (idx, dir) => {
+        const nextIdx = idx + dir
+        if nextIdx < 0 || nextIdx >= agents.length { return }
+        const copy = agents.slice()
+        const tmp = copy[idx]
+        copy[idx] = copy[nextIdx]
+        copy[nextIdx] = tmp
+        setActivePreset("custom")
+        setAgents(copy)
+    }
+
+    const setAgentQuota = (idx, val) => {
+        const num = Math.max(0, Math.min(100, Number(val)))
+        const copy = agents.map((ag, i) => {
+            if i !== idx { return ag }
+            return {
+                id: ag.id,
+                label: ag.label,
+                binary: ag.binary,
+                model: ag.model,
+                budget: ag.budget,
+                quotaPct: num,
+                enabled: ag.enabled
+            }
+        })
+        setActivePreset("custom")
+        setAgents(copy)
+    }
+
+    const toggleAgentEnabled = (idx) => {
+        const copy = agents.map((ag, i) => {
+            if i !== idx { return ag }
+            return {
+                id: ag.id,
+                label: ag.label,
+                binary: ag.binary,
+                model: ag.model,
+                budget: ag.budget,
+                quotaPct: ag.quotaPct,
+                enabled: !ag.enabled
+            }
+        })
+        setActivePreset("custom")
+        setAgents(copy)
+    }
+
+    // Evaluate selection and fallback chain in priority order
+    let selectedIdx = -1
+    for (let i = 0; i < agents.length; i = i + 1) {
+        if agents[i].enabled && agents[i].quotaPct > 0 {
+            selectedIdx = i
+            break
+        }
+    }
+    const selectedAgent = selectedIdx >= 0 ? agents[selectedIdx] : null
+
+    const chain = []
+    let fallbackRank = 1
+    for (let i = 0; i < agents.length; i = i + 1) {
+        const ag = agents[i]
+        let status = "Skipped (0% quota)"
+        let active = false
+        if !ag.enabled {
+            status = "Disabled"
+        } else if ag.quotaPct <= 0 {
+            status = "Exhausted (0%)"
+        } else if i === selectedIdx {
+            status = "Selected (Primary)"
+            active = true
+        } else {
+            fallbackRank = fallbackRank + 1
+            status = "Fallback #" + fallbackRank
+        }
+        chain.push({
+            id: ag.id,
+            label: ag.label,
+            model: ag.model,
+            priority: i + 1,
+            quotaPct: ag.quotaPct,
+            status: status,
+            active: active
+        })
+    }
+
+    const modeKey = resolveEffectiveMode(autoApprove, osSandbox)
+    const modeLabel = modeKey === "sandbox-auto" ? "--sandbox --auto" : ("--" + modeKey)
+    const uppedCmd = buildUppedCommand(prompt, autoApprove, osSandbox, extraArgs)
+    const nativeCmd = selectedAgent
+        ? buildNativeCommand(selectedAgent, prompt, autoApprove, osSandbox, extraArgs)
+        : "# No eligible agent with remaining quota. Enable an agent or raise quota above 0%."
+
+    const routeConfigLines = agents.map((ag, idx) => {
+        const defaultMode = osSandbox ? "sandbox" : (autoApprove ? "auto" : "safe")
+        const statusFlag = ag.enabled ? "" : (" && upped route disable " + ag.id)
+        return "upped route set " + ag.id + " --priority " + (idx + 1) + " --budget " + ag.budget + " --model " + ag.model + " --mode " + defaultMode + statusFlag
+    }).join("\n")
+
+    const go = (e, path) => {
+        e.preventDefault()
+        navigate(path)
+    }
+
+    return <div className="section">
+        <div className="container">
+            <p className="section-eyebrow">Interactive Simulator</p>
+            <h1 className="section-title">Multi-Agent Model Router & Quota Simulator</h1>
+            <p className="section-lead">
+                Reorder priorities, drain remaining token quotas, and toggle auto-approve or OS sandboxing to preview which agent <code className="inline-code">upped run</code> selects, its fallback chain, and the exact native CLI invocation. Runs 100% in your browser.
+            </p>
+
+            <div className="pg-presets" role="group" aria-label="Simulation scenarios">
+                <button type="button" className={activePreset === "balanced" ? "preset-pill is-active" : "preset-pill"} onClick={() => applyPreset("balanced")}>
+                    Balanced Quotas
+                </button>
+                <button type="button" className={activePreset === "claude-empty" ? "preset-pill is-active" : "preset-pill"} onClick={() => applyPreset("claude-empty")}>
+                    Claude Exhausted (Spillover)
+                </button>
+                <button type="button" className={activePreset === "sandbox-gemini" ? "preset-pill is-active" : "preset-pill"} onClick={() => applyPreset("sandbox-gemini")}>
+                    Gemini First + OS Sandbox
+                </button>
+                <button type="button" className={activePreset === "fallback-opencode" ? "preset-pill is-active" : "preset-pill"} onClick={() => applyPreset("fallback-opencode")}>
+                    All Exhausted to OpenCode
+                </button>
+            </div>
+
+            <div className="sim-grid">
+                <div className="sim-panel">
+                    <div className="sim-block">
+                        <div className="sim-block-head">
+                            <h2 className="sim-block-title">Priority & Remaining Quota</h2>
+                            <span className="sim-block-meta tnum">5 Agents</span>
+                        </div>
+
+                        <div className="agent-rows">
+                            {agents.map((ag, idx) => {
+                                const isSel = idx === selectedIdx
+                                const remainingTok = ag.budget > 0 ? Math.round((ag.budget * ag.quotaPct) / 100) : 0
+                                let rowClass = "agent-row"
+                                if isSel { rowClass = rowClass + " is-selected" }
+                                if !ag.enabled { rowClass = rowClass + " is-disabled" }
+
+                                return <div key={ag.id} className={rowClass}>
+                                    <div className="agent-row-top">
+                                        <div className="agent-identity">
+                                            <span className="priority-badge tnum">{"#" + (idx + 1)}</span>
+                                            <div className="agent-name-wrap">
+                                                <span className="agent-name">{ag.label}</span>
+                                                <span className="agent-model">{ag.model}</span>
+                                            </div>
+                                        </div>
+                                        <div className="agent-controls">
+                                            <button
+                                                type="button"
+                                                className="mini-icon-btn"
+                                                disabled={idx === 0}
+                                                onClick={() => moveAgent(idx, -1)}
+                                                aria-label={"Move " + ag.label + " up"}
+                                                title="Higher priority"
+                                            >
+                                                <i className="ri-arrow-up-s-line" aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="mini-icon-btn"
+                                                disabled={idx === agents.length - 1}
+                                                onClick={() => moveAgent(idx, 1)}
+                                                aria-label={"Move " + ag.label + " down"}
+                                                title="Lower priority"
+                                            >
+                                                <i className="ri-arrow-down-s-line" aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="mini-icon-btn"
+                                                onClick={() => toggleAgentEnabled(idx)}
+                                                aria-label={ag.enabled ? ("Disable " + ag.label) : ("Enable " + ag.label)}
+                                                title={ag.enabled ? "Disable route" : "Enable route"}
+                                            >
+                                                <i className={ag.enabled ? "ri-toggle-fill" : "ri-toggle-line"} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="agent-quota-row">
+                                        <input
+                                            type="range"
+                                            min="0"
+                                            max="100"
+                                            step="1"
+                                            value={ag.quotaPct}
+                                            className="quota-slider"
+                                            onChange={(e) => setAgentQuota(idx, e.target.value)}
+                                            aria-label={ag.label + " remaining quota percentage"}
+                                        />
+                                        <span className="quota-readout tnum">
+                                            {ag.quotaPct + "% / " + (ag.budget > 0 ? formatTokens(remainingTok) : "unlimited")}
+                                        </span>
+                                    </div>
+                                    <div className="quota-bar-track" aria-hidden="true">
+                                        <div className="quota-bar-fill" style={{ width: ag.quotaPct + "%" }} />
+                                    </div>
+                                </div>
+                            })}
+                        </div>
+                    </div>
+
+                    <div className="sim-block">
+                        <div className="sim-block-head">
+                            <h2 className="sim-block-title">Execution Flags & Sample Prompt</h2>
+                            <span className="sim-block-meta">{modeLabel}</span>
+                        </div>
+
+                        <div className="toggle-grid">
+                            <button
+                                type="button"
+                                className={autoApprove ? "toggle-btn is-on" : "toggle-btn"}
+                                onClick={() => setAutoApprove(!autoApprove)}
+                                aria-pressed={autoApprove}
+                            >
+                                <span className="toggle-label">
+                                    <span className="toggle-title">Auto-Approve</span>
+                                    <span className="toggle-sub">--auto</span>
+                                </span>
+                                <span className="toggle-switch" aria-hidden="true">
+                                    <span className="toggle-knob" />
+                                </span>
+                            </button>
+
+                            <button
+                                type="button"
+                                className={osSandbox ? "toggle-btn is-on" : "toggle-btn"}
+                                onClick={() => setOsSandbox(!osSandbox)}
+                                aria-pressed={osSandbox}
+                            >
+                                <span className="toggle-label">
+                                    <span className="toggle-title">OS Sandboxing</span>
+                                    <span className="toggle-sub">--sandbox</span>
+                                </span>
+                                <span className="toggle-switch" aria-hidden="true">
+                                    <span className="toggle-knob" />
+                                </span>
+                            </button>
+                        </div>
+
+                        <label className="sim-field-label" htmlFor="sim-prompt-input">Prompt</label>
+                        <textarea
+                            id="sim-prompt-input"
+                            className="sim-textarea"
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            placeholder="Enter a prompt to route..."
+                        />
+                        <div className="sim-prompt-chips">
+                            {SAMPLE_PROMPTS.map((sp) => <button
+                                key={sp}
+                                type="button"
+                                className="sim-chip"
+                                onClick={() => setPrompt(sp)}
+                            >
+                                {sp}
+                            </button>)}
+                        </div>
+
+                        <div style={{ marginTop: "16px" }}>
+                            <label className="sim-field-label" htmlFor="sim-extra-args">Passthrough Native Flags (optional, after --)</label>
+                            <input
+                                id="sim-extra-args"
+                                type="text"
+                                className="sim-input"
+                                value={extraArgs}
+                                onChange={(e) => setExtraArgs(e.target.value)}
+                                placeholder="--max-turns 5"
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="sim-panel">
+                    <div className="decision-card">
+                        <div className="decision-head">
+                            <div>
+                                <p className="section-eyebrow" style={{ marginBottom: "4px" }}>Selected Route</p>
+                                <h2 className="decision-agent">
+                                    {selectedAgent ? selectedAgent.label : "No Eligible Route"}
+                                </h2>
+                            </div>
+                            <span className={selectedAgent ? "mono-tag is-solid" : "mono-tag"}>
+                                {selectedAgent ? ("Priority #" + (selectedIdx + 1)) : "Blocked"}
+                            </span>
+                        </div>
+
+                        {selectedAgent ? <p className="decision-reason tnum">
+                            Selected <strong>{selectedAgent.id}</strong> ({selectedAgent.model}) with <strong>{selectedAgent.quotaPct}%</strong> quota remaining in <strong>{modeLabel}</strong> mode.
+                        </p> : <p className="decision-error">
+                            Every enabled agent has 0% remaining quota. Enable an agent or increase a quota slider above 0% to dispatch this prompt.
+                        </p>}
+
+                        <p className="sim-field-label">Fallback Chain</p>
+                        <div className="chain-list">
+                            {chain.map((item) => <div key={item.id} className={item.active ? "chain-item is-active" : "chain-item"}>
+                                <div className="chain-left">
+                                    <span className="chain-rank tnum">{"#" + item.priority}</span>
+                                    <span><strong>{item.label}</strong></span>
+                                    <span className="agent-model tnum">{item.quotaPct + "%"}</span>
+                                </div>
+                                <span className="chain-status">{item.status}</span>
+                            </div>)}
+                        </div>
+                    </div>
+
+                    <div>
+                        <p className="sim-field-label">upped CLI Invocation</p>
+                        <CodeBlock title="upped run" lang="bash" code={uppedCmd} />
+                    </div>
+
+                    <div>
+                        <p className="sim-field-label">Translated Native Agent Command</p>
+                        <CodeBlock
+                            title={selectedAgent ? (selectedAgent.binary + " (" + selectedAgent.id + ")") : "no target"}
+                            lang="bash"
+                            code={nativeCmd}
+                        />
+                    </div>
+
+                    <div>
+                        <p className="sim-field-label">Apply This Routing Table Locally</p>
+                        <CodeBlock title="upped route set" lang="bash" code={routeConfigLines} />
+                    </div>
+
+                    <div className="btn-row">
+                        <a href="/docs/routing-and-usage" className="btn-secondary" onClick={(e) => go(e, "/docs/routing-and-usage")}>
+                            <i className="ri-book-open-line" aria-hidden="true" />
+                            <span>Read Routing Docs</span>
+                        </a>
+                        <a href="/install" className="btn-secondary" onClick={(e) => go(e, "/install")}>
+                            <i className="ri-download-line" aria-hidden="true" />
+                            <span>Install upped</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}

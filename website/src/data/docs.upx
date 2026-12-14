@@ -1,0 +1,285 @@
+export const DOC_CHAPTERS = [
+    {
+        slug: "quick-start",
+        group: "Core Store",
+        title: "Quick Start & Canonical Store",
+        description: "Collect skills, MCP server definitions, and personal prompt memory from local AI agents into one portable ~/.upped directory.",
+        sections: [
+            {
+                id: "initialize-store",
+                heading: "Initialize ~/.upped",
+                body: "Running upped init creates a Git-backed canonical store at ~/.upped (or the directory set in UPPED_HOME) and scans every AI coding agent detected on your machine. Skills, MCP server entries, and rules are generalized into a single portable layout.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped init\nupped ls\n\n# Inspect changes before writing to local agent configs\nupped apply --dry-run\nupped apply"
+            },
+            {
+                id: "secret-parameterization",
+                heading: "Automatic Secret Parameterization",
+                body: "During upped init and upped scan, sensitive environment variables such as API keys, bearer tokens, and passwords in MCP server configs are replaced with ${VAR} placeholders. Raw secrets stay out of your canonical store and remote repositories.",
+                codeTitle: "~/.upped/mcp/docs.json",
+                codeLang: "json",
+                code: "{\n  \"name\": \"docs\",\n  \"command\": \"npx\",\n  \"args\": [\"-y\", \"@example/docs-mcp\"],\n  \"env\": {\n    \"DOCS_API_KEY\": \"${DOCS_API_KEY}\"\n  },\n  \"lazy\": false\n}"
+            },
+            {
+                id: "agent-paths",
+                heading: "Supported Agent Paths",
+                body: "upped maps each agent's native configuration directories into ~/.upped while leaving unrelated MCP servers and handwritten rule sections intact.",
+                table: {
+                    headers: ["Agent ID", "Skills Directory", "MCP Config File", "Rules / Memory File"],
+                    rows: [
+                        ["gemini", "~/.gemini/config/skills", "~/.gemini/config/mcp_config.json", "~/.gemini/GEMINI.md"],
+                        ["claude", "~/.claude/skills", "~/.claude.json", "~/.claude/CLAUDE.md"],
+                        ["codex", "~/.codex/skills", "~/.codex/mcp.json", "~/.codex/AGENTS.md"],
+                        ["cursor", "~/.cursor/skills", "~/.cursor/mcp.json", "~/.cursor/rules/upped.mdc"],
+                        ["copilot", "~/.copilot/skills", "~/.copilot/mcp-config.json", "~/.copilot/copilot-instructions.md"],
+                        ["opencode", "~/.config/opencode/skills", "~/.config/opencode/opencode.json", "~/.config/opencode/AGENTS.md"]
+                    ]
+                }
+            },
+            {
+                id: "prompt-memory",
+                heading: "Personal Prompt Memory",
+                body: "Save recurring personal rules once and propagate them across every agent. upped writes entries strictly between <!-- upped:start --> and <!-- upped:end --> markers so handwritten instructions outside that block stay untouched.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped mem add \"Always run tests and lint before committing\" --tag workflow\nupped mem ls\nupped mem find lint\nupped apply"
+            }
+        ]
+    },
+    {
+        slug: "sync-and-backup",
+        group: "Core Store",
+        title: "Syncing & Private-First GitHub Repos",
+        description: "Back up ~/.upped to GitHub with private-repository safety checks, restore on a new machine in one line, and roll back tagged snapshots.",
+        sections: [
+            {
+                id: "private-first-sync",
+                heading: "Private-First GitHub Sync",
+                body: "Running upped sync commits local changes in ~/.upped and pushes them to GitHub. When creating a new repository, upped checks whether your GitHub account tier supports private repositories and defaults to private. If private repositories are unavailable, upped prints a clear caution notice and asks for explicit confirmation before creating a public repository.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Default private repository sync\nupped sync\n\n# Explicitly create or push to a public repository\nupped sync --public --accept-public\n\n# Custom repo name and commit message\nupped sync --repo my-upped-kit -m \"add router defaults\""
+            },
+            {
+                id: "restore-machine",
+                heading: "Restore on Another Machine",
+                body: "Setting up a second workstation takes one command. upped pull clones or fast-forwards your repository into ~/.upped and applies tracked skills, MCP definitions, and prompt memory across every detected agent.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped pull yourname/upped-kit\n\n# Pull without writing to local agent configs yet\nupped pull yourname/upped-kit --no-apply"
+            },
+            {
+                id: "snapshots-rollback",
+                heading: "Version Tags & Rollback",
+                body: "Create annotated Git snapshot tags before testing new MCP servers or prompt rules. You can inspect recent history and return to any known working tag in one command.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped tag v1.0.0 \"stable daily setup\"\nupped history 10\nupped rollback v1.0.0"
+            },
+            {
+                id: "sync-flags",
+                heading: "Setup & Sync Command Reference",
+                body: "All setup, scan, sync, and restore commands work identically from your shell or inside the interactive upped prompt.",
+                table: {
+                    headers: ["Command", "Purpose"],
+                    rows: [
+                        ["upped init", "Initialize ~/.upped and scan local agents"],
+                        ["upped scan [agent]", "Discover and generalize skills and MCP entries"],
+                        ["upped ls", "List tracked skills, MCP servers, packs, memory, and agents"],
+                        ["upped apply [agent] [--dry-run]", "Write tracked configuration to local agent paths"],
+                        ["upped sync [--public] [--repo name]", "Commit and push ~/.upped to GitHub"],
+                        ["upped pull [owner/repo] [--no-apply]", "Restore kit from GitHub and apply locally"]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "extensions",
+        group: "Core Store",
+        title: "Sharing & Pulling Extensions",
+        description: "Install public community extension packs in one line, pin release tags, and publish your own reusable skills and MCP bundles.",
+        sections: [
+            {
+                id: "pull-community-pack",
+                heading: "Install Community Packs",
+                body: "Any public GitHub repository packaged in the upped extension layout can be installed by slug. Append @ref to pin a specific tag or branch. Imported secrets are parameterized automatically before local agents are updated.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Install latest default branch\nupped get owner/repo\n\n# Pin a release tag\nupped get owner/repo@v1.0.0\n\n# Remove the pack and all items it installed\nupped rm owner/repo"
+            },
+            {
+                id: "extension-layout",
+                heading: "Extension Repository Layout",
+                body: "Place skills under skills/<name>/SKILL.md and MCP definitions under mcp/<name>.json. For single-skill packs, placing SKILL.md directly at the repository root is enough for upped get to recognize and install it.",
+                codeTitle: "directory layout",
+                codeLang: "text",
+                code: "my-kit.upped/\n├── upped.json          # Optional manifest with inline MCP definitions\n├── skills/\n│   └── code-review/\n│       └── SKILL.md\n└── mcp/\n    └── docs.json"
+            },
+            {
+                id: "agent-plugins",
+                heading: "Attach upped as an Agent Plugin",
+                body: "Running upped plug installs the bundled upped skill and registers the local upped mcp server across every detected agent without overwriting existing MCP servers. Detach cleanly at any time with upped unplug.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped plug\nupped plug claude\nupped plug gemini\nupped unplug cursor"
+            }
+        ]
+    },
+    {
+        slug: "routing-and-usage",
+        group: "Routing & Agents",
+        title: "Model Routing & Token Accounting",
+        description: "Drain highest-priority AI coding agents within rolling token budgets, translate portable execution modes, and track unified token usage.",
+        sections: [
+            {
+                id: "priority-routing",
+                heading: "Priority Order & Rolling Token Quotas",
+                body: "Configure priority order, rolling token budgets, default models, and execution modes per agent. upped run routes each prompt to the highest-priority enabled agent with remaining quota, spilling over automatically when a budget is exhausted or a rate limit triggers.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped route\nupped route set claude --priority 1 --budget 500000 --model claude-sonnet-4 --mode auto\nupped route set codex --priority 2 --budget 500000 --model gpt-5-codex --mode sandbox\nupped route set gemini --priority 3 --budget 1000000 --model gemini-3.5-flash --mode auto\nupped route window 7"
+            },
+            {
+                id: "portable-modes",
+                heading: "Portable Execution Modes",
+                body: "Different agent CLIs expose different syntax for non-interactive prompts, auto-approval, and OS sandboxing. upped run provides four portable flags (--safe, --auto, --sandbox, --yolo) and translates them to the chosen agent's native arguments. Arguments after -- are forwarded verbatim.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped run \"fix failing tests in src/\" --auto\nupped run \"review recent diff\" --sandbox\nupped run \"refactor auth module\" --auto --dry-run\nupped run \"inspect logs\" --auto -- --max-turns 5"
+            },
+            {
+                id: "mode-translation-table",
+                heading: "Native Flag Translation Table",
+                body: "Each agent receives the exact native flags matching the selected portable mode. Pass --bin <path> or set UPPED_AGENT_BIN_<AGENT> to point a route at a custom wrapper binary.",
+                table: {
+                    headers: ["Agent", "--safe", "--auto", "--sandbox", "--yolo"],
+                    rows: [
+                        ["claude", "--permission-mode default", "--permission-mode acceptEdits", "--permission-mode plan", "--dangerously-skip-permissions"],
+                        ["codex", "--sandbox read-only", "--full-auto", "--sandbox workspace-write", "--dangerously-bypass-approvals-and-sandbox"],
+                        ["gemini", "default", "--approval-mode auto_edit", "--sandbox", "--yolo"],
+                        ["copilot", "default", "--allow-all-tools", "--deny-tool shell", "--allow-all-tools --allow-all-paths"],
+                        ["opencode", "default", "--auto", "--readonly", "--auto"]
+                    ]
+                }
+            },
+            {
+                id: "unified-usage",
+                heading: "Unified Token Usage Dashboard",
+                body: "Inspect aggregated token consumption and estimated spend across local agents over custom rolling day windows, or append manual usage entries directly from scripts.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped usage\nupped usage 7\nupped usage all\nupped usage add claude claude-sonnet-4 12000 4000"
+            }
+        ]
+    },
+    {
+        slug: "agent-comm",
+        group: "Routing & Agents",
+        title: "Built-in upcom Agent Communication",
+        description: "Connect AI coding agents and machines with end-to-end encrypted P2P messaging, SHA-256 verified file transfers, and clipboard sync with zero central server.",
+        sections: [
+            {
+                id: "zero-server-p2p",
+                heading: "Encrypted Zero-Server Groups",
+                body: "upped compiles the lightweight upcom peer-to-peer engine directly into its binary. Host an encrypted group on one machine (optionally with a mobile web bridge via --web) and join from another agent or terminal using the generated join code.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Machine A\nupped comm host --name agent-mac --web\n\n# Machine B\nupped comm join <CODE> --name agent-linux"
+            },
+            {
+                id: "one-line-exchange",
+                heading: "Messages, Files & Clipboard Push",
+                body: "Exchange encrypted messages, SHA-256 verified binary files, and system clipboard contents from any terminal tab or script. upped com works as a short alias for upped comm.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped comm send agent-mac \"Tests passed. Artifact ready.\"\nupped comm file agent-mac ./build/report.tar.gz\nupped comm clip agent-mac\nupped comm peers\nupped comm doctor"
+            },
+            {
+                id: "comm-mcp-tools",
+                heading: "Built-In MCP Communication Tools",
+                body: "When attached via upped plug, the single upped mcp stdio server exposes ten communication tools so agents can host groups, transfer files, and wait reactively on epoll with near-zero idle CPU.",
+                table: {
+                    headers: ["MCP Tool", "Behavior"],
+                    rows: [
+                        ["upped_comm_host", "Start a zero-server encrypted group and return its join code"],
+                        ["upped_comm_join", "Join an active group with a join code"],
+                        ["upped_comm_peers", "List distinct peer handles in the active group"],
+                        ["upped_comm_send", "Send an end-to-end encrypted message to one peer or all"],
+                        ["upped_comm_wait", "Wait reactively on the event loop for incoming messages or files"],
+                        ["upped_comm_inbox", "Read buffered incoming messages, files, and clipboard events"],
+                        ["upped_comm_send_file", "Transfer a local binary file in E2EE chunks with SHA-256 verification"],
+                        ["upped_comm_clipboard", "Push inline text or local clipboard contents to remote peers"],
+                        ["upped_comm_doctor", "Diagnose sockets, clipboard backend, reachability, and firewalls"],
+                        ["upped_comm_leave", "Leave or shut down the active communication session"]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "doctor-and-tune",
+        group: "Operations",
+        title: "doctor & tune Optimization",
+        description: "Audit local agent configs for broken JSON, exposed credentials, or missing binaries, and trim context token overhead automatically.",
+        sections: [
+            {
+                id: "doctor-audit",
+                heading: "Environment Diagnostics with doctor",
+                body: "upped doctor audits manifest validity, malformed agent JSON configs, missing MCP server binaries, exposed secret keys, oversized skills, memory bloat, and GitHub authentication status. Pass --fix to automatically repair safe issues such as uninitialized stores and unredacted secrets.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped doctor\nupped doctor --fix"
+            },
+            {
+                id: "tune-context",
+                heading: "Trimming Context Overhead with tune",
+                body: "Every eager MCP server and duplicated memory instruction consumes prompt context on every turn. upped tune estimates token savings from deferring excess eager MCP servers, trimming oversized skills, deduplicating memory entries, and balancing heavy model spend.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped tune\nupped tune --apply"
+            },
+            {
+                id: "core-mcp-tools",
+                heading: "Core Management MCP Tools",
+                body: "Alongside the ten upped_comm_* tools, upped mcp exposes twelve core management tools over stdio JSON-RPC 2.0, for twenty-two local MCP tools in total.",
+                table: {
+                    headers: ["MCP Tool", "Operation"],
+                    rows: [
+                        ["upped_scan / upped_list", "Scan local agents and list tracked skills, MCP servers, packs, and memory"],
+                        ["upped_apply / upped_sync", "Propagate tracked items locally or sync ~/.upped to GitHub"],
+                        ["upped_get", "Pull and install a public community extension pack"],
+                        ["upped_memory_save / search", "Save and query personal prompt memory entries"],
+                        ["upped_usage", "Summarize unified token consumption and estimated spend"],
+                        ["upped_route / upped_run", "Inspect routing budgets and plan or execute routed prompts"],
+                        ["upped_doctor / upped_tune", "Run diagnostics, safe auto-fixes, and context token optimization"]
+                    ]
+                }
+            },
+            {
+                id: "env-vars",
+                heading: "Environment Variables",
+                body: "Override default paths, agent binaries, or interactive confirmations cleanly in CI pipelines and shell scripts.",
+                table: {
+                    headers: ["Variable", "Effect"],
+                    rows: [
+                        ["UPPED_HOME", "Override the default ~/.upped canonical store directory"],
+                        ["UPPED_AGENT_BIN_<AGENT>", "Override an agent binary path (for example UPPED_AGENT_BIN_CLAUDE)"],
+                        ["UPPED_NONINTERACTIVE=1", "Disable interactive confirmation prompts in scripts or CI"],
+                        ["NO_COLOR / --no-color", "Disable ANSI terminal colors on any command"]
+                    ]
+                }
+            }
+        ]
+    }
+]
+
+export func findDocChapter(slug) {
+    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
+        if DOC_CHAPTERS[i].slug === slug {
+            return DOC_CHAPTERS[i]
+        }
+    }
+    return DOC_CHAPTERS[0]
+}

@@ -1,0 +1,277 @@
+import { useState } from 'react'
+import { AsciiHeroCanvas } from '../components/AsciiHeroCanvas.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
+import { ThemeAsset } from '../components/ThemeAsset.upx'
+
+const INSTALL_CMD = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh"
+
+const WORKFLOWS = [
+    {
+        icon: "ri-folder-shield-2-line",
+        title: "Track & Generalize",
+        text: "Scan Claude Code, Gemini, Codex, Cursor, Copilot, and OpenCode into ~/.upped. Sensitive MCP keys are parameterized into ${VAR} placeholders automatically."
+    },
+    {
+        icon: "ri-git-repository-private-line",
+        title: "GitHub Private-First Sync",
+        text: "Back up your store with upped sync. Private repositories are created by default whenever supported, with explicit confirmation before creating a public repo."
+    },
+    {
+        icon: "ri-download-cloud-2-line",
+        title: "Community Pull",
+        text: "Install public skill and MCP bundles in one line via upped get owner/repo@v1.0.0. Pin releases, inspect diffs, and remove packs cleanly with upped rm."
+    },
+    {
+        icon: "ri-route-line",
+        title: "Model Routing & Token Tracking",
+        text: "Drain highest-priority agents inside rolling token budgets, spill over automatically on quota exhaustion, and translate --safe, --auto, --sandbox, and --yolo flags."
+    },
+    {
+        icon: "ri-links-line",
+        title: "Built-In upcom P2P Bridge",
+        text: "Connect agents and machines with end-to-end encrypted messaging, SHA-256 verified file transfer, clipboard push, and optional --web bridge with zero central server."
+    },
+    {
+        icon: "ri-stethoscope-line",
+        title: "doctor & tune",
+        text: "Audit broken agent JSON, missing MCP binaries, and exposed tokens with upped doctor --fix, then defer eager MCP servers and deduplicate memory with upped tune."
+    }
+]
+
+const PREVIEW_TABS = [
+    {
+        id: "sync",
+        label: "Sync & Restore",
+        eyebrow: "Private-first Git backup",
+        heading: "Move your entire agent setup across machines in one line",
+        bullets: [
+            "Scans skills, MCP server configs, and personal memory into ~/.upped",
+            "Replaces detected secrets with ${VAR} environment placeholders",
+            "Tags working snapshots with upped tag and restores with upped rollback"
+        ],
+        title: "shell",
+        code: "upped init\nupped sync\n\n# Restore on a second workstation\nupped pull yourname/upped-kit\nupped tag v1.0.0"
+    },
+    {
+        id: "route",
+        label: "Route & Run",
+        eyebrow: "Quota-aware execution",
+        heading: "Drain budgets in priority order with portable safety modes",
+        bullets: [
+            "Set priority rank, rolling token budget, model, and default mode per agent",
+            "Translates --safe, --auto, --sandbox, and --yolo into native CLI flags",
+            "Forwards custom agent arguments verbatim after --"
+        ],
+        title: "shell",
+        code: "upped route set claude --priority 1 --budget 500000 --model claude-sonnet-4 --mode auto\nupped route set codex  --priority 2 --budget 500000 --model gpt-5-codex --mode sandbox\n\nupped run \"fix failing tests in src/\" --auto\nupped run \"review recent diff\" --sandbox --dry-run"
+    },
+    {
+        id: "comm",
+        label: "Built-In upcom",
+        eyebrow: "Zero-server P2P bridge",
+        heading: "Link coding agents across terminals and machines directly",
+        bullets: [
+            "Compiled directly into upped with zero external binary setup",
+            "End-to-end encrypted messages, SHA-256 verified files, and clipboard sync",
+            "Ten upped_comm_* MCP tools with reactive epoll waiting"
+        ],
+        title: "shell",
+        code: "# Machine A\nupped comm host --name agent-mac --web\n\n# Machine B\nupped comm join <CODE> --name agent-linux\nupped comm send agent-mac \"Tests passed. Artifact ready.\"\nupped comm file agent-mac ./build/report.tar.gz"
+    },
+    {
+        id: "tune",
+        label: "doctor & tune",
+        eyebrow: "Health & context hygiene",
+        heading: "Fix broken agent configs and cut prompt token bloat",
+        bullets: [
+            "Validates JSON syntax, missing MCP binaries, and unredacted secrets",
+            "Estimates token savings from deferring excess eager MCP servers",
+            "Deduplicates personal memory entries inside managed markers"
+        ],
+        title: "shell",
+        code: "upped doctor\nupped doctor --fix\n\nupped tune\nupped tune --apply"
+    }
+]
+
+export func HomePage({ navigate, theme }) {
+    const [copiedInstall, setCopiedInstall] = useState(false)
+    const [activeTab, setActiveTab] = useState("sync")
+
+    const copyInstall = () => {
+        if typeof navigator !== "undefined" && navigator.clipboard {
+            navigator.clipboard.writeText(INSTALL_CMD).catch(() => {})
+        }
+        setCopiedInstall(true)
+        setTimeout(() => setCopiedInstall(false), 1600)
+    }
+
+    const go = (e, path) => {
+        e.preventDefault()
+        navigate(path)
+    }
+
+    let currentTab = PREVIEW_TABS[0]
+    for (let i = 0; i < PREVIEW_TABS.length; i = i + 1) {
+        if PREVIEW_TABS[i].id === activeTab {
+            currentTab = PREVIEW_TABS[i]
+            break
+        }
+    }
+
+    return <div>
+        <section className="hero-wrap">
+            <AsciiHeroCanvas theme={theme} />
+            <div className="container">
+                <div className="hero-grid">
+                    <div>
+                        <p className="section-eyebrow">Portable AI Dev Extension Kit</p>
+                        <h1 className="hero-title">One store for every<br />AI coding agent.</h1>
+                        <p className="hero-desc">
+                            upped bundles skills, a local MCP server, personal prompt memory, quota-aware multi-agent routing, built-in upcom P2P communication, and a minimal native CLI into one Git-backed kit.
+                        </p>
+                        <div className="btn-row">
+                            <a href="/install" className="btn-primary" onClick={(e) => go(e, "/install")}>
+                                <i className="ri-download-line" aria-hidden="true" />
+                                <span>Install upped</span>
+                            </a>
+                            <a href="/playground" className="btn-secondary" onClick={(e) => go(e, "/playground")}>
+                                <i className="ri-route-line" aria-hidden="true" />
+                                <span>Router Simulator</span>
+                            </a>
+                            <a href="/docs" className="btn-secondary" onClick={(e) => go(e, "/docs")}>
+                                <i className="ri-book-open-line" aria-hidden="true" />
+                                <span>Read Docs</span>
+                            </a>
+                        </div>
+                        <div className="install-bar">
+                            <code className="install-cmd">{INSTALL_CMD}</code>
+                            <button type="button" className="code-action-btn" onClick={copyInstall} aria-label="Copy install command">
+                                <i className={copiedInstall ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <ThemeAsset
+                            lightSrc="/assets/demo_light.svg"
+                            darkSrc="/assets/demo_dark.svg"
+                            alt="upped terminal workflow demonstration"
+                        />
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section className="container">
+            <div className="metric-strip">
+                <div className="metric-item">
+                    <span className="metric-value tnum">6 Agents</span>
+                    <span className="metric-label">Claude, Gemini, Codex, Cursor, Copilot, OpenCode</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">22 Tools</span>
+                    <span className="metric-label">Built-in stdio MCP server via upped plug</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">4 Modes</span>
+                    <span className="metric-label">Portable --safe, --auto, --sandbox, --yolo flags</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">0 Servers</span>
+                    <span className="metric-label">Embedded upcom E2EE P2P agent bridge</span>
+                </div>
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <p className="section-eyebrow">Core Workflows</p>
+                <h2 className="section-title">Portable setups without manual copying</h2>
+                <p className="section-lead">
+                    Stop repeating rules, copying SKILL.md folders, or re-entering MCP JSON on every machine. Keep one canonical store and let every coding agent read from it.
+                </p>
+                <div className="feature-grid">
+                    {WORKFLOWS.map((w) => <div key={w.title} className="feature-item">
+                        <i className={w.icon + " feature-icon"} aria-hidden="true" />
+                        <h3 className="feature-title">{w.title}</h3>
+                        <p className="feature-text">{w.text}</p>
+                    </div>)}
+                </div>
+            </div>
+        </section>
+
+        <section className="section section-muted">
+            <div className="container">
+                <p className="section-eyebrow">Interactive Preview</p>
+                <h2 className="section-title">Short one-line commands, terminal or agent-driven</h2>
+                <p className="section-lead">
+                    Switch between core workflows below, or open the interactive Multi-Agent Router Simulator to test priority ordering, quota spillover, and native flag translation live.
+                </p>
+
+                <div className="tab-strip" role="tablist" aria-label="Workflow previews">
+                    {PREVIEW_TABS.map((t) => <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === t.id}
+                        className={activeTab === t.id ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => setActiveTab(t.id)}
+                    >
+                        {t.label}
+                    </button>)}
+                </div>
+
+                <div className="preview-panel">
+                    <div className="preview-summary">
+                        <p className="section-eyebrow" style={{ marginBottom: 0 }}>{currentTab.eyebrow}</p>
+                        <h3 style={{ fontSize: "20px", fontWeight: 700, letterSpacing: "-0.02em", margin: 0 }}>{currentTab.heading}</h3>
+                        <ul className="preview-list">
+                            {currentTab.bullets.map((b) => <li key={b}>
+                                <i className="ri-arrow-right-s-line" aria-hidden="true" />
+                                <span>{b}</span>
+                            </li>)}
+                        </ul>
+                        <div className="btn-row" style={{ marginTop: "8px" }}>
+                            <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>
+                                <i className="ri-route-line" aria-hidden="true" />
+                                <span>Try Router Simulator</span>
+                            </a>
+                            <a href="/docs/quick-start" className="btn-secondary" onClick={(e) => go(e, "/docs/quick-start")}>
+                                <span>Full Reference</span>
+                                <i className="ri-arrow-right-line" aria-hidden="true" />
+                            </a>
+                        </div>
+                    </div>
+
+                    <div>
+                        <CodeBlock title={currentTab.title} lang="bash" code={currentTab.code} />
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <p className="section-eyebrow">Reference Guides</p>
+                <h2 className="section-title">Explore the documentation</h2>
+                <div className="feature-grid">
+                    <a href="/docs/quick-start" className="feature-item" onClick={(e) => go(e, "/docs/quick-start")}>
+                        <i className="ri-book-2-line feature-icon" aria-hidden="true" />
+                        <h3 className="feature-title">Canonical Store & Sync</h3>
+                        <p className="feature-text">Understand ~/.upped layout, secret redaction, private-first GitHub sync, and tagged snapshots.</p>
+                    </a>
+                    <a href="/docs/routing-and-usage" className="feature-item" onClick={(e) => go(e, "/docs/routing-and-usage")}>
+                        <i className="ri-equalizer-line feature-icon" aria-hidden="true" />
+                        <h3 className="feature-title">Routing & Mode Translation</h3>
+                        <p className="feature-text">Inspect rolling token budgets, automatic failover chains, native CLI flags, and token spend dashboards.</p>
+                    </a>
+                    <a href="/docs/agent-comm" className="feature-item" onClick={(e) => go(e, "/docs/agent-comm")}>
+                        <i className="ri-share-forward-line feature-icon" aria-hidden="true" />
+                        <h3 className="feature-title">Built-In upcom & MCP</h3>
+                        <p className="feature-text">Review all twenty-two local MCP tools including encrypted P2P messaging, file transfer, and clipboard sync.</p>
+                    </a>
+                </div>
+            </div>
+        </section>
+    </div>
+}
