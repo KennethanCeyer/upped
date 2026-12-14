@@ -7,7 +7,7 @@
   AI dev extension kit bundling skills, a local MCP server, and a minimal CLI for portable agent setups.
 </p>
 
-`upped` collects skills, MCP server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup and maintenance for you.
+`upped` collects skills, [MCP](https://github.com/modelcontextprotocol/modelcontextprotocol) (Model Context Protocol) server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup and maintenance for you.
 
 Switching computers or adding a new AI coding tool usually means copying skill files, re-entering MCP configurations, and repeating the same personal instructions by hand. `upped` tracks those pieces in one canonical directory, keeps them under Git version control, and restores them on another machine with a single command.
 
@@ -23,7 +23,7 @@ Choose the setup path that matches how you work: install the `upped` binary firs
 ![upped install demo](./docs/assets/install_dark.svg#gh-dark-mode-only)
 ![upped install demo](./docs/assets/install_light.svg#gh-light-mode-only)
 
-Install `upped` in one command with `curl` (or `wget`). The script fetches `KennethanCeyer/upped`, compiles an optimized binary with `up`, and installs it to `~/.local/bin/upped`.
+Install `upped` in one command with `curl` (or `wget`). The script fetches `KennethanCeyer/upped`, compiles an optimized binary with [`up`](https://github.com/KennethanCeyer/up), and installs it to `~/.local/bin/upped`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh
@@ -133,7 +133,7 @@ Setting up a second computer takes one line.
 upped pull yourname/upped-kit
 ```
 
-This pulls your repository into `~/.upped` and applies your skills, MCP servers, and personal memory across every detected agent on the new machine, including Claude Code, Antigravity, Gemini, Codex, Cursor, Copilot, and OpenCode. Existing unrelated servers and manual rules files remain untouched.
+This pulls your repository into `~/.upped` and applies your skills, MCP servers, and personal memory across every detected agent on the new machine, including [Claude Code](https://github.com/anthropics/claude-code), Antigravity, [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Codex CLI](https://github.com/openai/codex), [Cursor](https://cursor.com/), [GitHub Copilot](https://github.com/features/copilot), and [OpenCode](https://github.com/anomalyco/opencode). Existing unrelated servers and manual rules files remain untouched.
 
 Before making large changes, save a version tag so you can return to a known working setup at any time.
 
@@ -172,7 +172,7 @@ upped route set codex --priority 2 --budget 500000 --model gpt-5-codex --mode sa
 upped route set gemini --priority 3 --budget 0 --model gemini-3.5-flash --mode auto
 ```
 
-Because each agent CLI uses different flags for immediate execution, auto-approval, and seatbelt sandboxing, `upped run` provides four portable execution modes and translates them automatically to the chosen agent's native arguments: `--safe` for conservative or read-only approval, `--auto` for automatic edits, `--sandbox` for restricted seatbelt execution, and `--yolo` for full non-interactive bypass. See the full flag table in the [Agent Integration Guide](./docs/AGENTS.md#portable-execution-mode-translation).
+Because each agent CLI uses different flags for immediate execution, auto-approval, and [seatbelt sandboxing](https://en.wikipedia.org/wiki/Sandbox_(computer_security)), `upped run` provides four portable execution modes and translates them automatically to the chosen agent's native arguments: `--safe` for conservative or read-only approval, `--auto` for automatic edits, `--sandbox` for restricted seatbelt execution, and `--yolo` for full non-interactive bypass. See the full flag table in the [Agent Integration Guide](./docs/AGENTS.md#portable-execution-mode-translation).
 
 ```bash
 upped run "fix failing tests in src/" --auto
