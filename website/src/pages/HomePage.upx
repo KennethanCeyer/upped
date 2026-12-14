@@ -9,18 +9,24 @@ import { UPPED_WORKFLOW_CAST } from '../data/casts.upx'
 const UPPED_FAQ = [
     {
         id: "upped-secrets",
-        title: "Does upped ever upload API keys or MCP tokens to GitHub?",
-        body: "No. upped scans MCP configurations and replaces detected tokens with ${VAR} environment placeholders before committing to ~/.upped, and creates private repositories by default on upped sync."
+        title: "Does `upped` ever upload API keys or MCP tokens to GitHub?",
+        body: "No. `upped` scans MCP configurations and replaces detected tokens with `${VAR}` environment placeholders before committing to `~/.upped`, and creates private repositories by default on `upped sync`.",
+        docHref: "/docs",
+        docLabel: "Show more in Docs"
     },
     {
         id: "upped-agents",
         title: "Which coding agents are supported out of the box?",
-        body: "Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot, and OpenCode. One canonical ~/.upped store maps skills, MCP servers, memory, and safety flags across all six."
+        body: "Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot, and OpenCode. One canonical `~/.upped` store maps skills, MCP servers, memory, and safety flags across all six.",
+        docHref: "/docs",
+        docLabel: "Show more in Docs"
     },
     {
         id: "upped-routing",
         title: "How does quota-aware multi-agent routing work?",
-        body: "Configure priority order and rolling token budgets via upped route set. Running upped run drains higher-priority models first and spills over cleanly when a budget is exhausted, translating --safe, --auto, --sandbox, and --yolo into native CLI flags."
+        body: "Configure priority order and rolling token budgets via `upped route set`. Running `upped run` drains higher-priority models first and spills over cleanly when a budget is exhausted, translating `--safe`, `--auto`, `--sandbox`, and `--yolo` into native CLI flags.",
+        docHref: "/playground",
+        docLabel: "Show more in Router"
     }
 ]
 
@@ -299,7 +305,7 @@ export func HomePage({ navigate, theme }) {
         <section className="section">
             <div className="container">
                 <h2 className="section-title">Frequently asked questions</h2>
-                <Accordion items={UPPED_FAQ} defaultOpenIndex={0} />
+                <Accordion items={UPPED_FAQ} defaultOpenIndex={0} navigate={navigate} />
             </div>
         </section>
 
