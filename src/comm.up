@@ -1,0 +1,1221 @@
+# Built-in agent and peer communication powered by upcom (E2EE zero-server messaging, files, clipboard, mobile web, and MCP)
+
+import os
+import io
+import json
+import term
+import signal
+import time
+import crypto
+import JoinCode, codeDecode from upcom.core.code
+import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip from upcom.core.protocol
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeLoadSession, storeReadInbox, storeClearInbox, storeHistoryFile from upcom.session.store
+import filePrepareEnvelopes from upcom.transfer.files
+import clipRead from upcom.platform.clipboard
+import fwRunDoctor, fwFallbackSteps from upcom.platform.firewall
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
+
+func commChatLine(fromPeer: str, toPeer: str, kind: str, body: str) -> str {
+    who = term.bold(term.cyan(fromPeer))
+    if toPeer != "" && toPeer != "all" {
+        who = who + term.dim(" -> ") + term.magenta(toPeer)
+    }
+    if kind == "file" {
+        return who + "  " + term.green("[file] ") + body
+    }
+    if kind == "clip" {
+        return who + "  " + term.yellow("[clip] ") + body
+    }
+    return who + "  " + body
+}
+
+func commSplit(line: str) -> list<str> {
+    out = list<str>()
+    cur = StrBuf()
+    inSingle = false
+    inDouble = false
+    hasTok = false
+    for i in range(len(line)) {
+        b = line.byteAt(i)
+        if b == 39 && !inDouble {
+            inSingle = !inSingle
+            hasTok = true
+            continue
+        }
+        if b == 34 && !inSingle {
+            inDouble = !inDouble
+            hasTok = true
+            continue
+        }
+        if (b == 32 || b == 9) && !inSingle && !inDouble {
+            if hasTok {
+                out.push(cur.str())
+                cur = StrBuf()
+                hasTok = false
+            }
+            continue
+        }
+        cur.appendByte(byte(b))
+        hasTok = true
+    }
+    if hasTok { out.push(cur.str()) }
+    return out
+}
+
+func commShellHelpText() -> str {
+    return """  @peer <text>       direct message to peer
+  /peers             list group members
+  /send <path> [@p]  encrypted binary file transfer
+  /clip [text] [@p]  push clipboard to peer(s)
+  /code              show join code
+  /doctor            run network diagnostic
+  /clear             clear screen
+  /quit              leave group"""
+}
+
+class CommShellPrompt {
+    prompt: str
+    buf: str
+    histIdx: int
+    shown: bool
+
+    func init(prompt: str) {
+        this.prompt = prompt
+        this.buf = ""
+        this.histIdx = -1
+        this.shown = false
+    }
+
+    func redraw() {
+        io.print("\r\x1b[2K" + this.prompt + this.buf)
+        this.shown = true
+    }
+
+    func suspend() {
+        if this.shown {
+            io.print("\r\x1b[2K")
+            this.shown = false
+        }
+    }
+
+    func feedKey(k: int) -> str {
+        if k < 0 || k == 3 {
+            this.suspend()
+            return "eof"
+        }
+        if k == 4 && this.buf == "" {
+            this.suspend()
+            return "eof"
+        }
+        if k == 13 || k == 10 {
+            io.print("\n")
+            this.shown = false
+            this.histIdx = -1
+            return "line"
+        }
+        if k == 127 || k == 8 {
+            if len(this.buf) > 0 {
+                this.buf = this.buf.slice(0, len(this.buf) - 1)
+                this.redraw()
+            }
+            return ""
+        }
+        if k == 21 {
+            this.buf = ""
+            this.redraw()
+            return ""
+        }
+        if k == 1001 {
+            hlen = term.historyLen()
+            if hlen > 0 {
+                if this.histIdx < 0 {
+                    this.histIdx = hlen - 1
+                } else if this.histIdx > 0 {
+                    this.histIdx -= 1
+                }
+                this.buf = term.historyGet(this.histIdx)
+                this.redraw()
+            }
+            return ""
+        }
+        if k == 1002 {
+            hlen = term.historyLen()
+            if this.histIdx >= 0 {
+                if this.histIdx + 1 < hlen {
+                    this.histIdx += 1
+                    this.buf = term.historyGet(this.histIdx)
+                } else {
+                    this.histIdx = -1
+                    this.buf = ""
+                }
+                this.redraw()
+            }
+            return ""
+        }
+        if k >= 32 && k < 256 {
+            sb = StrBuf()
+            sb.appendByte(byte(k))
+            this.buf += sb.str()
+            this.redraw()
+        }
+        return ""
+    }
+
+    func takeLine() -> str {
+        out = this.buf.slice(0, len(this.buf))
+        this.buf = ""
+        return out
+    }
+}
+
+func commShellExecHostLine(hub: GroupHub, raw: str) -> int {
+    line = raw.trim()
+    if line == "" { return 0 }
+    if line == "/quit" || line == "/exit" || line == "exit" || line == "quit" {
+        return -1
+    }
+    if line == "/clear" {
+        term.clear()
+        return 0
+    }
+    if line == "/help" {
+        print(commShellHelpText())
+        return 0
+    }
+    if line == "/peers" {
+        ps = hub.peerNames()
+        print(uiInfo("peers (" + str(len(ps)) + "): " + ps.join(", ")))
+        return 0
+    }
+    if line == "/code" {
+        print(uiKv("code", term.bold(hub.joinCode)))
+        if hub.webEnabled {
+            print(uiKv("web", "http://" + hub.advertisedHost + ":" + str(hub.webPort) + "/#code=" + hub.joinCode))
+        }
+        return 0
+    }
+    if line == "/doctor" {
+        rep = fwRunDoctor("", 1000)
+        print(uiKv("local ip", rep.localIp))
+        print(uiKv("clipboard", rep.clipBackend))
+        return 0
+    }
+    if line.startsWith("/send ") {
+        toks = commSplit(line)
+        if len(toks) < 2 {
+            print(uiErr("usage: /send <file> [@peer]"))
+            return 0
+        }
+        fp = toks[1]
+        toP = "all"
+        if len(toks) >= 3 { toP = toks[2].stripPrefix("@") }
+        tid = "f-" + crypto.randomHex(6)
+        envs = filePrepareEnvelopes(fp, hub.hostName, toP, tid, 16384, time.nowMs())
+        if len(envs) == 0 {
+            print(uiErr("file not found: " + fp))
+            return 0
+        }
+        for i in range(len(envs)) {
+            hub.sendFromHost(envs[i])
+        }
+        print(uiOk("sent " + envs[0].fileName + " (" + str(envs[0].fileSize) + " B) -> " + toP))
+        return 0
+    }
+    if line == "/clip" || line.startsWith("/clip ") {
+        toP = "all"
+        txt = ""
+        if line != "/clip" {
+            rest = line.slice(6, len(line)).trim()
+            if rest.startsWith("@") {
+                sp = rest.indexOf(" ")
+                if sp > 0 {
+                    toP = rest.slice(1, sp)
+                    txt = rest.slice(sp + 1, len(rest)).trim()
+                } else {
+                    toP = rest.slice(1, len(rest))
+                }
+            } else {
+                txt = rest
+            }
+        }
+        if txt == "" { txt = clipRead() }
+        if txt == "" {
+            print(uiWarn("clipboard is empty"))
+            return 0
+        }
+        env = protoMakeClip(hub.hostName, toP, txt, time.nowMs())
+        hub.sendFromHost(env)
+        print(uiOk("clipboard pushed (" + str(len(txt)) + " B) -> " + toP))
+        return 0
+    }
+
+    toPeer = "all"
+    body = line
+    if line.startsWith("@") {
+        sp = line.indexOf(" ")
+        if sp > 1 {
+            toPeer = line.slice(1, sp)
+            body = line.slice(sp + 1, len(line)).trim()
+        }
+    } else if line.startsWith("/to ") {
+        rest = line.slice(4, len(line)).trim()
+        sp = rest.indexOf(" ")
+        if sp > 0 {
+            toPeer = rest.slice(0, sp)
+            body = rest.slice(sp + 1, len(rest)).trim()
+        }
+    }
+    env = protoMakeMsg(hub.hostName, toPeer, body, time.nowMs())
+    hub.sendFromHost(env)
+    return 0
+}
+
+func commShellExecClientLine(client: GroupClient, raw: str) -> int {
+    line = raw.trim()
+    if line == "" { return 0 }
+    if line == "/quit" || line == "/exit" || line == "exit" || line == "quit" {
+        return -1
+    }
+    if line == "/clear" {
+        term.clear()
+        return 0
+    }
+    if line == "/help" {
+        print(commShellHelpText())
+        return 0
+    }
+    if line == "/peers" {
+        client.drainReadable()
+        print(uiInfo("peers (" + str(len(client.peers)) + "): " + client.peers.join(", ")))
+        return 0
+    }
+    if line == "/code" {
+        print(uiKv("code", term.bold(client.code)))
+        return 0
+    }
+    if line == "/doctor" {
+        rep = fwRunDoctor(client.code, 1000)
+        print(uiKv("local ip", rep.localIp))
+        print(uiKv("clipboard", rep.clipBackend))
+        return 0
+    }
+    if line.startsWith("/send ") {
+        toks = commSplit(line)
+        if len(toks) < 2 {
+            print(uiErr("usage: /send <file> [@peer]"))
+            return 0
+        }
+        fp = toks[1]
+        toP = "all"
+        if len(toks) >= 3 { toP = toks[2].stripPrefix("@") }
+        sent = client.sendFile(toP, fp)
+        if sent == 0 {
+            print(uiErr("failed to send file: " + fp))
+        } else {
+            print(uiOk("sent " + fp + " -> " + toP))
+        }
+        return 0
+    }
+    if line == "/clip" || line.startsWith("/clip ") {
+        toP = "all"
+        txt = ""
+        if line != "/clip" {
+            rest = line.slice(6, len(line)).trim()
+            if rest.startsWith("@") {
+                sp = rest.indexOf(" ")
+                if sp > 0 {
+                    toP = rest.slice(1, sp)
+                    txt = rest.slice(sp + 1, len(rest)).trim()
+                } else {
+                    toP = rest.slice(1, len(rest))
+                }
+            } else {
+                txt = rest
+            }
+        }
+        if txt == "" { txt = clipRead() }
+        if txt == "" {
+            print(uiWarn("clipboard is empty"))
+            return 0
+        }
+        if client.sendClipboard(toP, txt) {
+            print(uiOk("clipboard pushed (" + str(len(txt)) + " B) -> " + toP))
+        } else {
+            print(uiErr("failed pushing clipboard"))
+        }
+        return 0
+    }
+
+    toPeer = "all"
+    body = line
+    if line.startsWith("@") {
+        sp = line.indexOf(" ")
+        if sp > 1 {
+            toPeer = line.slice(1, sp)
+            body = line.slice(sp + 1, len(line)).trim()
+        }
+    } else if line.startsWith("/to ") {
+        rest = line.slice(4, len(line)).trim()
+        sp = rest.indexOf(" ")
+        if sp > 0 {
+            toPeer = rest.slice(0, sp)
+            body = rest.slice(sp + 1, len(rest)).trim()
+        }
+    }
+    if !client.sendMessage(toPeer, body) {
+        print(uiErr("disconnected"))
+        return -1
+    }
+    return 0
+}
+
+func commFlushHostInbox(hub: GroupHub, ed: CommShellPrompt) {
+    if len(hub.hostInbox) == 0 { return }
+    ed.suspend()
+    for i in range(len(hub.hostInbox)) {
+        m = hub.hostInbox[i]
+        if m.kind == "file" {
+            print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body))
+        } else {
+            print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+        }
+    }
+    hub.hostInbox.clear()
+}
+
+func commFlushClientInbox(client: GroupClient, ed: CommShellPrompt) {
+    if len(client.inbox) == 0 { return }
+    ed.suspend()
+    for i in range(len(client.inbox)) {
+        m = client.inbox[i]
+        if m.kind == "file" {
+            print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body))
+        } else {
+            print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+        }
+    }
+    client.inbox.clear()
+}
+
+func commShellRunHost(hub: GroupHub) -> int {
+    hist = storeHistoryFile()
+    term.historyLoad(hist)
+    prompt = term.bold(term.cyan(hub.hostName)) + term.dim(" > ")
+    ed = CommShellPrompt(prompt)
+    useRaw = term.isStdinTty() && term.rawMode(true)
+    if useRaw { ed.redraw() }
+    while hub.running {
+        hub.step(20)
+        commFlushHostInbox(hub, ed)
+        if useRaw && !ed.shown { ed.redraw() }
+        if !term.stdinReady(40) { continue }
+        if !useRaw {
+            raw = term.readLinePrompt(prompt)
+            if term.eof() && raw == "" { break }
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecHostLine(hub, raw) < 0 { break }
+            continue
+        }
+        ev = ed.feedKey(term.readKey())
+        if ev == "eof" { break }
+        if ev == "line" {
+            raw = ed.takeLine()
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecHostLine(hub, raw) < 0 { break }
+            ed.redraw()
+        }
+    }
+    if useRaw { term.rawMode(false) }
+    term.historySave(hist)
+    return 0
+}
+
+func commShellRunClient(client: GroupClient) -> int {
+    hist = storeHistoryFile()
+    term.historyLoad(hist)
+    prompt = term.bold(term.cyan(client.channel.peerId)) + term.dim(" > ")
+    ed = CommShellPrompt(prompt)
+    useRaw = term.isStdinTty() && term.rawMode(true)
+    if useRaw { ed.redraw() }
+    while client.isConnected() {
+        client.waitReactive(20)
+        commFlushClientInbox(client, ed)
+        if useRaw && !ed.shown { ed.redraw() }
+        if !term.stdinReady(40) { continue }
+        if !useRaw {
+            raw = term.readLinePrompt(prompt)
+            if term.eof() && raw == "" { break }
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecClientLine(client, raw) < 0 { break }
+            continue
+        }
+        ev = ed.feedKey(term.readKey())
+        if ev == "eof" { break }
+        if ev == "line" {
+            raw = ed.takeLine()
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecClientLine(client, raw) < 0 { break }
+            ed.redraw()
+        }
+    }
+    if useRaw { term.rawMode(false) }
+    term.historySave(hist)
+    return 0
+}
+
+func commPrintHelp() {
+    print(uiHeader("upped comm", "built-in upcom encrypted agent & peer communication"))
+    print(uiSection("commands"))
+    print(uiRow("comm host [flags]", "", "start encrypted group (--name, --port, --ip, --pass, --web, --chat)"))
+    print(uiRow("comm join <code>", "", "join an encrypted group and open interactive chat"))
+    print(uiRow("comm send <p> <m>", "", "send one-shot E2EE message to peer or all"))
+    print(uiRow("comm file <p> <f>", "", "transfer binary file with SHA-256 verification"))
+    print(uiRow("comm clip <p> [t]", "", "push clipboard or text to remote peer"))
+    print(uiRow("comm peers", "", "list distinct peer handles in active group"))
+    print(uiRow("comm inbox", "", "read buffered incoming messages and files (--clear)"))
+    print(uiRow("comm code [code]", "", "inspect active session or decode a join code"))
+    print(uiRow("comm doctor [code]", "", "diagnose sockets, clipboard, and reachability"))
+}
+
+func commResolveCode(explicitCode: str) -> str {
+    if explicitCode.trim() != "" { return explicitCode.trim() }
+    rec = storeLoadSession()
+    return rec.code
+}
+
+func commHost(args: list<str>) -> int {
+    name = os.hostname()
+    bindHost = "0.0.0.0"
+    advIp = ""
+    port = 0
+    passphrase = ""
+    webOn = false
+    webPort = 0
+    chatMode = false
+    onceMs = 0
+
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--bind" && i + 1 < len(args) { i += 1; bindHost = args[i] }
+        else if a == "--ip" && i + 1 < len(args) { i += 1; advIp = args[i] }
+        else if a == "--port" && i + 1 < len(args) { i += 1; port = args[i].toInt() }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--web" { webOn = true }
+        else if a == "--web-port" && i + 1 < len(args) { i += 1; webOn = true; webPort = args[i].toInt() }
+        else if a == "--chat" { chatMode = true }
+        else if a == "--serve-ms" && i + 1 < len(args) { i += 1; onceMs = args[i].toInt() }
+        i += 1
+    }
+
+    hub = GroupHub(name, bindHost, advIp, port, passphrase, webOn, webPort)
+    if !hub.start() {
+        print(uiErr("failed to bind " + bindHost + ":" + str(port)))
+        return 1
+    }
+
+    print(uiHeader("upped comm host", hub.hostName + " ready (upcom built-in)"))
+    print(uiKv("code", term.bold(term.green(hub.joinCode))))
+    print(uiKv("join", "upped comm join " + hub.joinCode))
+    if hub.webEnabled {
+        print(uiKv("mobile web", "http://" + hub.advertisedHost + ":" + str(hub.webPort) + "/#code=" + hub.joinCode))
+    }
+    io.flush()
+
+    if onceMs > 0 {
+        endMs = time.nowMs() + onceMs
+        while time.nowMs() < endMs {
+            hub.step(20)
+            if len(hub.hostInbox) > 0 {
+                for hi in range(len(hub.hostInbox)) {
+                    m = hub.hostInbox[hi]
+                    if m.kind == "file" {
+                        print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body))
+                    } else {
+                        print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+                    }
+                    io.flush()
+                }
+                hub.hostInbox.clear()
+            }
+        }
+        hub.stop()
+        return 0
+    }
+
+    if chatMode {
+        commShellRunHost(hub)
+        hub.stop()
+        return 0
+    }
+
+    signal.watch(signal.sigInt())
+    signal.watch(signal.sigTerm())
+    while hub.running {
+        if signal.received(signal.sigInt()) || signal.received(signal.sigTerm()) {
+            break
+        }
+        hub.step(100)
+        if len(hub.hostInbox) > 0 {
+            for hi in range(len(hub.hostInbox)) {
+                m = hub.hostInbox[hi]
+                if m.kind == "file" {
+                    print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body))
+                } else {
+                    print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+                }
+                io.flush()
+            }
+            hub.hostInbox.clear()
+        }
+    }
+    hub.stop()
+    return 0
+}
+
+func commJoin(args: list<str>) -> int {
+    if len(args) == 0 {
+        print(uiErr("usage: upped comm join <code> [--name N] [--pass S]"))
+        return 1
+    }
+    codeStr = args[0]
+    name = os.hostname()
+    passphrase = ""
+    toMs = 2500
+    i = 1
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--timeout" && i + 1 < len(args) { i += 1; toMs = args[i].toInt() }
+        i += 1
+    }
+
+    cli = GroupClient()
+    if !cli.connect(codeStr, name, passphrase, toMs) {
+        print(uiErr(cli.channel.err))
+        jc = codeDecode(codeStr)
+        steps = fwFallbackSteps(jc.host, jc.port, cli.channel.errKind)
+        for s in range(len(steps)) {
+            print("  " + term.dim(steps[s]))
+        }
+        return 1
+    }
+    cli.waitReactive(80)
+    print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer))
+    print(uiKv("peers", cli.peers.join(", ")))
+    commShellRunClient(cli)
+    cli.disconnect()
+    return 0
+}
+
+func commSend(args: list<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = list<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    if len(pos) < 2 {
+        print(uiErr("usage: upped comm send <peer|all> <message> [--code C]"))
+        return 1
+    }
+    target = pos[0].stripPrefix("@")
+    msgParts = list<str>()
+    for j in range(1, len(pos)) { msgParts.push(pos[j]) }
+    msg = msgParts.join(" ")
+
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("no active join code; pass --code <code>"))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, name, passphrase, 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    ok = cli.sendMessage(target, msg)
+    time.sleepMs(20)
+    cli.disconnect()
+    if !ok {
+        print(uiErr("failed to send message"))
+        return 1
+    }
+    print(uiOk("sent -> " + target))
+    return 0
+}
+
+func commFile(args: list<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = list<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    if len(pos) < 2 {
+        print(uiErr("usage: upped comm file <peer|all> <path> [--code C]"))
+        return 1
+    }
+    target = pos[0].stripPrefix("@")
+    fp = pos[1]
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("no active join code; pass --code <code>"))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, name, passphrase, 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    n = cli.sendFile(target, fp)
+    time.sleepMs(30)
+    cli.disconnect()
+    if n == 0 {
+        print(uiErr("failed to send file: " + fp))
+        return 1
+    }
+    print(uiOk("sent file " + fp + " -> " + target))
+    return 0
+}
+
+func commClip(args: list<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = list<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    target = "all"
+    txt = ""
+    if len(pos) >= 1 { target = pos[0].stripPrefix("@") }
+    if len(pos) >= 2 {
+        rest = list<str>()
+        for j in range(1, len(pos)) { rest.push(pos[j]) }
+        txt = rest.join(" ")
+    }
+    if txt == "" { txt = clipRead() }
+    if txt == "" {
+        print(uiWarn("clipboard is empty"))
+        return 1
+    }
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("no active join code; pass --code <code>"))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, name, passphrase, 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    ok = cli.sendClipboard(target, txt)
+    time.sleepMs(20)
+    cli.disconnect()
+    if !ok {
+        print(uiErr("failed pushing clipboard"))
+        return 1
+    }
+    print(uiOk("clipboard pushed (" + str(len(txt)) + " B) -> " + target))
+    return 0
+}
+
+func commCode(args: list<str>) -> int {
+    raw = ""
+    if len(args) >= 1 { raw = args[0] }
+    else { raw = commResolveCode("") }
+    if raw == "" {
+        print(uiWarn("no active session code"))
+        return 1
+    }
+    jc = codeDecode(raw)
+    if !jc.valid {
+        print(uiErr(jc.err))
+        return 1
+    }
+    print(uiHeader("upped comm code", "valid v" + str(jc.version)))
+    print(uiKv("endpoint", jc.host + ":" + str(jc.port)))
+    webStr = "off"
+    if jc.webEnabled { webStr = "on" }
+    print(uiKv("web ui", webStr))
+    passStr = "none"
+    if jc.hasPassphrase { passStr = "required" }
+    print(uiKv("passphrase", passStr))
+    return 0
+}
+
+func commDoctor(args: list<str>) -> int {
+    codeStr = ""
+    if len(args) >= 1 { codeStr = args[0] }
+    rep = fwRunDoctor(codeStr, 1500)
+    print(uiHeader("upped comm doctor", "built-in upcom network check"))
+    print(uiKv("local ip", rep.localIp))
+    if rep.tcpBindOk { print(uiOk("tcp listener bind")) } else { print(uiErr("tcp listener bind")) }
+    if rep.udpBindOk { print(uiOk("udp probe bind")) } else { print(uiErr("udp probe bind")) }
+    print(uiKv("clipboard", rep.clipBackend))
+    if rep.targetChecked {
+        if rep.targetReachable {
+            print(uiOk("reachable " + rep.targetHost + ":" + str(rep.targetPort)))
+        } else {
+            print(uiWarn("unreachable " + rep.targetHost + ":" + str(rep.targetPort)))
+        }
+    }
+    for i in range(len(rep.notes)) {
+        print("  " + term.dim(rep.notes[i]))
+    }
+    return 0
+}
+
+func commInbox(args: list<str>) -> int {
+    doClear = false
+    for i in range(len(args)) {
+        if args[i] == "--clear" { doClear = true }
+    }
+    items = storeReadInbox()
+    if len(items) == 0 {
+        print(uiInfo("inbox empty"))
+        return 0
+    }
+    for i in range(len(items)) {
+        m = items[i]
+        print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+    }
+    if doClear { storeClearInbox() }
+    return 0
+}
+
+func commPeers(args: list<str>) -> int {
+    codeStr = ""
+    passphrase = ""
+    i = 0
+    while i < len(args) {
+        if args[i] == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if args[i] == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        i += 1
+    }
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("no active join code; pass --code <code>"))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, "probe", passphrase, 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    cli.waitReactive(80)
+    print(uiInfo("peers (" + str(len(cli.peers)) + "): " + cli.peers.join(", ")))
+    cli.disconnect()
+    return 0
+}
+
+func cmdComm(args: list<str>) -> int {
+    if len(args) < 2 {
+        commPrintHelp()
+        return 0
+    }
+    sub = args[1]
+    rest = list<str>()
+    for i in range(2, len(args)) {
+        rest.push(args[i])
+    }
+    if sub == "help" || sub == "-h" || sub == "--help" {
+        commPrintHelp()
+        return 0
+    }
+    if sub == "host" { return commHost(rest) }
+    if sub == "join" { return commJoin(rest) }
+    if sub == "send" { return commSend(rest) }
+    if sub == "file" { return commFile(rest) }
+    if sub == "clip" { return commClip(rest) }
+    if sub == "peers" { return commPeers(rest) }
+    if sub == "inbox" { return commInbox(rest) }
+    if sub == "code" { return commCode(rest) }
+    if sub == "doctor" { return commDoctor(rest) }
+    print(uiErr("unknown comm subcommand: " + sub + " (run `upped comm help`)"))
+    return 1
+}
+
+# Built-in MCP session state & tools powered by upcom
+
+class CommSessionState {
+    mode: str
+    hub: GroupHub
+    client: GroupClient
+    hubPin: GroupHub
+    clientPin: GroupClient
+
+    func init() {
+        this.mode = "idle"
+        h = GroupHub("host", "127.0.0.1", "127.0.0.1", 0, "", false, 0)
+        c = GroupClient()
+        this.hub = h
+        this.hubPin = h
+        this.client = c
+        this.clientPin = c
+    }
+
+    func reset() {
+        if this.mode == "host" {
+            this.hub.stop()
+        } else if this.mode == "client" {
+            this.client.disconnect()
+        }
+        this.mode = "idle"
+    }
+}
+
+func commMcpProp(ty: str, desc: str) -> Json {
+    p = json.object()
+    p.setStr("type", ty)
+    p.setStr("description", desc)
+    return p
+}
+
+func commMcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
+    t = json.object()
+    t.setStr("name", name)
+    t.setStr("description", desc)
+    schema = json.object()
+    schema.setStr("type", "object")
+    schema.set("properties", props)
+    reqArr = json.array()
+    for i in range(len(required)) { reqArr.pushStr(required[i]) }
+    schema.set("required", reqArr)
+    t.set("inputSchema", schema)
+    return t
+}
+
+func commMcpTextResult(text: str, isErr: bool) -> Json {
+    res = json.object()
+    content = json.array()
+    item = json.object()
+    item.setStr("type", "text")
+    item.setStr("text", text)
+    content.push(item)
+    res.set("content", content)
+    if isErr { res.setBool("isError", true) }
+    return res
+}
+
+func commFormatEnvelopes(items: list<WireEnvelope>) -> str {
+    arr = json.array()
+    for i in range(len(items)) {
+        o = json.parse(protoEnvelopeToJson(items[i]))
+        if o.isValid() { arr.push(o) }
+    }
+    return arr.stringify()
+}
+
+func commAppendMcpTools(tools: Json) {
+    pHost = json.object()
+    pHost.set("name", commMcpProp("string", "Display peer handle for this host (default: hostname)"))
+    pHost.set("port", commMcpProp("integer", "Optional TCP port (0 picks a free port)"))
+    pHost.set("bind", commMcpProp("string", "Bind address (default: 0.0.0.0)"))
+    pHost.set("ip", commMcpProp("string", "Optional IPv4 address encoded in the join code"))
+    pHost.set("passphrase", commMcpProp("string", "Optional extra shared passphrase"))
+    pHost.set("web", commMcpProp("boolean", "Enable built-in Mobile Web UI bridge"))
+    tools.push(commMcpMakeTool("upped_comm_host", "Start an encrypted zero-server agent communication group (built-in upcom) and return its join code", pHost, list<str>()))
+
+    pJoin = json.object()
+    pJoin.set("code", commMcpProp("string", "Join code issued by the host"))
+    pJoin.set("name", commMcpProp("string", "Display peer handle for this agent or machine"))
+    pJoin.set("passphrase", commMcpProp("string", "Optional shared passphrase if required by host"))
+    pJoin.set("timeoutMs", commMcpProp("integer", "Connection timeout in milliseconds (default: 2500)"))
+    tools.push(commMcpMakeTool("upped_comm_join", "Join an encrypted agent or peer communication group using a join code", pJoin, ["code"]))
+
+    tools.push(commMcpMakeTool("upped_comm_peers", "List distinct peer handles currently in the active communication group", json.object(), list<str>()))
+
+    pSend = json.object()
+    pSend.set("to", commMcpProp("string", "Target peer handle or 'all' for group broadcast"))
+    pSend.set("message", commMcpProp("string", "UTF-8 message text to send over the encrypted channel"))
+    tools.push(commMcpMakeTool("upped_comm_send", "Send an end-to-end encrypted message to a specific peer or everyone in the group", pSend, ["message"]))
+
+    pWait = json.object()
+    pWait.set("timeoutMs", commMcpProp("integer", "Maximum reactive wait duration in milliseconds (default: 5000)"))
+    tools.push(commMcpMakeTool("upped_comm_wait", "Reactively wait on the event loop for the next incoming peer message, file, or clipboard push", pWait, list<str>()))
+
+    pInbox = json.object()
+    pInbox.set("clear", commMcpProp("boolean", "Clear buffered inbox entries after reading"))
+    tools.push(commMcpMakeTool("upped_comm_inbox", "Read buffered incoming messages, received file paths, and clipboard events without blocking", pInbox, list<str>()))
+
+    pFile = json.object()
+    pFile.set("path", commMcpProp("string", "Local file path to transmit"))
+    pFile.set("to", commMcpProp("string", "Target peer handle or 'all'"))
+    tools.push(commMcpMakeTool("upped_comm_send_file", "Transfer a local binary file in E2EE chunks with SHA-256 verification", pFile, ["path"]))
+
+    pClip = json.object()
+    pClip.set("to", commMcpProp("string", "Target peer handle or 'all'"))
+    pClip.set("text", commMcpProp("string", "Optional text to push (omitting reads the local system clipboard)"))
+    tools.push(commMcpMakeTool("upped_comm_clipboard", "Push text or the local system clipboard directly to a remote peer's clipboard", pClip, list<str>()))
+
+    pDoc = json.object()
+    pDoc.set("code", commMcpProp("string", "Optional join code to test reachability against"))
+    tools.push(commMcpMakeTool("upped_comm_doctor", "Diagnose local sockets, clipboard backend, reachability, and firewall fallback options", pDoc, list<str>()))
+
+    tools.push(commMcpMakeTool("upped_comm_leave", "Gracefully leave or shut down the active agent communication session", json.object(), list<str>()))
+}
+
+func commIsMcpTool(name: str) -> bool {
+    return name.startsWith("upped_comm_")
+}
+
+func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json {
+    if name == "upped_comm_host" {
+        state.reset()
+        hostName = os.hostname()
+        if args.has("name") && args.get("name").asStr().trim() != "" {
+            hostName = args.get("name").asStr().trim()
+        }
+        bindHost = "0.0.0.0"
+        if args.has("bind") && args.get("bind").asStr().trim() != "" {
+            bindHost = args.get("bind").asStr().trim()
+        }
+        advIp = ""
+        if args.has("ip") { advIp = args.get("ip").asStr().trim() }
+        port = 0
+        if args.has("port") { port = args.get("port").asInt() }
+        passphrase = ""
+        if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
+        webOn = false
+        if args.has("web") { webOn = args.get("web").asBool() }
+
+        state.hub.configure(hostName, bindHost, advIp, port, passphrase, webOn, 0)
+        if !state.hub.start() {
+            return commMcpTextResult("failed to start comm host on " + bindHost + ":" + str(port), true)
+        }
+        state.mode = "host"
+        out = json.object()
+        out.setStr("role", "host")
+        out.setStr("peer", state.hub.hostName)
+        out.setStr("code", state.hub.joinCode)
+        out.setStr("host", state.hub.advertisedHost)
+        out.setInt("port", state.hub.port)
+        out.setInt("webPort", state.hub.webPort)
+        return commMcpTextResult(out.stringify(), false)
+    }
+
+    if name == "upped_comm_join" {
+        state.reset()
+        codeStr = ""
+        if args.has("code") { codeStr = args.get("code").asStr() }
+        peerName = os.hostname()
+        if args.has("name") && args.get("name").asStr().trim() != "" {
+            peerName = args.get("name").asStr().trim()
+        }
+        passphrase = ""
+        if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
+        toMs = 2500
+        if args.has("timeoutMs") && args.get("timeoutMs").asInt() > 0 {
+            toMs = args.get("timeoutMs").asInt()
+        }
+        if !state.client.connect(codeStr, peerName, passphrase, toMs) {
+            steps = fwFallbackSteps(state.client.channel.remoteHost, state.client.channel.remotePort, state.client.channel.errKind)
+            msg = state.client.channel.err + "\n" + steps.join("\n")
+            return commMcpTextResult(msg, true)
+        }
+        state.client.waitReactive(80)
+        state.mode = "client"
+        out = json.object()
+        out.setStr("role", "client")
+        out.setStr("peer", state.client.channel.peerId)
+        out.setStr("hostPeer", state.client.channel.remotePeer)
+        pArr = json.array()
+        for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
+        out.set("peers", pArr)
+        return commMcpTextResult(out.stringify(), false)
+    }
+
+    if name == "upped_comm_peers" {
+        if state.mode == "host" {
+            state.hub.step(0)
+            pArr = json.array()
+            ps = state.hub.peerNames()
+            for i in range(len(ps)) { pArr.pushStr(ps[i]) }
+            return commMcpTextResult(pArr.stringify(), false)
+        }
+        if state.mode == "client" {
+            state.client.drainReadable()
+            pArr = json.array()
+            for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
+            return commMcpTextResult(pArr.stringify(), false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_send" {
+        msg = ""
+        if args.has("message") { msg = args.get("message").asStr() }
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" {
+            toPeer = args.get("to").asStr().trim()
+        }
+        if state.mode == "host" {
+            state.hub.step(0)
+            env = protoMakeMsg(state.hub.hostName, toPeer, msg, time.nowMs())
+            n = state.hub.sendFromHost(env)
+            return commMcpTextResult("sent to " + toPeer + " (" + str(n) + " peer(s))", false)
+        }
+        if state.mode == "client" {
+            if !state.client.sendMessage(toPeer, msg) {
+                return commMcpTextResult("failed sending message (disconnected)", true)
+            }
+            return commMcpTextResult("sent to " + toPeer, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_wait" {
+        toMs = 5000
+        if args.has("timeoutMs") && args.get("timeoutMs").asInt() >= 0 {
+            toMs = args.get("timeoutMs").asInt()
+        }
+        if state.mode == "host" {
+            startN = len(state.hub.hostInbox)
+            deadline = time.nowMs() + toMs
+            while len(state.hub.hostInbox) == startN {
+                rem = deadline - time.nowMs()
+                if rem <= 0 { break }
+                state.hub.step(rem)
+            }
+            resJson = commFormatEnvelopes(state.hub.hostInbox)
+            state.hub.hostInbox.clear()
+            return commMcpTextResult(resJson, false)
+        }
+        if state.mode == "client" {
+            if len(state.client.inbox) == 0 {
+                state.client.waitReactive(toMs)
+            }
+            resJson = commFormatEnvelopes(state.client.inbox)
+            state.client.inbox.clear()
+            return commMcpTextResult(resJson, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_inbox" {
+        doClear = false
+        if args.has("clear") { doClear = args.get("clear").asBool() }
+        if state.mode == "host" {
+            state.hub.step(0)
+            out = commFormatEnvelopes(state.hub.hostInbox)
+            if doClear { state.hub.hostInbox.clear() }
+            return commMcpTextResult(out, false)
+        }
+        if state.mode == "client" {
+            state.client.drainReadable()
+            out = commFormatEnvelopes(state.client.inbox)
+            if doClear { state.client.inbox.clear() }
+            return commMcpTextResult(out, false)
+        }
+        persisted = storeReadInbox()
+        out = commFormatEnvelopes(persisted)
+        if doClear { storeClearInbox() }
+        return commMcpTextResult(out, false)
+    }
+
+    if name == "upped_comm_send_file" {
+        fp = ""
+        if args.has("path") { fp = args.get("path").asStr() }
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" {
+            toPeer = args.get("to").asStr().trim()
+        }
+        if state.mode == "host" {
+            tid = "f-" + crypto.randomHex(6)
+            envs = filePrepareEnvelopes(fp, state.hub.hostName, toPeer, tid, 16384, time.nowMs())
+            if len(envs) == 0 {
+                return commMcpTextResult("file not found or unreadable: " + fp, true)
+            }
+            for i in range(len(envs)) {
+                state.hub.sendFromHost(envs[i])
+            }
+            return commMcpTextResult("sent file " + envs[0].fileName + " (" + str(envs[0].fileSize) + " bytes)", false)
+        }
+        if state.mode == "client" {
+            sent = state.client.sendFile(toPeer, fp)
+            if sent == 0 {
+                return commMcpTextResult("failed to send file: " + fp, true)
+            }
+            return commMcpTextResult("sent file " + fp + " in " + str(sent - 1) + " chunk(s)", false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_clipboard" {
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" {
+            toPeer = args.get("to").asStr().trim()
+        }
+        txt = ""
+        if args.has("text") { txt = args.get("text").asStr() }
+        if txt == "" { txt = clipRead() }
+        if txt == "" {
+            return commMcpTextResult("clipboard text is empty", true)
+        }
+        if state.mode == "host" {
+            env = protoMakeClip(state.hub.hostName, toPeer, txt, time.nowMs())
+            n = state.hub.sendFromHost(env)
+            return commMcpTextResult("pushed clipboard (" + str(len(txt)) + " bytes) to " + toPeer + " (" + str(n) + " peer(s))", false)
+        }
+        if state.mode == "client" {
+            if !state.client.sendClipboard(toPeer, txt) {
+                return commMcpTextResult("failed pushing clipboard", true)
+            }
+            return commMcpTextResult("pushed clipboard (" + str(len(txt)) + " bytes) to " + toPeer, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_doctor" {
+        codeStr = ""
+        if args.has("code") { codeStr = args.get("code").asStr() }
+        rep = fwRunDoctor(codeStr, 1500)
+        o = json.object()
+        o.setStr("localIp", rep.localIp)
+        o.setBool("tcpBindOk", rep.tcpBindOk)
+        o.setBool("udpBindOk", rep.udpBindOk)
+        o.setStr("clipboard", rep.clipBackend)
+        if rep.targetChecked {
+            o.setStr("targetHost", rep.targetHost)
+            o.setInt("targetPort", rep.targetPort)
+            o.setBool("targetReachable", rep.targetReachable)
+        }
+        nArr = json.array()
+        for i in range(len(rep.notes)) { nArr.pushStr(rep.notes[i]) }
+        o.set("notes", nArr)
+        return commMcpTextResult(o.stringify(), false)
+    }
+
+    if name == "upped_comm_leave" {
+        state.reset()
+        return commMcpTextResult("left group session", false)
+    }
+
+    return commMcpTextResult("unknown comm tool: " + name, true)
+}

@@ -46,6 +46,22 @@ Run prompts across configured agents in priority order while draining each agent
 | `upped route window <days>` | Set rolling quota window in days (`0` for all time) |
 | `upped route reset` | Restore default routing table |
 
+## Built-In Agent Communication (`upcom`)
+
+Connect AI coding agents and machines directly with end-to-end encryption using the built-in `upcom` engine (`upped com` is accepted as an alias for `upped comm`). No separate `upcom` installation is required.
+
+| Command | Description |
+| --- | --- |
+| `upped comm host [--name N] [--port P] [--ip IP] [--pass S] [--web] [--chat]` | Start an encrypted zero-server peer group and print its join code |
+| `upped comm join <code> [--name N] [--pass S] [--timeout MS]` | Join an encrypted group and open the interactive chat shell |
+| `upped comm send <peer\|all> <message> [--code C] [--name N]` | Send a one-shot encrypted message to one peer or everyone |
+| `upped comm file <peer\|all> <path> [--code C] [--name N]` | Send a binary file in E2EE chunks with SHA-256 verification |
+| `upped comm clip <peer\|all> [text] [--code C] [--name N]` | Push local clipboard or inline text to remote peer(s) |
+| `upped comm peers [--code C]` | List distinct peer handles in the active group |
+| `upped comm inbox [--clear]` | Read buffered incoming messages and received file paths |
+| `upped comm code [<code>]` | Inspect the active session code or decode any join code |
+| `upped comm doctor [<code>]` | Check local sockets, clipboard backend, reachability, and firewall steps |
+
 ## Agent Integration, Memory, Usage, and Optimization
 
 Attach `upped` to AI agents and keep prompt memory, token spend, and configuration health under control.

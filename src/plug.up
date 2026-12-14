@@ -27,12 +27,12 @@ func plugResolveBinary() -> str {
 func plugEmbeddedSkill() -> str {
     return """---
 name: upped
-description: Manage AI dev extensions, skills, local MCP servers, personal prompt memory, GitHub sync, token usage tracking, health checks, and optimization through the upped CLI and local MCP server. Use whenever the user asks to sync, back up, reinstall, inspect, diagnose, or optimize their AI agent setup across machines or agents.
+description: Manage AI dev extensions, skills, local MCP servers, personal prompt memory, GitHub sync, token usage tracking, health checks, optimization, and built-in upcom encrypted agent communication through the upped CLI and local MCP server. Use whenever the user asks to sync, back up, reinstall, inspect, diagnose, optimize, or link AI agents together across machines.
 ---
 
 # upped — AI Dev Extension Kit
 
-Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, MCP servers, prompt memory, usage metrics, and environment sync across agents.
+Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, MCP servers, prompt memory, usage metrics, environment sync, and encrypted agent-to-agent communication powered by built-in `upcom`.
 
 ## Commands & Tools
 
@@ -44,6 +44,7 @@ Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, 
 - Personal prompt memory: `upped_memory_save`, `upped_memory_search` (`upped mem add`, `upped mem find`)
 - Token usage, health, optimization: `upped_usage`, `upped_doctor`, `upped_tune`
 - Priority and quota-based model routing: `upped_route`, `upped_run` (`upped route`, `upped run "<prompt>" --auto|--sandbox|--yolo`)
+- Built-in agent & peer communication (upcom): `upped_comm_host`, `upped_comm_join`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, `upped_comm_leave` (`upped comm host|join|send|file|clip|peers|inbox|code|doctor`)
 """
 }
 

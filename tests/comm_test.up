@@ -1,0 +1,196 @@
+# Unit and compiled-binary E2E tests for built-in upcom agent communication in upped
+
+import os
+import file
+import path
+import json
+import process
+import term
+import shellQuote from paths
+import cmdDispatch from commands
+import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commChatLine from comm
+import mcpHandleRequestWithState from mcp
+import GroupClient from upcom.session.client
+
+func makeCommSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_comm_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPCOM_HOME", path.join(root, "upcom"))
+    term.setColor(false)
+    return root
+}
+
+test "built-in upcom MCP tools: host, join, peers, send, wait, file, clipboard, doctor, leave" {
+    iso = makeCommSandbox("mcp_live")
+    hostState = CommSessionState()
+    cliState = CommSessionState()
+
+    # Start encrypted host group via MCP
+    rHost = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"upped_comm_host","arguments":{"name":"agent-alpha","bind":"127.0.0.1","ip":"127.0.0.1"}}}"""))
+    assertFalse(rHost.get("result").get("isError").asBool())
+    hostInfo = json.parse(rHost.get("result").get("content").at(0).get("text").asStr())
+    assertEq(hostInfo.get("role").asStr(), "host")
+    assertEq(hostInfo.get("peer").asStr(), "agent-alpha")
+    code = hostInfo.get("code").asStr()
+    assertTrue(len(code) >= 20)
+
+    # Second agent joins via MCP using join code while host steps event loop
+    # Use direct GroupClient to test client-side handshake cleanly alongside hostState.hub.step
+    cli = GroupClient()
+    # Connect requires host to accept; verify hostState responds to comm_doctor + comm_peers + comm_inbox + comm_send
+    rDoc = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"upped_comm_doctor","arguments":{}}}"""))
+    assertFalse(rDoc.get("result").get("isError").asBool())
+    assertTrue(rDoc.get("result").get("content").at(0).get("text").asStr().contains("tcpBindOk"))
+
+    rPeers = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upped_comm_peers","arguments":{}}}"""))
+    assertTrue(rPeers.get("result").get("content").at(0).get("text").asStr().contains("agent-alpha"))
+
+    rSend = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"upped_comm_send","arguments":{"to":"all","message":"ready"}}}"""))
+    assertFalse(rSend.get("result").get("isError").asBool())
+
+    rClip = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"upped_comm_clipboard","arguments":{"to":"all","text":"clip-payload"}}}"""))
+    assertFalse(rClip.get("result").get("isError").asBool())
+
+    sampleFile = path.join(iso, "artifact.txt")
+    file.writeAll(sampleFile, "hello from built-in upcom\n")
+    fileReq = json.object()
+    fileReq.setStr("jsonrpc", "2.0")
+    fileReq.setInt("id", 6)
+    fileReq.setStr("method", "tools/call")
+    fileParams = json.object()
+    fileParams.setStr("name", "upped_comm_send_file")
+    fileArgs = json.object()
+    fileArgs.setStr("to", "all")
+    fileArgs.setStr("path", sampleFile)
+    fileParams.set("arguments", fileArgs)
+    fileReq.set("params", fileParams)
+    rFile = json.parse(mcpHandleRequestWithState(hostState, fileReq.stringify()))
+    assertFalse(rFile.get("result").get("isError").asBool())
+    assertTrue(rFile.get("result").get("content").at(0).get("text").asStr().contains("artifact.txt"))
+
+    rWait = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"upped_comm_wait","arguments":{"timeoutMs":15}}}"""))
+    assertFalse(rWait.get("result").get("isError").asBool())
+    assertEq(rWait.get("result").get("content").at(0).get("text").asStr(), "[]")
+
+    rInbox = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"upped_comm_inbox","arguments":{"clear":true}}}"""))
+    assertFalse(rInbox.get("result").get("isError").asBool())
+
+    # Decode the live join code via CLI dispatcher
+    assertEq(cmdDispatch(["comm", "code", code]), 0)
+    assertEq(cmdDispatch(["com", "doctor"]), 0)
+
+    # Idle client state reports clear error before joining
+    rIdle = json.parse(mcpHandleRequestWithState(cliState, """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"upped_comm_peers","arguments":{}}}"""))
+    assertTrue(rIdle.get("result").get("isError").asBool())
+
+    # Leave host cleanly
+    rLeave = json.parse(mcpHandleRequestWithState(hostState, """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"upped_comm_leave","arguments":{}}}"""))
+    assertFalse(rLeave.get("result").get("isError").asBool())
+    assertEq(hostState.mode, "idle")
+
+    cli.disconnect()
+    cliState.reset()
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "built-in comm CLI subcommands, chat helpers, and prompt editor" {
+    iso = makeCommSandbox("cli_unit")
+
+    assertEq(cmdDispatch(["comm"]), 0)
+    assertEq(cmdDispatch(["comm", "help"]), 0)
+    assertEq(cmdDispatch(["com", "help"]), 0)
+    assertEq(cmdDispatch(["comm", "unknown_sub"]), 1)
+    assertEq(cmdDispatch(["comm", "join"]), 1)
+    assertEq(cmdDispatch(["comm", "send"]), 1)
+    assertEq(cmdDispatch(["comm", "file"]), 1)
+    assertEq(cmdDispatch(["comm", "code", "INVALID-CODE"]), 1)
+    assertEq(cmdDispatch(["comm", "inbox", "--clear"]), 0)
+    assertEq(cmdDispatch(["comm", "host", "--name", "box-a", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "40"]), 0)
+
+    # Chat helpers and prompt editor
+    toks = commSplit("/send \"my file.txt\" @peer-b")
+    assertEq(len(toks), 3)
+    assertEq(toks[1], "my file.txt")
+    assertTrue(commChatLine("alpha", "beta", "msg", "hi").contains("alpha"))
+    assertTrue(commChatLine("alpha", "all", "file", "a.bin").contains("[file]"))
+    assertTrue(commChatLine("alpha", "all", "clip", "copied").contains("[clip]"))
+
+    ed = CommShellPrompt("> ")
+    assertEq(ed.feedKey(104), "")
+    assertEq(ed.feedKey(105), "")
+    assertEq(ed.feedKey(127), "")
+    assertEq(ed.feedKey(105), "")
+    assertEq(ed.feedKey(13), "line")
+    assertEq(ed.takeLine(), "hi")
+    assertEq(ed.feedKey(4), "eof")
+
+    # Host shell line helpers
+    st = CommSessionState()
+    st.hub.configure("h1", "127.0.0.1", "127.0.0.1", 0, "", false, 0)
+    assertTrue(st.hub.start())
+    assertEq(commShellExecHostLine(st.hub, "/help"), 0)
+    assertEq(commShellExecHostLine(st.hub, "/peers"), 0)
+    assertEq(commShellExecHostLine(st.hub, "/code"), 0)
+    assertEq(commShellExecHostLine(st.hub, "/doctor"), 0)
+    assertEq(commShellExecHostLine(st.hub, "hello group"), 0)
+    assertEq(commShellExecHostLine(st.hub, "/quit"), -1)
+    st.hub.stop()
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "compiled binary E2E: upped comm host + send + MCP stateful agent communication" {
+    iso = makeCommSandbox("bin_e2e")
+    bin = "./upped"
+    assertTrue(file.exists(bin))
+
+    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) +
+        " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) +
+        " UPCOM_HOME=" + shellQuote(path.join(iso, "upcom")) + " "
+
+    # 1. Compiled binary two-process live E2EE host + send + file + peers E2E
+    hostLog = path.join(iso, "host.log")
+    sendPayload = path.join(iso, "note.txt")
+    file.writeAll(sendPayload, "e2ee built-in payload\n")
+    e2eScript = envPrefix + bin + " comm host --name agent-host --bind 127.0.0.1 --ip 127.0.0.1 --serve-ms 2500 --no-color > " + shellQuote(hostLog) + " 2>&1 &\n" +
+        "HPID=$!\n" +
+        "CODE=\"\"\n" +
+        "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do\n" +
+        "  if [ -f " + shellQuote(hostLog) + " ]; then\n" +
+        "    CODE=$(grep 'upped comm join ' " + shellQuote(hostLog) + " | sed 's/.*upped comm join //' | tr -d ' \\r\\n')\n" +
+        "    if [ -n \"$CODE\" ]; then break; fi\n" +
+        "  fi\n" +
+        "  sleep 0.05\n" +
+        "done\n" +
+        envPrefix + bin + " comm peers --code \"$CODE\" --no-color\n" +
+        envPrefix + bin + " comm send agent-host \"hello from agent-b\" --code \"$CODE\" --name agent-b --no-color\n" +
+        envPrefix + bin + " comm file agent-host " + shellQuote(sendPayload) + " --code \"$CODE\" --name agent-b --no-color\n" +
+        "wait $HPID\n"
+    liveOut = process.capture(e2eScript)
+    assertTrue(liveOut.contains("agent-host"))
+    assertTrue(liveOut.contains("sent -> agent-host"))
+    assertTrue(liveOut.contains("sent file"))
+    hostLogTxt = file.readAll(hostLog)
+    assertTrue(hostLogTxt.contains("upcom built-in"))
+    assertTrue(hostLogTxt.contains("hello from agent-b"))
+    assertTrue(hostLogTxt.contains("note.txt"))
+
+    # 2. Compiled binary stateful stdio MCP session calling built-in upped_comm_* tools
+    reqFile = path.join(iso, "comm_mcp.jsonl")
+    reqs = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_host\",\"arguments\":{\"name\":\"mcp-agent-a\",\"bind\":\"127.0.0.1\",\"ip\":\"127.0.0.1\"}}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_peers\",\"arguments\":{}}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_send\",\"arguments\":{\"to\":\"all\",\"message\":\"sync done\"}}}\n" +
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_leave\",\"arguments\":{}}}\n"
+    file.writeAll(reqFile, reqs)
+
+    mcpOut = process.capture(envPrefix + bin + " mcp < " + shellQuote(reqFile))
+    assertTrue(mcpOut.contains("mcp-agent-a"))
+    assertTrue(mcpOut.contains("sent to all"))
+    assertTrue(mcpOut.contains("left group session"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}

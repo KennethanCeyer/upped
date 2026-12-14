@@ -13,6 +13,7 @@ import tuneRun, tuneFormat from tune
 import plugAttach, plugDetach from plug
 import mcpServeStdio from mcp
 import routeLoadConfig, routeSaveConfig, routeDefaultConfig, routeUpsertRule, routeSetEnabled, routeSetWindow, routeExecute, routeFormatTable from router
+import cmdComm from comm
 import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
 
 func cmdPrintHelp() {
@@ -31,9 +32,10 @@ func cmdPrintHelp() {
     print(uiRow("tag <ver>", "", "create a version snapshot tag"))
     print(uiRow("history", "", "show kit version history"))
     print(uiRow("rollback <ref>", "", "restore store to a prior tag or commit"))
-    print(uiSection("routing & execution"))
+    print(uiSection("routing & communication"))
     print(uiRow("run <prompt>", "", "route prompt by priority and token quota"))
     print(uiRow("route [ls|set|...]", "", "manage agent priorities, budgets, and modes"))
+    print(uiRow("comm <host|join|...>", "", "built-in upcom encrypted agent & peer comms"))
     print(uiSection("memory, usage & optimization"))
     print(uiRow("mem <add|ls|find|rm>", "", "manage synced personal prompt memory"))
     print(uiRow("usage [days]", "", "unified token usage dashboard"))
@@ -535,6 +537,9 @@ func cmdDispatch(args: list<str>) -> int {
     }
     if cmd == "run" {
         return cmdRun(args)
+    }
+    if cmd == "comm" || cmd == "com" {
+        return cmdComm(args)
     }
     if cmd == "mcp" {
         return mcpServeStdio()

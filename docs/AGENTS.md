@@ -21,7 +21,7 @@ upped plug
 
 Existing MCP servers and unrelated keys inside each config file are preserved. To attach to one specific agent, pass its id, such as `upped plug claude`.
 
-Once attached, agents can call twelve local MCP tools over stdio:
+Once attached, agents can call twenty-two local MCP tools over stdio without installing any separate communication tool:
 
 - `upped_scan`: Scan local agents and generalize skills and MCP servers
 - `upped_list`: List tracked skills, MCP servers, installed packs, and memory stats
@@ -35,6 +35,16 @@ Once attached, agents can call twelve local MCP tools over stdio:
 - `upped_tune`: Analyze token overhead and optionally apply optimizations
 - `upped_route`: Inspect routing priorities, token quotas, and execution modes
 - `upped_run`: Plan or run a routed prompt across configured agents
+- `upped_comm_host`: Start a built-in `upcom` encrypted zero-server agent group and return its join code
+- `upped_comm_join`: Join an encrypted agent or peer group with a join code
+- `upped_comm_peers`: List distinct peer handles currently in the active communication group
+- `upped_comm_send`: Send an end-to-end encrypted message to one peer or `all`
+- `upped_comm_wait`: Reactively wait on the event loop for the next incoming message, file, or clipboard item
+- `upped_comm_inbox`: Read buffered incoming messages, received files, and clipboard events without blocking
+- `upped_comm_send_file`: Transfer a local binary file in E2EE chunks with SHA-256 verification
+- `upped_comm_clipboard`: Push text or the local system clipboard directly to a remote peer
+- `upped_comm_doctor`: Diagnose local sockets, clipboard backend, reachability, and firewall fallbacks
+- `upped_comm_leave`: Leave or shut down the active communication session
 
 ## Portable Execution Mode Translation
 

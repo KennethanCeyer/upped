@@ -25,7 +25,7 @@ class DoctorFinding {
     }
 }
 
-class DoctorReport {
+class UppedDoctorReport {
     score: int
     findings: list<DoctorFinding>
     fixedCount: int
@@ -88,8 +88,8 @@ func doctorRedactStoreMcpSecrets() -> int {
     return fixed
 }
 
-func doctorRun(autoFix: bool) -> DoctorReport {
-    rep = DoctorReport()
+func doctorRun(autoFix: bool) -> UppedDoctorReport {
+    rep = UppedDoctorReport()
 
     # 1. Canonical store check
     mp = uppedManifestPath()
@@ -220,7 +220,7 @@ func doctorRun(autoFix: bool) -> DoctorReport {
     return rep
 }
 
-func doctorFormat(rep: DoctorReport) -> str {
+func doctorFormat(rep: UppedDoctorReport) -> str {
     sb = StrBuf()
     scTxt = "score " + str(rep.score) + "/100"
     scStyled = term.bold(term.green(scTxt))

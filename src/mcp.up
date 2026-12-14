@@ -13,6 +13,7 @@ import usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
 import tuneRun, tuneFormat from tune
 import routeLoadConfig, routeFormatTable, routeExecute from router
+import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
 
 func mcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
     t = json.object()
@@ -91,6 +92,7 @@ func mcpBuildToolsList() -> Json {
     pRun.set("dryRun", mcpProp("boolean", "Preview chosen route and native CLI flags without executing"))
     tools.push(mcpMakeTool("upped_run", "Route and execute a prompt across configured agents by priority and token quota", pRun, ["prompt"]))
 
+    commAppendMcpTools(tools)
     return tools
 }
 
@@ -106,8 +108,11 @@ func mcpToolTextResult(text: str, isErr: bool) -> Json {
     return res
 }
 
-func mcpDispatchTool(name: str, args: Json) -> Json {
+func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) -> Json {
     term.setColor(false)
+    if commIsMcpTool(name) {
+        return commDispatchMcpTool(state, name, args)
+    }
     if name == "upped_scan" {
         ag = ""
         if args.has("agent") { ag = args.get("agent").asStr() }
@@ -228,6 +233,13 @@ func mcpDispatchTool(name: str, args: Json) -> Json {
     return mcpToolTextResult("unknown tool: " + name, true)
 }
 
+func mcpDispatchTool(name: str, args: Json) -> Json {
+    st = CommSessionState()
+    res = mcpDispatchToolWithState(st, name, args)
+    st.reset()
+    return res
+}
+
 func mcpAttachId(resp: Json, req: Json) {
     if !req.has("id") { return }
     idJ = req.get("id")
@@ -247,7 +259,7 @@ func mcpMakeError(req: Json, code: int, msg: str) -> str {
     return resp.stringify()
 }
 
-func mcpHandleRequest(raw: str) -> str {
+func mcpHandleRequestWithState(state: CommSessionState, raw: str) -> str {
     t = raw.trim()
     if t == "" { return "" }
     req = json.parse(t)
@@ -300,13 +312,21 @@ func mcpHandleRequest(raw: str) -> str {
                 targs = params.get("arguments")
             }
         }
-        resp.set("result", mcpDispatchTool(tname, targs))
+        resp.set("result", mcpDispatchToolWithState(state, tname, targs))
         return resp.stringify()
     }
     return mcpMakeError(req, -32601, "method not found: " + method)
 }
 
+func mcpHandleRequest(raw: str) -> str {
+    st = CommSessionState()
+    out = mcpHandleRequestWithState(st, raw)
+    st.reset()
+    return out
+}
+
 func mcpServeStdio() -> int {
+    state = CommSessionState()
     while true {
         line = term.readLinePrompt("")
         if term.eof() && line == "" { break }
@@ -327,18 +347,19 @@ func mcpServeStdio() -> int {
                 if b < 0 { break }
                 sb.appendByte(byte(b))
             }
-            reply = mcpHandleRequest(sb.str())
+            reply = mcpHandleRequestWithState(state, sb.str())
             if reply != "" {
                 io.print("Content-Length: " + str(len(reply)) + "\r\n\r\n" + reply)
                 io.flush()
             }
             continue
         }
-        reply = mcpHandleRequest(t)
+        reply = mcpHandleRequestWithState(state, t)
         if reply != "" {
             io.print(reply + "\n")
             io.flush()
         }
     }
+    state.reset()
     return 0
 }

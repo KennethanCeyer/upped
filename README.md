@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="440" alt="upped logo" />
-  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="440" alt="upped logo" />
+  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="520" alt="upped logo" />
+  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="520" alt="upped logo" />
 </p>
 
 <p align="center">
-  AI dev extension kit bundling skills, a local MCP server, and a minimal CLI for portable agent setups.
+  AI dev extension kit bundling skills, a local MCP server, built-in <a href="https://github.com/KennethanCeyer/upcom">upcom</a> agent communication, and a minimal CLI for portable agent setups.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
   <a href="https://github.com/KennethanCeyer/up"><img src="https://img.shields.io/badge/built%20with-up-555555?style=flat&labelColor=222222" alt="Built with up" /></a>
 </p>
 
-`upped` collects skills, [MCP](https://github.com/modelcontextprotocol/modelcontextprotocol) (Model Context Protocol) server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup and maintenance for you.
+`upped` collects skills, [MCP](https://github.com/modelcontextprotocol/modelcontextprotocol) (Model Context Protocol) server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. It also embeds the lightweight [`upcom`](https://github.com/KennethanCeyer/upcom) peer-to-peer engine so agents and machines can exchange encrypted messages, files, and clipboard items directly without installing a separate tool. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup, maintenance, and cross-agent communication for you.
 
 Switching computers or adding a new AI coding tool usually means copying skill files, re-entering MCP configurations, and repeating the same personal instructions by hand. `upped` tracks those pieces in one canonical directory, keeps them under Git version control, and restores them on another machine with a single command.
 
@@ -83,16 +83,18 @@ upped plug copilot
 upped plug opencode
 ```
 
-To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twelve MCP tools exposed to agents.
+To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twenty-two MCP tools exposed to agents.
 
 ### 3. Manual Installation and Direct Control
 
 If you prefer to build from source and manage every configuration file explicitly without `upped plug`, clone the repository, compile `upped`, copy the skill file, and register the local MCP entry yourself using [plugins/mcp-entry.json](./plugins/mcp-entry.json).
 
-First, build the binary and copy the skill into your agent's skills directory (for example Claude Code or Gemini):
+First, clone `upped` alongside its lightweight [`upcom`](https://github.com/KennethanCeyer/upcom) and [`uplift`](https://github.com/KennethanCeyer/uplift) source dependencies, build the single binary, and copy the skill into your agent's skills directory (for example Claude Code or Gemini):
 
 ```bash
 git clone https://github.com/KennethanCeyer/upped.git
+git clone --depth 1 https://github.com/KennethanCeyer/upcom.git
+git clone --depth 1 --branch v0.1.0 https://github.com/KennethanCeyer/uplift.git
 cd upped
 up build -O2 -o ~/.local/bin/upped src/main.up
 mkdir -p ~/.claude/skills/upped
@@ -189,6 +191,32 @@ upped run "inspect logs" --auto -- --max-turns 5
 ```
 
 Any flags placed after `--` are passed through directly to the underlying agent binary, and reusable per-agent flags can be saved once with `upped route set <agent> --arg <flag>`.
+
+## Linking Agents Together with Built-In `upcom`
+
+When multiple AI coding agents collaborate across terminals or separate computers, `upped` links them directly using [`upcom`](https://github.com/KennethanCeyer/upcom) compiled right into the `upped` binary. Because `upcom` is lightweight and built in, users do not need to install or configure a separate communication tool: a single `upped` installation provides end-to-end encrypted messaging, [SHA-256](https://en.wikipedia.org/wiki/SHA-2) verified binary file transfers, clipboard push, and an optional mobile web bridge with zero central server.
+
+Start an encrypted group on one machine (or agent) and join from another with the printed join code:
+
+```bash
+# Machine A
+upped comm host --name agent-mac --web
+
+# Machine B
+upped comm join <CODE> --name agent-linux
+```
+
+You can also exchange messages, files, and clipboard text in one line from any terminal tab or shell script (`upped com` works as a short alias for `upped comm`):
+
+```bash
+upped comm send agent-mac "Tests passed. Artifact ready."
+upped comm file agent-mac ./build/report.tar.gz
+upped comm clip agent-mac
+upped comm peers
+upped comm doctor
+```
+
+When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server automatically exposes all ten built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). An agent can start a group and wait reactively on [epoll](https://en.wikipedia.org/wiki/Epoll) with near-zero idle CPU while another agent joins and delivers results. Sessions stay wire-compatible with standalone `upcom` peers and mobile browsers opened through `--web`.
 
 ## Managing Prompt Memory and Token Usage
 
