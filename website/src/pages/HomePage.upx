@@ -2,6 +2,27 @@ import { useState } from 'react'
 import { AsciiHeroCanvas } from '../components/AsciiHeroCanvas.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
 import { ThemeAsset } from '../components/ThemeAsset.upx'
+import { Accordion } from '../components/Accordion.upx'
+import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
+import { UPPED_WORKFLOW_CAST } from '../data/casts.upx'
+
+const UPPED_FAQ = [
+    {
+        id: "upped-secrets",
+        title: "Does upped ever upload API keys or MCP tokens to GitHub?",
+        body: "No. upped scans MCP configurations and replaces detected tokens with ${VAR} environment placeholders before committing to ~/.upped, and creates private repositories by default on upped sync."
+    },
+    {
+        id: "upped-agents",
+        title: "Which coding agents are supported out of the box?",
+        body: "Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot, and OpenCode. One canonical ~/.upped store maps skills, MCP servers, memory, and safety flags across all six."
+    },
+    {
+        id: "upped-routing",
+        title: "How does quota-aware multi-agent routing work?",
+        body: "Configure priority order and rolling token budgets via upped route set. Running upped run drains higher-priority models first and spills over cleanly when a budget is exhausted, translating --safe, --auto, --sandbox, and --yolo into native CLI flags."
+    }
+]
 
 const INSTALL_CMD = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh"
 
@@ -96,6 +117,7 @@ const PREVIEW_TABS = [
 export func HomePage({ navigate, theme }) {
     const [copiedInstall, setCopiedInstall] = useState(false)
     const [activeTab, setActiveTab] = useState("sync")
+    const [heroView, setHeroView] = useState("cast")
 
     const copyInstall = () => {
         if typeof navigator !== "undefined" && navigator.clipboard {
@@ -124,10 +146,9 @@ export func HomePage({ navigate, theme }) {
             <div className="container">
                 <div className="hero-grid">
                     <div>
-                        <p className="section-eyebrow">Portable AI Dev Extension Kit</p>
                         <h1 className="hero-title">One store for every<br />AI coding agent.</h1>
                         <p className="hero-desc">
-                            upped bundles skills, a local MCP server, personal prompt memory, quota-aware multi-agent routing, built-in upcom P2P communication, and a minimal native CLI into one Git-backed kit.
+                            Keep your skills, MCP configs, prompt memory, and model routing in one Git-backed kit.
                         </p>
                         <div className="btn-row">
                             <a href="/install" className="btn-primary" onClick={(e) => go(e, "/install")}>
@@ -151,12 +172,45 @@ export func HomePage({ navigate, theme }) {
                         </div>
                     </div>
 
-                    <div>
-                        <ThemeAsset
-                            lightSrc="/assets/demo_light.svg"
-                            darkSrc="/assets/demo_dark.svg"
-                            alt="upped terminal workflow demonstration"
-                        />
+                    <div className="termrec-shell">
+                        <div className="termrec-tabs" role="tablist" aria-label="Terminal preview mode">
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={heroView === "cast"}
+                                className={heroView === "cast" ? "termrec-tab is-active" : "termrec-tab"}
+                                onClick={() => setHeroView("cast")}
+                            >
+                                Live .cast Player
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={heroView === "svg"}
+                                className={heroView === "svg" ? "termrec-tab is-active" : "termrec-tab"}
+                                onClick={() => setHeroView("svg")}
+                            >
+                                Static SVG
+                            </button>
+                        </div>
+                        {heroView === "cast" ? (
+                            <TermrecCastPlayer
+                                cast={UPPED_WORKFLOW_CAST}
+                                title="upped workflow"
+                                autoplay={true}
+                                loop={true}
+                                fontSize={12}
+                            />
+                        ) : (
+                            <ThemeAsset
+                                lightSrc="/assets/demo_light.svg"
+                                darkSrc="/assets/demo_dark.svg"
+                                alt="upped terminal workflow demonstration"
+                            />
+                        )}
+                        <p className="termrec-caption">
+                            Powered by <a href="https://github.com/KennethanCeyer/termrec" target="_blank" rel="noopener noreferrer">termrec</a> (.cast)
+                        </p>
                     </div>
                 </div>
             </div>
@@ -185,11 +239,7 @@ export func HomePage({ navigate, theme }) {
 
         <section className="section">
             <div className="container">
-                <p className="section-eyebrow">Core Workflows</p>
-                <h2 className="section-title">Portable setups without manual copying</h2>
-                <p className="section-lead">
-                    Stop repeating rules, copying SKILL.md folders, or re-entering MCP JSON on every machine. Keep one canonical store and let every coding agent read from it.
-                </p>
+                <h2 className="section-title section-title-sp">One setup across every machine.</h2>
                 <div className="feature-grid">
                     {WORKFLOWS.map((w) => <div key={w.title} className="feature-item">
                         <i className={w.icon + " feature-icon"} aria-hidden="true" />
@@ -202,11 +252,7 @@ export func HomePage({ navigate, theme }) {
 
         <section className="section section-muted">
             <div className="container">
-                <p className="section-eyebrow">Interactive Preview</p>
-                <h2 className="section-title">Short one-line commands, terminal or agent-driven</h2>
-                <p className="section-lead">
-                    Switch between core workflows below, or open the interactive Multi-Agent Router Simulator to test priority ordering, quota spillover, and native flag translation live.
-                </p>
+                <h2 className="section-title section-title-sp">Short commands for terminal and agents.</h2>
 
                 <div className="tab-strip" role="tablist" aria-label="Workflow previews">
                     {PREVIEW_TABS.map((t) => <button
@@ -252,8 +298,14 @@ export func HomePage({ navigate, theme }) {
 
         <section className="section">
             <div className="container">
-                <p className="section-eyebrow">Reference Guides</p>
-                <h2 className="section-title">Explore the documentation</h2>
+                <h2 className="section-title">Frequently asked questions</h2>
+                <Accordion items={UPPED_FAQ} defaultOpenIndex={0} />
+            </div>
+        </section>
+
+        <section className="section section-muted">
+            <div className="container">
+                <h2 className="section-title section-title-sp">Read the docs.</h2>
                 <div className="feature-grid">
                     <a href="/docs/quick-start" className="feature-item" onClick={(e) => go(e, "/docs/quick-start")}>
                         <i className="ri-book-2-line feature-icon" aria-hidden="true" />
