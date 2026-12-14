@@ -7,6 +7,13 @@
   AI dev extension kit bundling skills, a local MCP server, and a minimal CLI for portable agent setups.
 </p>
 
+<p align="center">
+  <a href="https://github.com/KennethanCeyer/upped/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KennethanCeyer/upped/ci.yml?branch=main&style=flat&label=CI&labelColor=222222" alt="CI" /></a>
+  <a href="https://github.com/KennethanCeyer/upped/releases"><img src="https://img.shields.io/github/v/release/KennethanCeyer/upped?style=flat&label=release&labelColor=222222&color=555555" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/KennethanCeyer/upped?style=flat&label=license&labelColor=222222&color=555555" alt="License" /></a>
+  <a href="https://github.com/KennethanCeyer/up"><img src="https://img.shields.io/badge/built%20with-up-555555?style=flat&labelColor=222222" alt="Built with up" /></a>
+</p>
+
 `upped` collects skills, [MCP](https://github.com/modelcontextprotocol/modelcontextprotocol) (Model Context Protocol) server definitions, and personal prompt memory scattered across machines and AI coding agents into a single portable store. You can run short one-line commands in your terminal, use the interactive shell, or attach `upped` directly to an AI agent so the agent handles setup and maintenance for you.
 
 Switching computers or adding a new AI coding tool usually means copying skill files, re-entering MCP configurations, and repeating the same personal instructions by hand. `upped` tracks those pieces in one canonical directory, keeps them under Git version control, and restores them on another machine with a single command.
