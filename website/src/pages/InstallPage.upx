@@ -98,7 +98,7 @@ export func InstallPage({ navigate }) {
                 <CodeBlock title="per-agent plugin & MCP registration" lang="bash" code={AGENT_PLUG_EACH} />
 
                 <p style={{ color: "var(--text-secondary)" }}>
-                    Detach cleanly at any time with <code className="inline-code">upped unplug</code> or <code className="inline-code">upped unplug &lt;agent&gt;</code> without disturbing other configured servers.
+                    Detach cleanly at any time with <code className="inline-code">upped unplug</code> or <code className="inline-code">{"upped unplug <agent>"}</code> without disturbing other configured servers.
                 </p>
             </section>
 
