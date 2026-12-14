@@ -64,6 +64,12 @@ jobs:
       - name: Lint source and tests
         run: up lint src/ tests/
 
+      - name: Build binary and smoke test
+        run: |
+          up build -O2 -o upped src/main.up
+          ./upped version
+          ./upped help --no-color
+
       - name: Run test suite
         run: |
           set -euo pipefail
@@ -71,9 +77,3 @@ jobs:
             echo "=== Running $f ==="
             up test "$f"
           done
-
-      - name: Build release binary and smoke test
-        run: |
-          up build -O2 -o upped src/main.up
-          ./upped version
-          ./upped help --no-color
