@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { AsciiHeroCanvas } from '../components/AsciiHeroCanvas.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
-import { ThemeAsset } from '../components/ThemeAsset.upx'
 import { Accordion } from '../components/Accordion.upx'
 import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 import { AgentCoordinationScroll } from '../components/AgentCoordinationScroll.upx'
@@ -151,7 +150,6 @@ const PREVIEW_TABS = [
 export func HomePage({ navigate, theme }) {
     const [copiedInstall, setCopiedInstall] = useState(false)
     const [activeTab, setActiveTab] = useState("learn")
-    const [heroView, setHeroView] = useState("cast")
 
     const copyInstall = () => {
         if typeof navigator !== "undefined" && navigator.clipboard {
@@ -207,41 +205,13 @@ export func HomePage({ navigate, theme }) {
                     </div>
 
                     <div className="termrec-shell">
-                        <div className="termrec-tabs" role="tablist" aria-label="Terminal preview mode">
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={heroView === "cast"}
-                                className={heroView === "cast" ? "termrec-tab is-active" : "termrec-tab"}
-                                onClick={() => setHeroView("cast")}
-                            >
-                                Live .cast Player
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={heroView === "svg"}
-                                className={heroView === "svg" ? "termrec-tab is-active" : "termrec-tab"}
-                                onClick={() => setHeroView("svg")}
-                            >
-                                Static SVG
-                            </button>
-                        </div>
-                        {heroView === "cast" ? (
-                            <TermrecCastPlayer
-                                cast={UPPED_WORKFLOW_CAST}
-                                title="upped workflow"
-                                autoplay={true}
-                                loop={true}
-                                fontSize={12}
-                            />
-                        ) : (
-                            <ThemeAsset
-                                lightSrc="/assets/demo_light.svg"
-                                darkSrc="/assets/demo_dark.svg"
-                                alt="upped terminal workflow demonstration"
-                            />
-                        )}
+                        <TermrecCastPlayer
+                            cast={UPPED_WORKFLOW_CAST}
+                            title="upped workflow"
+                            autoplay={true}
+                            loop={true}
+                            fontSize={12}
+                        />
                         <p className="termrec-caption">
                             Powered by <a href="https://github.com/KennethanCeyer/termrec" target="_blank" rel="noopener noreferrer">termrec</a> (.cast)
                         </p>
