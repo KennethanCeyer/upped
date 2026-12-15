@@ -7,7 +7,8 @@ import term
 import signal
 import time
 import crypto
-import JoinCode, codeDecode from upcom.core.code
+import JoinCode, codeDecode, codeIsIpv6, codeFormatHostPort from upcom.core.code
+import net6LocalIpv6 from upcom.transport.net6
 import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip, protoBuildPresenceJson from upcom.core.protocol
 import GroupHub from upcom.session.hub
 import GroupClient from upcom.session.client
@@ -192,7 +193,7 @@ func commShellExecHostLine(hub: GroupHub, raw: str) -> int {
     if line == "/code" {
         print(uiKv("code", term.bold(hub.joinCode)))
         if hub.webEnabled {
-            print(uiKv("web", "http://" + hub.advertisedHost + ":" + str(hub.webPort) + "/#code=" + hub.joinCode))
+            print(uiKv("web", "http://" + codeFormatHostPort(hub.advertisedHost, hub.webPort) + "/#code=" + hub.joinCode))
         }
         return 0
     }
@@ -468,7 +469,7 @@ func commShellRunClient(client: GroupClient) -> int {
 func commPrintHelp() {
     print(uiHeader("upped comm", "built-in upcom agent & peer communication (fast local IPC + E2EE TCP)"))
     print(uiSection("commands"))
-    print(uiRow("comm host [flags]", "", "start group (--local for zero-port IPC, --name, --port, --ip, --pass, --web, --chat)"))
+    print(uiRow("comm host [flags]", "", "start group (--local IPC, --ipv6, --name, --port, --ip, --pass, --web, --chat)"))
     print(uiRow("comm join [code]", "", "join group (auto-upgrades to local Unix IPC on same machine; omits code to join active session)"))
     print(uiRow("comm send <p> <m>", "", "send one-shot message to peer or all (auto local IPC or E2EE TCP)"))
     print(uiRow("comm file <p> <f>", "", "transfer binary file with SHA-256 verification"))
@@ -494,6 +495,7 @@ func commHost(args: List<str>) -> int {
     webOn = false
     webPort = 0
     localOnly = false
+    preferIpv6 = false
     chatMode = false
     onceMs = 0
 
@@ -503,6 +505,7 @@ func commHost(args: List<str>) -> int {
         if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
         else if a == "--bind" && i + 1 < len(args) { i += 1; bindHost = args[i] }
         else if a == "--ip" && i + 1 < len(args) { i += 1; advIp = args[i] }
+        else if a == "--ipv6" || a == "-6" { preferIpv6 = true }
         else if a == "--port" && i + 1 < len(args) { i += 1; port = args[i].toInt() }
         else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
         else if a == "--local" || a == "--ipc" { localOnly = true; webOn = false }
@@ -513,10 +516,21 @@ func commHost(args: List<str>) -> int {
         i += 1
     }
 
+    if preferIpv6 {
+        if bindHost == "0.0.0.0" { bindHost = "::" }
+        if advIp == "" {
+            v6 = net6LocalIpv6()
+            if v6 != "" { advIp = v6 }
+            else { advIp = "::1" }
+        }
+    } else if codeIsIpv6(advIp) && bindHost == "0.0.0.0" {
+        bindHost = "::"
+    }
+
     hub = GroupHub(name, bindHost, advIp, port, passphrase, webOn, webPort)
     if localOnly { hub.setLocalOnly(true) }
     if !hub.start() {
-        print(uiErr("failed to bind " + bindHost + ":" + str(port)))
+        print(uiErr("failed to bind " + codeFormatHostPort(bindHost, port)))
         return 1
     }
 
@@ -524,12 +538,13 @@ func commHost(args: List<str>) -> int {
     print(uiKv("code", term.bold(term.green(hub.joinCode))))
     if hub.ipcPath != "" {
         trDesc = "tcp + local ipc"
+        if hub.tcpIsV6 { trDesc = "dual-stack ipv6/ipv4 + local ipc" }
         if hub.localOnly && hub.tcpListenFd < 0 { trDesc = "local ipc only (zero network ports)" }
         print(uiKv("transport", trDesc + " (" + hub.ipcPath + ")"))
     }
     print(uiKv("join", "upped comm join " + hub.joinCode))
     if hub.webEnabled {
-        print(uiKv("mobile web", "http://" + hub.advertisedHost + ":" + str(hub.webPort) + "/#code=" + hub.joinCode))
+        print(uiKv("mobile web", "http://" + codeFormatHostPort(hub.advertisedHost, hub.webPort) + "/#code=" + hub.joinCode))
     }
     io.flush()
 
