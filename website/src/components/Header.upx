@@ -66,7 +66,7 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                         target="_blank"
                         rel="noopener noreferrer"
                     >
-                        <span>uplang.dev</span>
+                        <span>up</span>
                         <i className="ri-arrow-right-up-line" aria-hidden="true" />
                     </a>
                 </nav>
