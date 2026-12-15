@@ -8,7 +8,7 @@ import signal
 import time
 import crypto
 import JoinCode, codeDecode from upcom.core.code
-import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip from upcom.core.protocol
+import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip, protoBuildPresenceJson from upcom.core.protocol
 import GroupHub from upcom.session.hub
 import GroupClient from upcom.session.client
 import storeLoadSession, storeReadInbox, storeClearInbox, storeHistoryFile from upcom.session.store
@@ -466,11 +466,11 @@ func commShellRunClient(client: GroupClient) -> int {
 }
 
 func commPrintHelp() {
-    print(uiHeader("upped comm", "built-in upcom encrypted agent & peer communication"))
+    print(uiHeader("upped comm", "built-in upcom agent & peer communication (fast local IPC + E2EE TCP)"))
     print(uiSection("commands"))
-    print(uiRow("comm host [flags]", "", "start encrypted group (--name, --port, --ip, --pass, --web, --chat)"))
-    print(uiRow("comm join <code>", "", "join an encrypted group and open interactive chat"))
-    print(uiRow("comm send <p> <m>", "", "send one-shot E2EE message to peer or all"))
+    print(uiRow("comm host [flags]", "", "start group (--local for zero-port IPC, --name, --port, --ip, --pass, --web, --chat)"))
+    print(uiRow("comm join [code]", "", "join group (auto-upgrades to local Unix IPC on same machine; omits code to join active session)"))
+    print(uiRow("comm send <p> <m>", "", "send one-shot message to peer or all (auto local IPC or E2EE TCP)"))
     print(uiRow("comm file <p> <f>", "", "transfer binary file with SHA-256 verification"))
     print(uiRow("comm clip <p> [t]", "", "push clipboard or text to remote peer"))
     print(uiRow("comm peers", "", "list distinct peer handles in active group"))
@@ -493,6 +493,7 @@ func commHost(args: list<str>) -> int {
     passphrase = ""
     webOn = false
     webPort = 0
+    localOnly = false
     chatMode = false
     onceMs = 0
 
@@ -504,6 +505,7 @@ func commHost(args: list<str>) -> int {
         else if a == "--ip" && i + 1 < len(args) { i += 1; advIp = args[i] }
         else if a == "--port" && i + 1 < len(args) { i += 1; port = args[i].toInt() }
         else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--local" || a == "--ipc" { localOnly = true; webOn = false }
         else if a == "--web" { webOn = true }
         else if a == "--web-port" && i + 1 < len(args) { i += 1; webOn = true; webPort = args[i].toInt() }
         else if a == "--chat" { chatMode = true }
@@ -512,6 +514,7 @@ func commHost(args: list<str>) -> int {
     }
 
     hub = GroupHub(name, bindHost, advIp, port, passphrase, webOn, webPort)
+    if localOnly { hub.setLocalOnly(true) }
     if !hub.start() {
         print(uiErr("failed to bind " + bindHost + ":" + str(port)))
         return 1
@@ -519,6 +522,11 @@ func commHost(args: list<str>) -> int {
 
     print(uiHeader("upped comm host", hub.hostName + " ready (upcom built-in)"))
     print(uiKv("code", term.bold(term.green(hub.joinCode))))
+    if hub.ipcPath != "" {
+        trDesc = "tcp + local ipc"
+        if hub.localOnly && hub.tcpListenFd < 0 { trDesc = "local ipc only (zero network ports)" }
+        print(uiKv("transport", trDesc + " (" + hub.ipcPath + ")"))
+    }
     print(uiKv("join", "upped comm join " + hub.joinCode))
     if hub.webEnabled {
         print(uiKv("mobile web", "http://" + hub.advertisedHost + ":" + str(hub.webPort) + "/#code=" + hub.joinCode))
@@ -577,21 +585,23 @@ func commHost(args: list<str>) -> int {
 }
 
 func commJoin(args: list<str>) -> int {
-    if len(args) == 0 {
-        print(uiErr("usage: upped comm join <code> [--name N] [--pass S]"))
-        return 1
-    }
-    codeStr = args[0]
+    codeStr = ""
     name = os.hostname()
     passphrase = ""
     toMs = 2500
-    i = 1
+    i = 0
     while i < len(args) {
         a = args[i]
         if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
         else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
         else if a == "--timeout" && i + 1 < len(args) { i += 1; toMs = args[i].toInt() }
+        else if !a.startsWith("-") && codeStr == "" { codeStr = a }
         i += 1
+    }
+    codeStr = commResolveCode(codeStr)
+    if codeStr == "" {
+        print(uiErr("usage: upped comm join [code] [--name N] [--pass S]"))
+        return 1
     }
 
     cli = GroupClient()
@@ -605,7 +615,7 @@ func commJoin(args: list<str>) -> int {
         return 1
     }
     cli.waitReactive(80)
-    print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer))
+    print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer + " via " + cli.channel.transport))
     print(uiKv("peers", cli.peers.join(", ")))
     commShellRunClient(cli)
     cli.disconnect()
@@ -940,16 +950,27 @@ func commAppendMcpTools(tools: Json) {
     pHost.set("ip", commMcpProp("string", "Optional IPv4 address encoded in the join code"))
     pHost.set("passphrase", commMcpProp("string", "Optional extra shared passphrase"))
     pHost.set("web", commMcpProp("boolean", "Enable built-in Mobile Web UI bridge"))
-    tools.push(commMcpMakeTool("upped_comm_host", "Start an encrypted zero-server agent communication group (built-in upcom) and return its join code", pHost, list<str>()))
+    pHost.set("local", commMcpProp("boolean", "Zero-port same-machine local IPC mode (Unix Domain Socket only; no TCP/UDP ports opened)"))
+    tools.push(commMcpMakeTool("upped_comm_host", "Start an agent communication group (built-in upcom with near-zero-cost same-machine Unix IPC + optional E2EE TCP) and return its join code", pHost, list<str>()))
 
     pJoin = json.object()
-    pJoin.set("code", commMcpProp("string", "Join code issued by the host"))
+    pJoin.set("code", commMcpProp("string", "Join code issued by the host (omit on the same machine to auto-join the active local session)"))
     pJoin.set("name", commMcpProp("string", "Display peer handle for this agent or machine"))
     pJoin.set("passphrase", commMcpProp("string", "Optional shared passphrase if required by host"))
     pJoin.set("timeoutMs", commMcpProp("integer", "Connection timeout in milliseconds (default: 2500)"))
-    tools.push(commMcpMakeTool("upped_comm_join", "Join an encrypted agent or peer communication group using a join code", pJoin, ["code"]))
+    tools.push(commMcpMakeTool("upped_comm_join", "Join an agent or peer communication group (auto-upgrades to zero-cost local Unix IPC on the same machine, or E2EE TCP across machines)", pJoin, list<str>()))
 
     tools.push(commMcpMakeTool("upped_comm_peers", "List distinct peer handles currently in the active communication group", json.object(), list<str>()))
+
+    pStatus = json.object()
+    pStatus.set("state", commMcpProp("string", "Optional session state: working, idle, blocked, or done"))
+    pStatus.set("worktree", commMcpProp("string", "Optional repo or git worktree path this session owns"))
+    pStatus.set("branch", commMcpProp("string", "Optional active git branch"))
+    pStatus.set("task", commMcpProp("string", "Optional 1-line summary of the active task"))
+    pStatus.set("plan", commMcpProp("string", "Optional concise 1-line plan (never dump full conversation history)"))
+    pStatus.set("files", commMcpProp("string", "Optional comma-separated file paths currently being edited or claimed"))
+    pStatus.set("checkPath", commMcpProp("string", "Optional file or worktree path to check for edit conflicts with other active sessions"))
+    tools.push(commMcpMakeTool("upped_comm_status", "Publish or inspect lightweight out-of-band agent presence (worktree, branch, task, 1-line plan, claimed files) and detect edit conflicts without polluting conversation context", pStatus, list<str>()))
 
     pSend = json.object()
     pSend.set("to", commMcpProp("string", "Target peer handle or 'all' for group broadcast"))
@@ -1004,8 +1025,12 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
         if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
         webOn = false
         if args.has("web") { webOn = args.get("web").asBool() }
+        localOnly = false
+        if args.has("local") { localOnly = args.get("local").asBool() }
+        if localOnly { webOn = false }
 
         state.hub.configure(hostName, bindHost, advIp, port, passphrase, webOn, 0)
+        if localOnly { state.hub.setLocalOnly(true) }
         if !state.hub.start() {
             return commMcpTextResult("failed to start comm host on " + bindHost + ":" + str(port), true)
         }
@@ -1017,13 +1042,21 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
         out.setStr("host", state.hub.advertisedHost)
         out.setInt("port", state.hub.port)
         out.setInt("webPort", state.hub.webPort)
+        tr = "tcp"
+        if state.hub.ipcPath != "" {
+            if state.hub.localOnly && state.hub.tcpListenFd < 0 { tr = "ipc" }
+            else { tr = "tcp+ipc" }
+            out.setStr("ipcPath", state.hub.ipcPath)
+        }
+        out.setStr("transport", tr)
         return commMcpTextResult(out.stringify(), false)
     }
 
     if name == "upped_comm_join" {
         state.reset()
         codeStr = ""
-        if args.has("code") { codeStr = args.get("code").asStr() }
+        if args.has("code") { codeStr = args.get("code").asStr().trim() }
+        codeStr = commResolveCode(codeStr)
         peerName = os.hostname()
         if args.has("name") && args.get("name").asStr().trim() != "" {
             peerName = args.get("name").asStr().trim()
@@ -1045,6 +1078,7 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
         out.setStr("role", "client")
         out.setStr("peer", state.client.channel.peerId)
         out.setStr("hostPeer", state.client.channel.remotePeer)
+        out.setStr("transport", state.client.channel.transport)
         pArr = json.array()
         for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
         out.set("peers", pArr)
@@ -1064,6 +1098,46 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
             pArr = json.array()
             for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
             return commMcpTextResult(pArr.stringify(), false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+
+    if name == "upped_comm_status" {
+        st = ""
+        wt = ""
+        br = ""
+        tk = ""
+        pl = ""
+        fl = ""
+        chk = ""
+        if args.has("state") { st = args.get("state").asStr() }
+        if args.has("worktree") { wt = args.get("worktree").asStr() }
+        if args.has("branch") { br = args.get("branch").asStr() }
+        if args.has("task") { tk = args.get("task").asStr() }
+        if args.has("plan") { pl = args.get("plan").asStr() }
+        if args.has("files") { fl = args.get("files").asStr() }
+        if args.has("checkPath") { chk = args.get("checkPath").asStr() }
+        hasUpdate = st != "" || wt != "" || br != "" || tk != "" || pl != "" || fl != ""
+        if state.mode == "host" {
+            state.hub.step(0)
+            if hasUpdate {
+                tr = "tcp"
+                if state.hub.ipcPath != "" {
+                    if state.hub.localOnly && state.hub.tcpListenFd < 0 { tr = "ipc" }
+                    else { tr = "tcp+ipc" }
+                }
+                payload = protoBuildPresenceJson(state.hub.hostName, st, wt, br, tk, pl, fl, tr, time.nowMs())
+                state.hub.setHostStatus(payload)
+            }
+            return commMcpTextResult(state.hub.statusSnapshotJson(chk), false)
+        }
+        if state.mode == "client" {
+            state.client.drainReadable()
+            if hasUpdate {
+                payload = protoBuildPresenceJson(state.client.channel.peerId, st, wt, br, tk, pl, fl, state.client.channel.transport, time.nowMs())
+                state.client.publishStatus(payload)
+            }
+            return commMcpTextResult(state.client.statusSnapshotJson(chk), false)
         }
         return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
     }

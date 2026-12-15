@@ -4,7 +4,7 @@ import file
 import path
 import json
 import upHomeDir from paths
-import storeInit, storeSaveSkill, storeSaveMcp, storeSetAgents from store
+import storeInit, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeSetAgents from store
 
 class AgentSpec {
     id: str
@@ -187,6 +187,7 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
         cmd = ""
         if srv.has("command") { cmd = srv.get("command").asStr() }
         if cmd == "" && srv.has("url") { cmd = srv.get("url").asStr() }
+        if cmd == "" && srv.has("serverUrl") { cmd = srv.get("serverUrl").asStr() }
         if cmd == "" { continue }
 
         args = list<str>()
@@ -210,9 +211,25 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
             }
         }
 
+        hdrKeys = list<str>()
+        hdrVals = list<str>()
+        if srv.has("headers") && srv.get("headers").kind() == "object" {
+            hj = srv.get("headers")
+            hks = hj.keys()
+            hks.sort()
+            for k in range(len(hks)) {
+                hk = hks[k]
+                hdrKeys.push(hk)
+                hdrVals.push(hj.get(hk).asStr())
+            }
+        }
+
         lazy = false
         if srv.has("lazy") { lazy = srv.get("lazy").asBool() }
         redacted = storeSaveMcp(sname, source, cmd, args, envKeys, envVals, lazy)
+        if len(hdrKeys) > 0 {
+            redacted += storeSaveMcpHeaders(sname, hdrKeys, hdrVals)
+        }
         rep.mcpsImported += 1
         rep.secretsRedacted += redacted
     }

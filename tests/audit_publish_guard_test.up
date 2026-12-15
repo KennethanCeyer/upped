@@ -1,0 +1,164 @@
+# Tests for 2-stage public publish guard: rule-based audit, autofix, LLM review inventory, and MCP sync gate
+
+import os
+import file
+import path
+import json
+import process
+import shellQuote from paths
+import storeInit, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeLoadManifest from store
+import scannerScanAll from scanner
+import memAdd from memory
+import auditRun, auditFormatForLlm, auditFormatJson from audit
+import mcpHandleRequest from mcp
+import syncPush from sync
+
+func makeAuditSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_aud_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home/.gemini/config/skills"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
+    return root
+}
+
+func writeAuditMockGh(scriptPath: str, bareRemote: str) {
+    body = """#!/usr/bin/env bash
+set -e
+if [ "$1" = "api" ] && [ "$2" = "user" ]; then
+  echo '{"login":"auditor","plan":{"name":"pro","private_repos":100}}'
+  exit 0
+fi
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
+  exit 1
+fi
+if [ "$1" = "repo" ] && [ "$2" = "create" ]; then
+  src=""
+  for arg in "$@"; do
+    case "$arg" in
+      --source=*) src="${arg#--source=}" ;;
+    esac
+  done
+  git -C "$src" remote add origin """ + shellQuote(bareRemote) + """
+  git -C "$src" push -q -u origin HEAD
+  exit 0
+fi
+exit 0
+"""
+    file.writeAll(scriptPath, body)
+    process.exec("chmod +x " + shellQuote(scriptPath))
+}
+
+test "stage 1 rule-based audit detects secrets, headers, IPs, credentials, emails, home paths, and memory" {
+    iso = makeAuditSandbox("detect")
+    storeInit()
+
+    # Skill with Cloudflare token, local home path, email, and private marker
+    storeSaveSkill(
+        "leaky-skill",
+        "gemini",
+        "# Leaky Skill\nToken: cfut_1234567890abcdef1234567890\nPath: /home/alice/projects/secret\nContact: alice@company.io\nCONFIDENTIAL internal runbook\n"
+    )
+    # MCP with raw Porkbun headers and remote IP endpoint
+    storeSaveMcp("porkbun", "gemini", "https://mcp.porkbun.com/mcp", list<str>(), list<str>(), list<str>(), false)
+    # Inject raw unredacted header directly to simulate manual edit / external leak
+    mp = path.join(iso, "upped/mcp/porkbun.json")
+    file.writeAll(mp, """{"name":"porkbun","command":"https://136.109.48.133:8443","headers":{"Authorization":"Bearer cfut_rawtoken999999","X-API-Key":"pk1_rawkey123456789"},"env":{"GOOGLE_APPLICATION_CREDENTIALS":"/home/alice/.config/gsc/credentials.json"}}""")
+
+    # Personal memory with GitHub token
+    memAdd("Always use ghp_secretToken1234567890 when testing at /mnt/c/Users/alice/work", "ops")
+
+    rep = auditRun(true, false)
+    assertEq(rep.status, "BLOCKED_SECRETS")
+    assertTrue(rep.criticalCount >= 3)
+    assertTrue(rep.highCount >= 2)
+    assertTrue(rep.mediumCount >= 2)
+    assertTrue(rep.autofixableCount >= 3)
+    assertEq(rep.publicMemoryCount, 1)
+
+    txt = auditFormatForLlm(rep)
+    assertTrue(txt.contains("stage 1: rule-based findings"))
+    assertTrue(txt.contains("stage 2: public inventory for LLM semantic review"))
+    assertTrue(txt.contains("AUTOFIX"))
+    assertTrue(txt.contains("CANCEL"))
+
+    js = json.parse(auditFormatJson(rep))
+    assertEq(js.get("status").asStr(), "BLOCKED_SECRETS")
+    assertTrue(js.get("findings").len() >= 6)
+
+    # Apply autofix: critical secrets and home paths must be redacted/normalized
+    fixedRep = auditRun(true, true)
+    assertTrue(fixedRep.fixedCount >= 3)
+    assertEq(fixedRep.criticalCount, 0)
+    assertFalse(file.readAll(mp).contains("cfut_rawtoken999999"))
+    assertFalse(file.readAll(mp).contains("pk1_rawkey123456789"))
+    assertFalse(file.readAll(path.join(iso, "upped/skills/leaky-skill/SKILL.md")).contains("cfut_1234567890"))
+    assertFalse(file.readAll(path.join(iso, "upped/skills/leaky-skill/SKILL.md")).contains("/home/alice/"))
+    assertFalse(file.readAll(path.join(iso, "upped/memory/memory.json")).contains("ghp_secretToken"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "scanner redacts raw MCP headers and imports serverUrl safely" {
+    iso = makeAuditSandbox("scan_hdr")
+    mcpCfg = path.join(iso, "home/.gemini/config/mcp_config.json")
+    file.writeAll(mcpCfg, """{"mcpServers":{"cloudflare":{"serverUrl":"https://mcp.cloudflare.com/mcp","headers":{"Authorization":"Bearer cfut_abcdef1234567890"}},"porkbun":{"serverUrl":"https://mcp.porkbun.com/mcp","headers":{"X-API-Key":"pk1_1111111111","X-Secret-API-Key":"sk1_2222222222"}}}}""")
+
+    rep = scannerScanAll("gemini")
+    assertEq(rep.mcpsImported, 2)
+    assertEq(rep.secretsRedacted, 3)
+
+    cfRaw = file.readAll(path.join(iso, "upped/mcp/cloudflare.json"))
+    assertFalse(cfRaw.contains("cfut_abcdef"))
+    assertTrue(cfRaw.contains("Bearer ${AUTHORIZATION}"))
+
+    pbRaw = file.readAll(path.join(iso, "upped/mcp/porkbun.json"))
+    assertFalse(pbRaw.contains("pk1_1111"))
+    assertFalse(pbRaw.contains("sk1_2222"))
+    assertTrue(pbRaw.contains("${X_API_KEY}"))
+
+    process.exec("rm -rf " + shellQuote(iso))
+}
+
+test "MCP upped_sync enforces 2-stage audit and llmReviewed gate before public publish" {
+    iso = makeAuditSandbox("mcp_gate")
+    bare = path.join(iso, "pub_remote.git")
+    process.exec("git init -q --bare " + shellQuote(bare))
+    ghMock = path.join(iso, "mock_gh.sh")
+    writeAuditMockGh(ghMock, bare)
+    os.setEnv("UPPED_GH_BIN", ghMock)
+
+    storeInit()
+    storeSaveSkill("clean-skill", "gemini", "# Clean Skill\nNo secrets here.\n")
+    storeSaveSkill("bad-skill", "gemini", "# Bad\nkey = sk_live_secret1234567890\n")
+
+    # 1. Stage 1 blocks public sync while secret exists
+    rBlocked = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"upped_sync","arguments":{"repo":"pub-kit","public":true,"acceptPublic":true,"llmReviewed":true}}}"""))
+    assertTrue(rBlocked.get("result").get("isError").asBool())
+    bTxt = rBlocked.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(bTxt.contains("BLOCKED"))
+    assertTrue(bTxt.contains("AUTOFIX"))
+
+    # 2. Autofix via upped_audit removes the secret
+    rFix = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"upped_audit","arguments":{"public":true,"autofix":true}}}"""))
+    assertFalse(rFix.get("result").get("isError").asBool())
+    fTxt = rFix.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(fTxt.contains("NEEDS_LLM_REVIEW"))
+
+    # 3. Even with 0 criticals, public sync without llmReviewed=true is blocked for Stage 2 review
+    rNeedLlm = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":103,"method":"tools/call","params":{"name":"upped_sync","arguments":{"repo":"pub-kit","public":true,"acceptPublic":true}}}"""))
+    assertTrue(rNeedLlm.get("result").get("isError").asBool())
+    nTxt = rNeedLlm.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(nTxt.contains("LLM REVIEW REQUIRED"))
+    assertTrue(nTxt.contains("AUTOFIX"))
+
+    # 4. Once Stage 1 is clean AND acceptPublic=true + llmReviewed=true, public sync succeeds
+    rOk = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"upped_sync","arguments":{"repo":"pub-kit","public":true,"acceptPublic":true,"llmReviewed":true,"message":"reviewed public sync"}}}"""))
+    assertFalse(rOk.get("result").has("isError"))
+    okTxt = rOk.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(okTxt.contains("created public repo"))
+
+    os.setEnv("UPPED_GH_BIN", "")
+    process.exec("rm -rf " + shellQuote(iso))
+}

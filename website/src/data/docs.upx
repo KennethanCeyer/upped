@@ -55,11 +55,11 @@ export const DOC_CHAPTERS = [
         sections: [
             {
                 id: "private-first-sync",
-                heading: "Private-First GitHub Sync",
-                body: "Running upped sync commits local changes in ~/.upped and pushes them to GitHub. When creating a new repository, upped checks whether your GitHub account tier supports private repositories and defaults to private. If private repositories are unavailable, upped prints a clear caution notice and asks for explicit confirmation before creating a public repository.",
+                heading: "Private-First Sync & 2-Stage Public Audit Guard",
+                body: "Running upped sync commits ~/.upped and creates a private GitHub repository by default. Before any public publish, upped enforces a 2-stage safety guard: Stage 1 (upped audit --public) deterministically scans MCP env/headers, skills, memory, manifest, and router files for tokens, keys, private IPs, credential paths, confidential markers, emails, and machine-specific home paths; Stage 2 emits a structured public inventory for LLM semantic review so the user explicitly chooses Autofix or Cancel before upped_sync proceeds with acceptPublic=true and llmReviewed=true.",
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: "# Default private repository sync\nupped sync\n\n# Explicitly create or push to a public repository\nupped sync --public --accept-public\n\n# Custom repo name and commit message\nupped sync --repo my-upped-kit -m \"add router defaults\""
+                code: "# Stage 1 rule-based audit & safe autofix\nupped audit --public\nupped audit --public --fix\n\n# Default private repository sync\nupped sync\n\n# Explicit public sync (after Stage 1 + Stage 2 review)\nupped sync --public --accept-public"
             },
             {
                 id: "restore-machine",
@@ -182,11 +182,19 @@ export const DOC_CHAPTERS = [
         sections: [
             {
                 id: "zero-server-p2p",
-                heading: "Encrypted Zero-Server Groups",
-                body: "upped compiles the lightweight upcom peer-to-peer engine directly into its binary. Host an encrypted group on one machine (optionally with a mobile web bridge via --web) and join from another agent or terminal using the generated join code.",
+                heading: "Zero-Port Local IPC & Hybrid E2EE Groups",
+                body: "upped compiles the upcom engine directly into its binary. On the same machine, sessions automatically upgrade to owner-isolated (0600) Unix Domain Sockets (AF_UNIX) with zero-crypto local framing and epoll/kqueue wakeup, bypassing TCP/IP and per-frame hex overhead. Pass --local (or local=true in MCP) to open zero TCP/UDP ports, or run hybrid mode so local sessions use fast IPC while remote machines join over E2EE TCP.",
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: "# Machine A\nupped comm host --name agent-mac --web\n\n# Machine B\nupped comm join <CODE> --name agent-linux"
+                code: "# Same-machine zero-port local IPC hub\nupped comm host --local --name claude-auth\n\n# Another session on the same machine auto-joins over AF_UNIX IPC\nupped comm join --name gemini-web\n\n# Hybrid mode: local IPC + remote E2EE TCP + optional mobile web UI\nupped comm host --name agent-mac --web"
+            },
+            {
+                id: "context-safe-presence",
+                heading: "Context-Safe Presence Without Transcript Pollution",
+                body: "Broadcasting full chat logs across concurrent coding agents degrades reasoning quality. Instead, upped_comm_status shares compact out-of-band metadata (worktree, branch, task, 1-line plan, claimed files) that never enters chat inboxes. Any agent about to modify a file queries upped_comm_status(checkPath=...) to detect edit conflicts in under 100 tokens while keeping its own context clean.",
+                codeTitle: "mcp tool call",
+                codeLang: "json",
+                code: "{\n  \"name\": \"upped_comm_status\",\n  \"arguments\": {\n    \"state\": \"working\",\n    \"worktree\": \"/repo/wt-auth\",\n    \"branch\": \"feat/oauth\",\n    \"task\": \"Refactor token refresh\",\n    \"plan\": \"Swap token store and verify tests\",\n    \"files\": \"src/auth.up,src/session.up\",\n    \"checkPath\": \"src/auth.up\"\n  }\n}"
             },
             {
                 id: "one-line-exchange",
@@ -198,18 +206,19 @@ export const DOC_CHAPTERS = [
             },
             {
                 id: "comm-mcp-tools",
-                heading: "Built-In MCP Communication Tools",
-                body: "When attached via upped plug, the single upped mcp stdio server exposes ten communication tools so agents can host groups, transfer files, and wait reactively on epoll with near-zero idle CPU.",
+                heading: "Built-In MCP Communication & Presence Tools",
+                body: "When attached via upped plug, the single upped mcp stdio server exposes eleven communication tools with automatic same-machine AF_UNIX IPC, out-of-band presence conflict checks, and reactive epoll waiting.",
                 table: {
                     headers: ["MCP Tool", "Behavior"],
                     rows: [
-                        ["upped_comm_host", "Start a zero-server encrypted group and return its join code"],
-                        ["upped_comm_join", "Join an active group with a join code"],
+                        ["upped_comm_host", "Start a zero-port local IPC (--local) or hybrid E2EE group and return its join code"],
+                        ["upped_comm_join", "Join via local Unix IPC (omit code on same machine) or E2EE TCP remotely"],
+                        ["upped_comm_status", "Publish or inspect out-of-band worktree/branch/plan/file presence and check edit conflicts without polluting context"],
                         ["upped_comm_peers", "List distinct peer handles in the active group"],
-                        ["upped_comm_send", "Send an end-to-end encrypted message to one peer or all"],
+                        ["upped_comm_send", "Send a targeted or broadcast message over local IPC or E2EE TCP"],
                         ["upped_comm_wait", "Wait reactively on the event loop for incoming messages or files"],
                         ["upped_comm_inbox", "Read buffered incoming messages, files, and clipboard events"],
-                        ["upped_comm_send_file", "Transfer a local binary file in E2EE chunks with SHA-256 verification"],
+                        ["upped_comm_send_file", "Transfer a local binary file in chunks with SHA-256 verification"],
                         ["upped_comm_clipboard", "Push inline text or local clipboard contents to remote peers"],
                         ["upped_comm_doctor", "Diagnose sockets, clipboard backend, reachability, and firewalls"],
                         ["upped_comm_leave", "Leave or shut down the active communication session"]
@@ -242,13 +251,14 @@ export const DOC_CHAPTERS = [
             },
             {
                 id: "core-mcp-tools",
-                heading: "Core Management MCP Tools",
-                body: "Alongside the ten upped_comm_* tools, upped mcp exposes twelve core management tools over stdio JSON-RPC 2.0, for twenty-two local MCP tools in total.",
+                heading: "Core Management & Audit MCP Tools",
+                body: "Alongside the eleven upped_comm_* tools, upped mcp exposes thirteen core management and security tools over stdio JSON-RPC 2.0, for twenty-four local MCP tools in total.",
                 table: {
                     headers: ["MCP Tool", "Operation"],
                     rows: [
-                        ["upped_scan / upped_list", "Scan local agents and list tracked skills, MCP servers, packs, and memory"],
-                        ["upped_apply / upped_sync", "Propagate tracked items locally or sync ~/.upped to GitHub"],
+                        ["upped_scan / upped_list", "Scan local agents (redacting MCP env & headers) and list tracked items"],
+                        ["upped_audit", "Run Stage 1 rule-based secret/privacy audit (+ autofix) and emit Stage 2 LLM review inventory"],
+                        ["upped_apply / upped_sync", "Propagate locally or sync ~/.upped to GitHub with private-first and 2-stage public guard"],
                         ["upped_get", "Pull and install a public community extension pack"],
                         ["upped_memory_save / search", "Save and query personal prompt memory entries"],
                         ["upped_usage", "Summarize unified token consumption and estimated spend"],

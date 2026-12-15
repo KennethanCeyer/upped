@@ -9,6 +9,7 @@ import extGet, extRemove from extensions
 import memAdd, memList, memFind, memRemove, memTotalTokens, memExportMarkdown from memory
 import usageRecord, usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
+import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import plugAttach, plugDetach from plug
 import mcpServeStdio from mcp
@@ -40,6 +41,7 @@ func cmdPrintHelp() {
     print(uiRow("mem <add|ls|find|rm>", "", "manage synced personal prompt memory"))
     print(uiRow("usage [days]", "", "unified token usage dashboard"))
     print(uiRow("doctor [--fix]", "", "check environment health and fix issues"))
+    print(uiRow("audit [--public] [--fix]", "", "2-stage secret & privacy audit before publishing"))
     print(uiRow("tune [--apply]", "", "optimize context and token overhead"))
     print(uiRow("mcp", "", "run built-in local stdio MCP server"))
 }
@@ -512,6 +514,24 @@ func cmdDispatch(args: list<str>) -> int {
     }
     if cmd == "usage" {
         return cmdUsage(args)
+    }
+    if cmd == "audit" {
+        forPub = false
+        fix = false
+        asJson = false
+        for i in range(1, len(args)) {
+            if args[i] == "--public" || args[i] == "-p" { forPub = true }
+            else if args[i] == "--fix" || args[i] == "--autofix" { fix = true }
+            else if args[i] == "--json" { asJson = true }
+        }
+        rep = auditRun(forPub, fix)
+        if asJson {
+            print(auditFormatJson(rep))
+        } else {
+            print(auditFormatForLlm(rep).trimEnd())
+        }
+        if rep.status == "BLOCKED_SECRETS" { return 1 }
+        return 0
     }
     if cmd == "doctor" {
         fix = false

@@ -1,0 +1,404 @@
+# 2-stage security & privacy audit for public/private publishing (`upped audit [--public] [--fix]`)
+# Stage 1: Deterministic rule-based inspection & safe autofix across skills, MCPs, memory, manifest, routes.
+# Stage 2: Structured LLM-readable inventory & review instructions requiring explicit user Autofix or Cancel.
+
+import file
+import path
+import json
+import term
+import uppedRoot, uppedManifestPath, uppedSkillsDir, uppedMcpDir, uppedMemoryFile, uppedRouterFile from paths
+import SecretHit, parameterizeEnv, scanTextDetailed, redactSecretsInText from secrets
+import storeInit, storeLoadManifest, storeSaveManifest, storeSkillNames, storeMcpNames from store
+import memList from memory
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv from ui
+
+class AuditFinding {
+    severity: str
+    category: str
+    filePath: str
+    line: int
+    detail: str
+    autofixable: bool
+
+    func init(severity: str, category: str, filePath: str, line: int, detail: str, autofixable: bool) {
+        this.severity = severity
+        this.category = category
+        this.filePath = filePath
+        this.line = line
+        this.detail = detail
+        this.autofixable = autofixable
+    }
+}
+
+class AuditReport {
+    forPublic: bool
+    status: str
+    findings: list<AuditFinding>
+    criticalCount: int
+    highCount: int
+    mediumCount: int
+    autofixableCount: int
+    fixedCount: int
+    publicSkills: list<str>
+    publicMcps: list<str>
+    publicMemoryCount: int
+    memoryPreviews: list<str>
+
+    func init(forPublic: bool) {
+        this.forPublic = forPublic
+        this.status = "CLEAN"
+        this.findings = list<AuditFinding>()
+        this.criticalCount = 0
+        this.highCount = 0
+        this.mediumCount = 0
+        this.autofixableCount = 0
+        this.fixedCount = 0
+        this.publicSkills = list<str>()
+        this.publicMcps = list<str>()
+        this.publicMemoryCount = 0
+        this.memoryPreviews = list<str>()
+    }
+
+    func add(severity: str, category: str, filePath: str, line: int, detail: str, autofixable: bool) {
+        this.findings.push(AuditFinding(severity, category, filePath, line, detail, autofixable))
+        if severity == "critical" { this.criticalCount += 1 }
+        else if severity == "high" { this.highCount += 1 }
+        else { this.mediumCount += 1 }
+        if autofixable { this.autofixableCount += 1 }
+    }
+}
+
+func auditTruncate(s: str, maxLen: int) -> str {
+    t = s.trim().replace("\n", " ")
+    if len(t) <= maxLen { return t }
+    return t.readN(0, maxLen - 3).toStr() + "..."
+}
+
+func auditAutofixMcpObject(srv: Json) -> int {
+    fixed = 0
+    fields = ["env", "headers"]
+    for fi in range(len(fields)) {
+        fname = fields[fi]
+        if !srv.has(fname) || srv.get(fname).kind() != "object" { continue }
+        obj = srv.get(fname)
+        ks = obj.keys()
+        changed = false
+        for k in range(len(ks)) {
+            ek = ks[k]
+            ev = obj.get(ek).asStr()
+            safe = parameterizeEnv(ek, ev)
+            if safe != ev {
+                obj.setStr(ek, safe)
+                changed = true
+                fixed += 1
+            }
+        }
+        if changed {
+            srv.set(fname, obj)
+        }
+    }
+    return fixed
+}
+
+func auditApplyAutofix(forPublic: bool) -> int {
+    storeInit()
+    fixed = 0
+
+    # 1. Parameterize MCP env & headers in upped.json and mcp/*.json
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    mks = mcps.keys()
+    manifestChanged = false
+    for i in range(len(mks)) {
+        mn = mks[i]
+        srv = mcps.get(mn)
+        f = auditAutofixMcpObject(srv)
+        if f > 0 {
+            fixed += f
+            manifestChanged = true
+            mcps.set(mn, srv)
+            mp = path.join(uppedMcpDir(), mn + ".json")
+            file.writeAll(mp, srv.stringify() + "\n")
+        }
+    }
+    if manifestChanged {
+        doc.set("mcp", mcps)
+        storeSaveManifest(doc)
+    }
+
+    # Also sanitize standalone mcp/*.json files directly (even if edited outside manifest)
+    mdir = uppedMcpDir()
+    if file.isDir(mdir) {
+        entries = file.listDir(mdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            fn = entries[i]
+            fp = path.join(mdir, fn)
+            if file.isDir(fp) { continue }
+            raw = file.readAll(fp)
+            parsed = json.parse(raw)
+            if parsed.isValid() && parsed.kind() == "object" {
+                f2 = auditAutofixMcpObject(parsed)
+                if f2 > 0 {
+                    fixed += f2
+                    file.writeAll(fp, parsed.stringify() + "\n")
+                    raw = file.readAll(fp)
+                }
+            }
+            redacted = redactSecretsInText(raw, forPublic)
+            if redacted != raw {
+                file.writeAll(fp, redacted)
+                fixed += 1
+            }
+        }
+    }
+
+    # 2. Redact raw secrets (and normalize home paths for public) in skills/*/SKILL.md
+    sdir = uppedSkillsDir()
+    if file.isDir(sdir) {
+        entries = file.listDir(sdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            sm = path.join(path.join(sdir, entries[i]), "SKILL.md")
+            if !file.exists(sm) { continue }
+            raw = file.readAll(sm)
+            redacted = redactSecretsInText(raw, forPublic)
+            if redacted != raw {
+                file.writeAll(sm, redacted)
+                fixed += 1
+            }
+        }
+    }
+
+    # 3. Redact raw secrets (and normalize home paths for public) in memory.json
+    memP = uppedMemoryFile()
+    if file.exists(memP) {
+        raw = file.readAll(memP)
+        redacted = redactSecretsInText(raw, forPublic)
+        if redacted != raw {
+            file.writeAll(memP, redacted)
+            fixed += 1
+        }
+    }
+
+    # 4. Normalize home paths / secrets in upped.json if any remained
+    mp = uppedManifestPath()
+    if file.exists(mp) {
+        raw = file.readAll(mp)
+        redacted = redactSecretsInText(raw, forPublic)
+        if redacted != raw {
+            file.writeAll(mp, redacted)
+            fixed += 1
+        }
+    }
+
+    return fixed
+}
+
+func auditInspectMcpJson(relPath: str, raw: str, rep: AuditReport, forPublic: bool) {
+    doc = json.parse(raw)
+    if doc.isValid() && doc.kind() == "object" {
+        fields = ["env", "headers"]
+        for fi in range(len(fields)) {
+            fname = fields[fi]
+            if !doc.has(fname) || doc.get(fname).kind() != "object" { continue }
+            obj = doc.get(fname)
+            ks = obj.keys()
+            ks.sort()
+            for k in range(len(ks)) {
+                ek = ks[k]
+                ev = obj.get(ek).asStr()
+                if parameterizeEnv(ek, ev) != ev {
+                    rep.add("critical", "mcp-secret", relPath, 1, "raw secret in " + fname + "." + ek + " (should be ${" + ek.toUpper() + "})", true)
+                }
+            }
+        }
+    }
+    hits = scanTextDetailed(raw, forPublic)
+    for i in range(len(hits)) {
+        h = hits[i]
+        rep.add(h.severity, h.category, relPath, h.line, h.detail, h.autofixable)
+    }
+}
+
+func auditRun(forPublic: bool, autoFix: bool) -> AuditReport {
+    storeInit()
+    rep = AuditReport(forPublic)
+
+    if autoFix {
+        rep.fixedCount = auditApplyAutofix(forPublic)
+    }
+
+    # 1. Scan mcp/*.json
+    mdir = uppedMcpDir()
+    if file.isDir(mdir) {
+        entries = file.listDir(mdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            fn = entries[i]
+            fp = path.join(mdir, fn)
+            if file.isDir(fp) { continue }
+            auditInspectMcpJson("mcp/" + fn, file.readAll(fp), rep, forPublic)
+        }
+    }
+
+    # 2. Scan skills/*/SKILL.md
+    sdir = uppedSkillsDir()
+    if file.isDir(sdir) {
+        entries = file.listDir(sdir)
+        entries.sort()
+        for i in range(len(entries)) {
+            sn = entries[i]
+            sm = path.join(path.join(sdir, sn), "SKILL.md")
+            if !file.exists(sm) { continue }
+            hits = scanTextDetailed(file.readAll(sm), forPublic)
+            for k in range(len(hits)) {
+                h = hits[k]
+                rep.add(h.severity, h.category, "skills/" + sn + "/SKILL.md", h.line, h.detail, h.autofixable)
+            }
+        }
+    }
+
+    # 3. Scan memory.json
+    memP = uppedMemoryFile()
+    if file.exists(memP) {
+        rawMem = file.readAll(memP)
+        hits = scanTextDetailed(rawMem, forPublic)
+        for k in range(len(hits)) {
+            h = hits[k]
+            rep.add(h.severity, h.category, "memory.json", h.line, h.detail, h.autofixable)
+        }
+    }
+
+    # 4. Scan upped.json (manifest) for any raw secrets not mirrored in mcp/*.json
+    mp = uppedManifestPath()
+    if file.exists(mp) {
+        rawMan = file.readAll(mp)
+        hits = scanTextDetailed(rawMan, false)
+        for k in range(len(hits)) {
+            h = hits[k]
+            rep.add(h.severity, h.category, "upped.json", h.line, h.detail, h.autofixable)
+        }
+    }
+
+    # 5. Scan router.json if present
+    rp = uppedRouterFile()
+    if file.exists(rp) {
+        hits = scanTextDetailed(file.readAll(rp), forPublic)
+        for k in range(len(hits)) {
+            h = hits[k]
+            rep.add(h.severity, h.category, "router.json", h.line, h.detail, h.autofixable)
+        }
+    }
+
+    # 6. Build public inventory for LLM semantic final review
+    rep.publicSkills = storeSkillNames()
+    rep.publicMcps = storeMcpNames()
+    mems = memList()
+    rep.publicMemoryCount = len(mems)
+    for i in range(len(mems)) {
+        m = mems[i]
+        tg = ""
+        if m.tag != "" { tg = "[" + m.tag + "] " }
+        rep.memoryPreviews.push(m.id + " " + tg + auditTruncate(m.text, 90))
+    }
+    if forPublic && len(mems) > 0 {
+        rep.add("medium", "personal-memory", "memory.json", 1, str(len(mems)) + " personal prompt memory item(s) will be publicly visible — LLM must inspect for private/personal/company info", false)
+    }
+
+    # 7. Compute overall status
+    if rep.criticalCount > 0 || (forPublic && rep.highCount > 0) {
+        rep.status = "BLOCKED_SECRETS"
+    } else if forPublic {
+        rep.status = "NEEDS_LLM_REVIEW"
+    } else if len(rep.findings) > 0 {
+        rep.status = "WARN"
+    } else {
+        rep.status = "CLEAN"
+    }
+    return rep
+}
+
+func auditFormatForLlm(rep: AuditReport) -> str {
+    sb = StrBuf()
+    mode = "private"
+    if rep.forPublic { mode = "public" }
+    sb.append(uiHeader("upped audit (" + mode + ")", rep.status) + "\n")
+    sb.append(uiKv("summary", "critical=" + str(rep.criticalCount) + ", high=" + str(rep.highCount) + ", medium=" + str(rep.mediumCount) + ", autofixable=" + str(rep.autofixableCount)) + "\n")
+    if rep.fixedCount > 0 {
+        sb.append(uiKv("autofixed", str(rep.fixedCount) + " item(s)") + "\n")
+    }
+
+    sb.append(uiSection("stage 1: rule-based findings (" + str(len(rep.findings)) + ")") + "\n")
+    if len(rep.findings) == 0 {
+        sb.append("  " + uiOk("no rule-based sensitive patterns detected") + "\n")
+    } else {
+        for i in range(len(rep.findings)) {
+            f = rep.findings[i]
+            fixTag = ""
+            if f.autofixable { fixTag = " [autofixable]" }
+            lineTxt = "[" + f.severity.toUpper() + "] " + f.filePath + ":" + str(f.line) + " (" + f.category + ") " + f.detail + fixTag
+            if f.severity == "critical" {
+                sb.append("  " + uiErr(lineTxt) + "\n")
+            } else {
+                sb.append("  " + uiWarn(lineTxt) + "\n")
+            }
+        }
+    }
+
+    if rep.forPublic {
+        sb.append(uiSection("stage 2: public inventory for LLM semantic review") + "\n")
+        sb.append("  skills (" + str(len(rep.publicSkills)) + "): " + rep.publicSkills.join(", ") + "\n")
+        sb.append("  mcp (" + str(len(rep.publicMcps)) + "): " + rep.publicMcps.join(", ") + "\n")
+        sb.append("  memory (" + str(rep.publicMemoryCount) + "):\n")
+        for i in range(len(rep.memoryPreviews)) {
+            sb.append("    - " + rep.memoryPreviews[i] + "\n")
+        }
+
+        sb.append(uiSection("required LLM action before public publish") + "\n")
+        sb.append("  1. Review every Stage 1 rule-based finding above.\n")
+        sb.append("  2. Semantically inspect the listed skills, MCP configs (URLs/args/env/headers), and memory items for implicit private or sensitive data rules cannot catch (real names, emails, employer/client names, internal project IDs, private IPs/domains, personal rules).\n")
+        sb.append("  3. Present all rule-based and LLM-reviewed findings to the user and explicitly ask them to choose:\n")
+        sb.append("     - AUTOFIX: run upped_audit(public=true, autofix=true) and redact/remove any LLM-identified private items, re-run upped_audit(public=true) to confirm 0 critical/high issues, then call upped_sync(public=true, acceptPublic=true, llmReviewed=true).\n")
+        sb.append("     - CANCEL: abort public publishing (or sync to a private repository instead).\n")
+    }
+    return sb.str()
+}
+
+func auditFormatJson(rep: AuditReport) -> str {
+    doc = json.object()
+    doc.setStr("status", rep.status)
+    doc.setBool("forPublic", rep.forPublic)
+    doc.setInt("critical", rep.criticalCount)
+    doc.setInt("high", rep.highCount)
+    doc.setInt("medium", rep.mediumCount)
+    doc.setInt("autofixable", rep.autofixableCount)
+    doc.setInt("fixed", rep.fixedCount)
+
+    fArr = json.array()
+    for i in range(len(rep.findings)) {
+        f = rep.findings[i]
+        fj = json.object()
+        fj.setStr("severity", f.severity)
+        fj.setStr("category", f.category)
+        fj.setStr("file", f.filePath)
+        fj.setInt("line", f.line)
+        fj.setStr("detail", f.detail)
+        fj.setBool("autofixable", f.autofixable)
+        fArr.push(fj)
+    }
+    doc.set("findings", fArr)
+
+    inv = json.object()
+    skArr = json.array()
+    for i in range(len(rep.publicSkills)) { skArr.pushStr(rep.publicSkills[i]) }
+    mcArr = json.array()
+    for i in range(len(rep.publicMcps)) { mcArr.pushStr(rep.publicMcps[i]) }
+    meArr = json.array()
+    for i in range(len(rep.memoryPreviews)) { meArr.pushStr(rep.memoryPreviews[i]) }
+    inv.set("skills", skArr)
+    inv.set("mcp", mcArr)
+    inv.set("memoryPreviews", meArr)
+    doc.set("publicInventory", inv)
+    return doc.stringify()
+}

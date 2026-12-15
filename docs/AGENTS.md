@@ -21,12 +21,13 @@ upped plug
 
 Existing MCP servers and unrelated keys inside each config file are preserved. To attach to one specific agent, pass its id, such as `upped plug claude`.
 
-Once attached, agents can call twenty-two local MCP tools over stdio without installing any separate communication tool:
+Once attached, agents can call twenty-four local MCP tools over stdio without installing any separate communication tool:
 
-- `upped_scan`: Scan local agents and generalize skills and MCP servers
+- `upped_scan`: Scan local agents and generalize skills and MCP servers (redacting raw `env` and `headers` secrets)
 - `upped_list`: List tracked skills, MCP servers, installed packs, and memory stats
 - `upped_apply`: Propagate tracked items to local agents with optional dry-run preview
-- `upped_sync`: Sync `~/.upped` to GitHub with private-tier safety checks
+- `upped_audit`: Run Stage 1 rule-based secret/privacy inspection (with optional safe autofix) and emit the Stage 2 LLM review inventory before public publishing
+- `upped_sync`: Sync `~/.upped` to GitHub with private-tier safety checks and mandatory 2-stage public audit + LLM review gate (`acceptPublic=true` and `llmReviewed=true`)
 - `upped_get`: Pull and install a public community extension pack
 - `upped_memory_save`: Save a personal prompt memory entry
 - `upped_memory_search`: Search stored memory entries
@@ -38,6 +39,7 @@ Once attached, agents can call twenty-two local MCP tools over stdio without ins
 - `upped_comm_host`: Start a built-in `upcom` encrypted zero-server agent group and return its join code
 - `upped_comm_join`: Join an encrypted agent or peer group with a join code
 - `upped_comm_peers`: List distinct peer handles currently in the active communication group
+- `upped_comm_status`: Publish or inspect out-of-band structured presence (worktree, branch, task, 1-line plan, claimed files) and check edit conflicts without polluting agent context windows
 - `upped_comm_send`: Send an end-to-end encrypted message to one peer or `all`
 - `upped_comm_wait`: Reactively wait on the event loop for the next incoming message, file, or clipboard item
 - `upped_comm_inbox`: Read buffered incoming messages, received files, and clipboard events without blocking

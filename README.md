@@ -196,13 +196,15 @@ Any flags placed after `--` are passed through directly to the underlying agent 
 
 When multiple AI coding agents collaborate across terminals or separate computers, `upped` links them directly using [`upcom`](https://github.com/KennethanCeyer/upcom) compiled right into the `upped` binary. Because `upcom` is lightweight and built in, users do not need to install or configure a separate communication tool: a single `upped` installation provides end-to-end encrypted messaging, [SHA-256](https://en.wikipedia.org/wiki/SHA-2) verified binary file transfers, clipboard push, and an optional mobile web bridge with zero central server.
 
-Start an encrypted group on one machine (or agent) and join from another with the printed join code:
+Start a zero-port local IPC hub for same-machine sessions (`--local`) or a hybrid network group with optional mobile web bridge (`--web`):
 
 ```bash
-# Machine A
-upped comm host --name agent-mac --web
+# Same-machine zero-port local Unix IPC (AF_UNIX 0600)
+upped comm host --local --name claude-auth
+upped comm join --name gemini-web
 
-# Machine B
+# Cross-machine hybrid group (local IPC + remote E2EE TCP + mobile web)
+upped comm host --name agent-mac --web
 upped comm join <CODE> --name agent-linux
 ```
 
@@ -216,7 +218,7 @@ upped comm peers
 upped comm doctor
 ```
 
-When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server automatically exposes all ten built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). An agent can start a group and wait reactively on [epoll](https://en.wikipedia.org/wiki/Epoll) with near-zero idle CPU while another agent joins and delivers results. Sessions stay wire-compatible with standalone `upcom` peers and mobile browsers opened through `--web`.
+When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server exposes twenty-four tools in total, including eleven built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_status`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). Same-machine sessions automatically upgrade to owner-only (`0600`) Unix Domain Socket IPC with epoll wakeup. To keep every agent's reasoning quality intact without transcript pollution, sessions publish compact out-of-band worktree, branch, 1-line plan, and touched-file presence via `upped_comm_status` and check `checkPath` for edit conflicts before touching shared files.
 
 ## Managing Prompt Memory and Token Usage
 
@@ -269,7 +271,7 @@ upped tune --apply
 Keep the following operational boundaries in mind when running `upped`:
 
 - **Autonomous execution modes:** Flags such as `--auto` and `--yolo` forward permissive approval modes to third-party agent CLIs. Confirm the target command with `--dry-run` first, and prefer `--safe` or `--sandbox` for unfamiliar repositories.
-- **Best-effort secret redaction:** `upped init`, `upped scan`, and `upped doctor` replace common token and credential patterns with `${VAR}` placeholders, but pattern-based scanning cannot guarantee catching every secret format. Always review `git diff` inside `~/.upped` before running `upped sync`, especially when syncing to a public repository.
+- **2-stage public publish guard:** `upped init`, `upped scan`, and `upped audit --fix` automatically parameterize MCP `env` and `headers` secrets into `${VAR}` placeholders. Before any public repository sync, `upped audit --public` runs Stage 1 deterministic scanning across skills, MCP configs, memory, manifest, and router files (tokens, keys, auth headers, private IPs, credential paths, confidential markers, emails, and local home paths) and emits a full public inventory for Stage 2 LLM semantic review requiring explicit Autofix or Cancel confirmation (`upped_sync` enforces `acceptPublic=true` and `llmReviewed=true`). Always review `git diff` inside `~/.upped` before pushing publicly.
 - **Third-party extension packs:** Running `upped get owner/repo` imports skills and MCP server definitions from an external repository that may run arbitrary local commands once applied. Inspect any community repository before installing it.
 - **Environment responsibility and liability:** Security depends on your local machine permissions, GitHub visibility settings, and underlying agent versions. `upped` is built on the experimental `up` toolchain and is provided as-is without warranty or liability for unintended agent actions, data loss, or credential exposure.
 

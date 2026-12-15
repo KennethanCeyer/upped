@@ -8,6 +8,7 @@ import process
 import term
 import uppedRoot, uppedSkillsDir, uppedMcpDir, shellQuote from paths
 import scanTextForSecrets from secrets
+import auditRun, auditFormatForLlm from audit
 import storeInit, storeLoadManifest, storeSetRepo from store
 import applyToAgents from apply
 import uiCaution from ui
@@ -87,32 +88,11 @@ func syncEnsureGitRepo() -> bool {
 
 func syncScanStoreSecrets() -> list<str> {
     out = list<str>()
-    mdir = uppedMcpDir()
-    if file.isDir(mdir) {
-        entries = file.listDir(mdir)
-        entries.sort()
-        for i in range(len(entries)) {
-            f = path.join(mdir, entries[i])
-            if !file.isDir(f) {
-                hits = scanTextForSecrets(file.readAll(f))
-                for k in range(len(hits)) {
-                    out.push("mcp/" + entries[i] + " (" + hits[k] + ")")
-                }
-            }
-        }
-    }
-    sdir = uppedSkillsDir()
-    if file.isDir(sdir) {
-        entries = file.listDir(sdir)
-        entries.sort()
-        for i in range(len(entries)) {
-            sm = path.join(path.join(sdir, entries[i]), "SKILL.md")
-            if file.exists(sm) {
-                hits = scanTextForSecrets(file.readAll(sm))
-                for k in range(len(hits)) {
-                    out.push("skills/" + entries[i] + "/SKILL.md (" + hits[k] + ")")
-                }
-            }
+    rep = auditRun(false, false)
+    for i in range(len(rep.findings)) {
+        f = rep.findings[i]
+        if f.severity == "critical" {
+            out.push(f.filePath + " (line " + str(f.line) + ": " + f.detail + ")")
         }
     }
     return out
@@ -194,9 +174,14 @@ func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str
     if !syncEnsureGitRepo() {
         return SyncResult(false, "failed to initialize local git store")
     }
-    secretHits = syncScanStoreSecrets()
-    if len(secretHits) > 0 {
-        return SyncResult(false, "blocked sync: detected potential secret in " + secretHits[0] + " (run `upped doctor --fix`)")
+    docCheck = storeLoadManifest()
+    isPublicTarget = wantPublic || (docCheck.has("visibility") && docCheck.get("visibility").asStr() == "public")
+    aud = auditRun(isPublicTarget, false)
+    if aud.criticalCount > 0 || (isPublicTarget && aud.highCount > 0) {
+        firstHit = aud.findings[0].filePath + ":" + str(aud.findings[0].line) + " (" + aud.findings[0].detail + ")"
+        fixHint = "run `upped audit --public --fix` to autofix or cancel"
+        if !isPublicTarget { fixHint = "run `upped audit --fix` or `upped doctor --fix`" }
+        return SyncResult(false, "blocked sync: detected " + str(aud.criticalCount) + " critical / " + str(aud.highCount) + " high sensitive item(s), first at " + firstHit + " (" + fixHint + ")\n" + auditFormatForLlm(aud))
     }
 
     root = uppedRoot()

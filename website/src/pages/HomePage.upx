@@ -4,14 +4,22 @@ import { CodeBlock } from '../components/CodeBlock.upx'
 import { ThemeAsset } from '../components/ThemeAsset.upx'
 import { Accordion } from '../components/Accordion.upx'
 import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
+import { AgentCoordinationScroll } from '../components/AgentCoordinationScroll.upx'
 import { UPPED_WORKFLOW_CAST } from '../data/casts.upx'
 
 const UPPED_FAQ = [
     {
         id: "upped-secrets",
-        title: "Does `upped` ever upload API keys or MCP tokens to GitHub?",
-        body: "No. `upped` scans MCP configurations and replaces detected tokens with `${VAR}` environment placeholders before committing to `~/.upped`, and creates private repositories by default on `upped sync`.",
-        docHref: "/docs",
+        title: "Does `upped` ever upload API keys, headers, or private context to GitHub?",
+        body: "No. `upped` redacts MCP `env` and `headers` into `${VAR}` placeholders, creates private repositories by default, and enforces a 2-stage public publish guard: Stage 1 rule-based audit (`upped audit --public`) plus Stage 2 LLM semantic review requiring explicit Autofix or Cancel.",
+        docHref: "/docs/sync-and-backup",
+        docLabel: "Show more in Docs"
+    },
+    {
+        id: "upped-ipc",
+        title: "Does multi-agent communication bloat context windows or slow down local sessions?",
+        body: "No. Same-machine sessions automatically use owner-only (`0600`) Unix Domain Socket IPC with zero open network ports and epoll wakeup. Agents share lightweight out-of-band presence (`upped_comm_status`: worktree, branch, 1-line plan, claimed files) instead of dumping raw chat transcripts.",
+        docHref: "/docs/agent-comm",
         docLabel: "Show more in Docs"
     },
     {
@@ -40,8 +48,8 @@ const WORKFLOWS = [
     },
     {
         icon: "ri-git-repository-private-line",
-        title: "GitHub Private-First Sync",
-        text: "Back up your store with upped sync. Private repositories are created by default whenever supported, with explicit confirmation before creating a public repo."
+        title: "Private-First Sync & 2-Stage Audit",
+        text: "Back up to private GitHub repos by default. Public publishes pass Stage 1 rule-based scanning (tokens, headers, IPs, certs, local paths) and Stage 2 LLM review with Autofix or Cancel."
     },
     {
         icon: "ri-download-cloud-2-line",
@@ -55,8 +63,8 @@ const WORKFLOWS = [
     },
     {
         icon: "ri-links-line",
-        title: "Built-In upcom P2P Bridge",
-        text: "Connect agents and machines with end-to-end encrypted messaging, SHA-256 verified file transfer, clipboard push, and optional --web bridge with zero central server."
+        title: "Built-In upcom Local IPC & P2P",
+        text: "Zero-port AF_UNIX (0600) IPC for same-machine sessions and E2EE TCP across machines. Out-of-band presence lets agents check worktrees, plans, and file locks without polluting context."
     },
     {
         icon: "ri-stethoscope-line",
@@ -94,16 +102,16 @@ const PREVIEW_TABS = [
     },
     {
         id: "comm",
-        label: "Built-In upcom",
-        eyebrow: "Zero-server P2P bridge",
-        heading: "Link coding agents across terminals and machines directly",
+        label: "Local IPC & Presence",
+        eyebrow: "Context-safe agent coordination",
+        heading: "See active worktrees and file claims over zero-port Unix IPC",
         bullets: [
-            "Compiled directly into upped with zero external binary setup",
-            "End-to-end encrypted messages, SHA-256 verified files, and clipboard sync",
-            "Ten upped_comm_* MCP tools with reactive epoll waiting"
+            "Same-machine sessions use 0600 AF_UNIX IPC with zero open ports and epoll wakeup",
+            "Out-of-band upped_comm_status shares worktree, branch, 1-line plan, and touched files",
+            "Zero chat transcript bloat so every agent keeps full reasoning quality"
         ],
         title: "shell",
-        code: "# Machine A\nupped comm host --name agent-mac --web\n\n# Machine B\nupped comm join <CODE> --name agent-linux\nupped comm send agent-mac \"Tests passed. Artifact ready.\"\nupped comm file agent-mac ./build/report.tar.gz"
+        code: "# Session A (same-machine zero-port IPC)\nupped comm host --local --name claude-auth\n\n# Session B (auto-joins active local session via IPC)\nupped comm join --name gemini-web\n# MCP: upped_comm_status(checkPath=\"src/auth.up\") -> conflict check"
     },
     {
         id: "tune",
@@ -229,19 +237,21 @@ export func HomePage({ navigate, theme }) {
                     <span className="metric-label">Claude, Gemini, Codex, Cursor, Copilot, OpenCode</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">22 Tools</span>
-                    <span className="metric-label">Built-in stdio MCP server via upped plug</span>
+                    <span className="metric-value tnum">24 Tools</span>
+                    <span className="metric-label">Stdio MCP server with audit, IPC & presence</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">4 Modes</span>
-                    <span className="metric-label">Portable --safe, --auto, --sandbox, --yolo flags</span>
+                    <span className="metric-value tnum">0 Ports</span>
+                    <span className="metric-label">Local AF_UNIX (0600) IPC for same-machine sessions</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">0 Servers</span>
-                    <span className="metric-label">Embedded upcom E2EE P2P agent bridge</span>
+                    <span className="metric-value tnum">2-Stage</span>
+                    <span className="metric-label">Rule audit + LLM review guard before public sync</span>
                 </div>
             </div>
         </section>
+
+        <AgentCoordinationScroll />
 
         <section className="section">
             <div className="container">
@@ -325,8 +335,8 @@ export func HomePage({ navigate, theme }) {
                     </a>
                     <a href="/docs/agent-comm" className="feature-item" onClick={(e) => go(e, "/docs/agent-comm")}>
                         <i className="ri-share-forward-line feature-icon" aria-hidden="true" />
-                        <h3 className="feature-title">Built-In upcom & MCP</h3>
-                        <p className="feature-text">Review all twenty-two local MCP tools including encrypted P2P messaging, file transfer, and clipboard sync.</p>
+                        <h3 className="feature-title">Local IPC, Presence & MCP</h3>
+                        <p className="feature-text">Review all twenty-four local MCP tools including zero-port AF_UNIX IPC, context-safe worktree presence, and 2-stage publish audits.</p>
                     </a>
                 </div>
             </div>

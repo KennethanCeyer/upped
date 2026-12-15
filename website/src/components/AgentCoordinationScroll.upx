@@ -1,0 +1,293 @@
+import { useEffect, useRef, useState } from 'react'
+
+const STAGES = [
+    {
+        id: "blind",
+        num: "01",
+        title: "Blind agents collide or rot context",
+        note: "Concurrent sessions overwrite the same files, or dump full transcripts that degrade reasoning quality.",
+        code: "Agent A -> src/auth.up  |  Agent B -> src/auth.up"
+    },
+    {
+        id: "ipc",
+        num: "02",
+        title: "Same-machine Unix IPC at near-zero cost",
+        note: "Built-in upcom bypasses TCP/IP, ports, and per-frame hex crypto over 0600 AF_UNIX sockets with epoll wakeup.",
+        code: "upped comm host --local  # 0 ports, AF_UNIX 0600"
+    },
+    {
+        id: "presence",
+        num: "03",
+        title: "Share presence, never raw transcripts",
+        note: "Query active worktrees, branches, 1-line plans, and claimed files on demand without polluting context.",
+        code: "upped_comm_status(checkPath=\"src/auth.up\")"
+    },
+    {
+        id: "safe-sync",
+        num: "04",
+        title: "Private-first sync & 2-stage publish guard",
+        note: "Auto-redact MCP env/headers, run Stage 1 rule audit + Stage 2 LLM review, and require Autofix or Cancel.",
+        code: "upped audit --public && upped sync"
+    }
+]
+
+func clamp01(v) {
+    if v < 0 { return 0 }
+    if v > 1 { return 1 }
+    return v
+}
+
+export func AgentCoordinationScroll() {
+    const trackRef = useRef(null)
+    const [progress, setProgress] = useState(0.12)
+
+    useEffect(() => {
+        if typeof window === "undefined" { return }
+        let rafId = 0
+
+        const update = () => {
+            rafId = 0
+            const el = trackRef.current
+            if !el { return }
+            const rect = el.getBoundingClientRect()
+            const scrollable = el.offsetHeight - window.innerHeight
+            if scrollable <= 40 {
+                setProgress(0.15)
+                return
+            }
+            const raw = clamp01(-rect.top / scrollable)
+            setProgress(raw)
+        }
+
+        const onScroll = () => {
+            if !rafId {
+                rafId = window.requestAnimationFrame(update)
+            }
+        }
+
+        update()
+        window.addEventListener("scroll", onScroll, { passive: true })
+        window.addEventListener("resize", onScroll)
+        return () => {
+            if rafId { window.cancelAnimationFrame(rafId) }
+            window.removeEventListener("scroll", onScroll)
+            window.removeEventListener("resize", onScroll)
+        }
+    }, [])
+
+    const stageIdx = Math.min(3, Math.floor(progress * 4))
+    const stageLocal = clamp01((progress - stageIdx * 0.25) / 0.25)
+
+    const jumpToStage = (idx) => {
+        const targetP = idx * 0.25 + 0.12
+        setProgress(targetP)
+        if typeof window === "undefined" || !trackRef.current { return }
+        const el = trackRef.current
+        const scrollable = el.offsetHeight - window.innerHeight
+        if scrollable > 40 {
+            const top = window.scrollY + el.getBoundingClientRect().top + scrollable * targetP
+            window.scrollTo({ top: top, behavior: "smooth" })
+        }
+    }
+
+    const activeStage = STAGES[stageIdx]
+
+    // Stage 01 metrics
+    const blindT = stageIdx === 0 ? stageLocal : 1
+    const rotPct = Math.round(22 + blindT * 66)
+    const collidePx = Math.round(blindT * 42)
+
+    // Stage 02 packet positions
+    const ipcT = stageIdx < 1 ? 0 : (stageIdx === 1 ? stageLocal : 1)
+    const tcpDotX = Math.round(84 + (ipcT * 0.55) * 320)
+    const ipcDotX = Math.round(84 + Math.min(1, ipcT * 1.35) * 320)
+
+    // Stage 03 presence reveal
+    const presT = stageIdx < 2 ? 0 : (stageIdx === 2 ? stageLocal : 1)
+    const showConflictCheck = presT >= 0.45
+
+    // Stage 04 audit pipeline progress
+    const syncT = stageIdx < 3 ? 0 : stageLocal
+    const step1Done = syncT >= 0.2
+    const step2Done = syncT >= 0.5
+    const step3Done = syncT >= 0.78
+
+    return <section className="section coord-scroll-section" ref={trackRef} aria-label="Safe multi-agent coordination visualization">
+        <div className="container coord-sticky-shell">
+            <div className="coord-head">
+                <p className="section-eyebrow">Safe & Context-Preserving Coordination</p>
+                <h2 className="section-title">Coordinate active agents without polluting context.</h2>
+            </div>
+
+            <div className="coord-grid">
+                <div className="coord-steps">
+                    <div className="coord-rail" aria-hidden="true">
+                        <div className="coord-rail-fill" style={{ height: Math.round(progress * 100) + "%" }} />
+                    </div>
+                    {STAGES.map((st, idx) => <button
+                        key={st.id}
+                        type="button"
+                        className={idx === stageIdx ? "coord-step is-active" : "coord-step"}
+                        onClick={() => jumpToStage(idx)}
+                    >
+                        <span className="coord-step-num tnum">{st.num}</span>
+                        <span className="coord-step-body">
+                            <span className="coord-step-title">{st.title}</span>
+                            <span className="coord-step-note">{st.note}</span>
+                        </span>
+                    </button>)}
+                </div>
+
+                <div className="coord-stage-card">
+                    <div className="coord-stage-head">
+                        <span className="coord-stage-tag tnum">STAGE {activeStage.num} / 04</span>
+                        <code className="coord-stage-code">{activeStage.code}</code>
+                    </div>
+
+                    <div className="coord-visual">
+                        {stageIdx === 0 && <div className="coord-compare">
+                            <div className="coord-panel">
+                                <div className="coord-col-head">
+                                    <span><i className="ri-git-branch-line" aria-hidden="true" /> Uncoordinated Edits</span>
+                                    <span className="coord-flag-danger tnum">COLLISION</span>
+                                </div>
+                                <div className="coord-lane-stack">
+                                    <div className="coord-lane">
+                                        <span className="coord-peer">agent-a</span>
+                                        <span className="coord-arrow" style={{ paddingLeft: collidePx + "px" }}>write src/auth.up</span>
+                                    </div>
+                                    <div className="coord-target-file">
+                                        <i className="ri-error-warning-line" aria-hidden="true" />
+                                        <span>src/auth.up — overwritten by parallel edits</span>
+                                    </div>
+                                    <div className="coord-lane">
+                                        <span className="coord-peer">agent-b</span>
+                                        <span className="coord-arrow" style={{ paddingLeft: collidePx + "px" }}>write src/auth.up</span>
+                                    </div>
+                                </div>
+                                <p className="coord-caption">Without shared visibility, active sessions duplicate work and clobber each other's files.</p>
+                            </div>
+
+                            <div className="coord-panel">
+                                <div className="coord-col-head">
+                                    <span><i className="ri-chat-delete-line" aria-hidden="true" /> Transcript Broadcasting</span>
+                                    <span className="coord-flag-danger tnum">{rotPct}% FULL</span>
+                                </div>
+                                <div className="coord-meter-track">
+                                    <div className="coord-meter-fill" style={{ width: rotPct + "%" }} />
+                                </div>
+                                <div className="coord-kv-list">
+                                    <div className="coord-kv-row"><span>Injected peer logs</span><span className="tnum">+{Math.round(blindT * 42)}k tok</span></div>
+                                    <div className="coord-kv-row"><span>Attention dilution</span><span className="tnum">High</span></div>
+                                    <div className="coord-kv-row"><span>Output quality</span><span>Degraded</span></div>
+                                </div>
+                                <p className="coord-caption">Forwarding full chat logs across sessions bloats context windows and hurts reasoning accuracy.</p>
+                            </div>
+                        </div>}
+
+                        {stageIdx === 1 && <div>
+                            <svg className="coord-svg" viewBox="0 0 480 210" role="img" aria-label="Loopback TCP vs Local Unix Domain Socket IPC comparison">
+                                <text x="12" y="22" className="coord-svg-label">LOOPBACK TCP + PER-FRAME E2EE (REMOTE PATH)</text>
+                                <rect x="12" y="32" width="66" height="34" rx="4" className="coord-svg-box-muted" />
+                                <text x="45" y="53" textAnchor="middle" className="coord-svg-label">Agent A</text>
+
+                                <rect x="96" y="34" width="70" height="30" rx="4" className="coord-svg-track" />
+                                <text x="131" y="53" textAnchor="middle" className="coord-svg-label">Hex 2x</text>
+
+                                <rect x="176" y="34" width="84" height="30" rx="4" className="coord-svg-track" />
+                                <text x="218" y="53" textAnchor="middle" className="coord-svg-label">AEAD/MAC</text>
+
+                                <rect x="270" y="34" width="84" height="30" rx="4" className="coord-svg-track" />
+                                <text x="312" y="53" textAnchor="middle" className="coord-svg-label">TCP Port</text>
+
+                                <line x1="78" y1="49" x2="402" y2="49" className="coord-svg-wire" />
+                                <circle cx={tcpDotX} cy="49" r="5" className="coord-svg-dot-muted" />
+
+                                <rect x="402" y="32" width="66" height="34" rx="4" className="coord-svg-box-muted" />
+                                <text x="435" y="53" textAnchor="middle" className="coord-svg-label">Agent B</text>
+
+                                <text x="12" y="106" className="coord-svg-val">UPCOM LOCAL IPC (AF_UNIX 0600, ZERO PORTS, EPOLL WAKEUP)</text>
+                                <rect x="12" y="118" width="66" height="38" rx="4" className="coord-svg-box" />
+                                <text x="45" y="141" textAnchor="middle" className="coord-svg-val">Agent A</text>
+
+                                <line x1="78" y1="137" x2="402" y2="137" className="coord-svg-solid" />
+                                <rect x="150" y="120" width="180" height="34" rx="4" className="coord-svg-box" />
+                                <text x="240" y="141" textAnchor="middle" className="coord-svg-val">Kernel Socket (0600)</text>
+                                <circle cx={ipcDotX} cy="137" r="6" className="coord-svg-dot" />
+
+                                <rect x="402" y="118" width="66" height="38" rx="4" className="coord-svg-box" />
+                                <text x="435" y="141" textAnchor="middle" className="coord-svg-val">Agent B</text>
+
+                                <text x="12" y="182" className="coord-svg-label">Same-machine sessions auto-upgrade to AF_UNIX; remote machines bridge over E2EE TCP.</text>
+                                <text x="12" y="200" className="coord-svg-val">0 network ports (with --local) | 0% idle CPU | 200 IPC msgs in &lt;95 ms</text>
+                            </svg>
+                        </div>}
+
+                        {stageIdx === 2 && <div className="coord-presence-view">
+                            <div className="coord-col-head">
+                                <span><i className="ri-radar-line" aria-hidden="true" /> Out-of-Band Presence Table (0 inbox messages injected)</span>
+                                <span className="tnum">~90 tokens</span>
+                            </div>
+                            <div className="coord-presence-table">
+                                <div className="coord-pres-row is-head">
+                                    <span>Session</span>
+                                    <span>Worktree / Branch</span>
+                                    <span>Active Plan</span>
+                                    <span>Claimed Files</span>
+                                </div>
+                                <div className="coord-pres-row">
+                                    <span className="coord-mono">claude-1</span>
+                                    <span className="coord-mono">wt/auth (feat/oauth)</span>
+                                    <span>Swap token store + run tests</span>
+                                    <span className="coord-mono">src/auth.up</span>
+                                </div>
+                                <div className="coord-pres-row">
+                                    <span className="coord-mono">gemini-2</span>
+                                    <span className="coord-mono">wt/web (feat/scroll)</span>
+                                    <span>Add IPC scroll visualizer</span>
+                                    <span className="coord-mono">HomePage.upx</span>
+                                </div>
+                            </div>
+                            <div className={showConflictCheck ? "coord-check-box is-lit" : "coord-check-box"}>
+                                <span className="coord-mono">$ upped_comm_status(checkPath="src/auth.up")</span>
+                                <span className="coord-mono">
+                                    {showConflictCheck
+                                        ? "-> hasConflict: true (owned by claude-1 on feat/oauth) — pick another worktree"
+                                        : "-> checking active worktrees and claimed files..."}
+                                </span>
+                            </div>
+                            <p className="coord-caption">Agents inspect who owns what before editing, keeping full context windows clean and uncorrupted.</p>
+                        </div>}
+
+                        {stageIdx === 3 && <div className="coord-guard-flow">
+                            <div className={step1Done ? "coord-guard-step is-lit" : "coord-guard-step"}>
+                                <span className="coord-guard-num tnum">01</span>
+                                <div>
+                                    <div className="coord-guard-title">Scan & Parameterize Secrets</div>
+                                    <div className="coord-guard-desc">MCP env & headers (Bearer, API keys, passwords) become ${"{ENV_VAR}"} automatically.</div>
+                                </div>
+                                <span className="coord-guard-badge tnum">AUTO</span>
+                            </div>
+                            <div className={step2Done ? "coord-guard-step is-lit" : "coord-guard-step"}>
+                                <span className="coord-guard-num tnum">02</span>
+                                <div>
+                                    <div className="coord-guard-title">Stage 1 Rule Audit + Stage 2 LLM Review</div>
+                                    <div className="coord-guard-desc">Rules catch tokens, IPs, certs, emails, and home paths; LLM checks implicit private context.</div>
+                                </div>
+                                <span className="coord-guard-badge tnum">2-STAGE</span>
+                            </div>
+                            <div className={step3Done ? "coord-guard-step is-lit" : "coord-guard-step"}>
+                                <span className="coord-guard-num tnum">03</span>
+                                <div>
+                                    <div className="coord-guard-title">Private-First Sync or Explicit Autofix / Cancel</div>
+                                    <div className="coord-guard-desc">upped sync defaults to a private GitHub repo; public publishes require explicit Autofix or Cancel.</div>
+                                </div>
+                                <span className="coord-guard-badge tnum">SAFE</span>
+                            </div>
+                        </div>}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+}

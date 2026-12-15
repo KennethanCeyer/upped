@@ -192,5 +192,18 @@ test "compiled binary E2E: upped comm host + send + MCP stateful agent communica
     assertTrue(mcpOut.contains("sent to all"))
     assertTrue(mcpOut.contains("left group session"))
 
+    # 3. Zero-port local-only IPC mode via compiled binary (`comm host --local`)
+    localLog = path.join(iso, "local_host.log")
+    localScript = envPrefix + "UPCOM_IPC_DIR=" + shellQuote(iso) + " " + bin + " comm host --local --name local-a --serve-ms 2500 --no-color > " + shellQuote(localLog) + " 2>&1 &\n" +
+        "LPID=$!\n" +
+        "sleep 0.3\n" +
+        envPrefix + "UPCOM_IPC_DIR=" + shellQuote(iso) + " " + bin + " comm send local-a \"zero-port ipc hello\" --name local-b --no-color\n" +
+        "wait $LPID\n"
+    localOut = process.capture(localScript)
+    assertTrue(localOut.contains("sent -> local-a"))
+    localLogTxt = file.readAll(localLog)
+    assertTrue(localLogTxt.contains("local ipc only"))
+    assertTrue(localLogTxt.contains("zero-port ipc hello"))
+
     process.exec("rm -rf " + shellQuote(iso))
 }

@@ -27,24 +27,35 @@ func plugResolveBinary() -> str {
 func plugEmbeddedSkill() -> str {
     return """---
 name: upped
-description: Manage AI dev extensions, skills, local MCP servers, personal prompt memory, GitHub sync, token usage tracking, health checks, optimization, and built-in upcom encrypted agent communication through the upped CLI and local MCP server. Use whenever the user asks to sync, back up, reinstall, inspect, diagnose, optimize, or link AI agents together across machines.
+description: Manage AI dev extensions, skills, local MCP servers, personal prompt memory, GitHub sync, secret/privacy audits, token usage tracking, health checks, optimization, and built-in upcom encrypted agent communication through the upped CLI and local MCP server. Use whenever the user asks to sync, publish, back up, reinstall, inspect, diagnose, optimize, or link AI agents together across machines.
 ---
 
 # upped — AI Dev Extension Kit
 
-Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, MCP servers, prompt memory, usage metrics, environment sync, and encrypted agent-to-agent communication powered by built-in `upcom`.
+Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, MCP servers, prompt memory, usage metrics, environment sync, security audits, and encrypted agent-to-agent communication powered by built-in `upcom`.
 
 ## Commands & Tools
 
 - Scan local agents: `upped_scan` (`upped scan`)
 - List tracked bundle: `upped_list` (`upped ls`)
-- Sync to GitHub: `upped_sync` (`upped sync`) — private by default; requires explicit consent before creating a public repo when private is unavailable
+- 2-stage secret & privacy audit: `upped_audit` (`upped audit [--public] [--fix]`)
+- Sync to GitHub: `upped_sync` (`upped sync`) — private by default; enforces 2-stage audit + LLM review before public publish
 - Reinstall to agents: `upped_apply` (`upped apply`)
 - Pull public extension: `upped_get` (`upped get <owner/repo>`)
 - Personal prompt memory: `upped_memory_save`, `upped_memory_search` (`upped mem add`, `upped mem find`)
 - Token usage, health, optimization: `upped_usage`, `upped_doctor`, `upped_tune`
 - Priority and quota-based model routing: `upped_route`, `upped_run` (`upped route`, `upped run "<prompt>" --auto|--sandbox|--yolo`)
-- Built-in agent & peer communication (upcom): `upped_comm_host`, `upped_comm_join`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, `upped_comm_leave` (`upped comm host|join|send|file|clip|peers|inbox|code|doctor`)
+- Built-in agent & peer communication (upcom): `upped_comm_host` (pass `local=true` for zero-port same-machine Unix IPC), `upped_comm_join` (auto-upgrades to zero-cost local IPC on same machine; omit `code` to join active local session), `upped_comm_status` (context-safe out-of-band worktree/branch/task/plan/files presence and conflict check with zero transcript pollution), `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, `upped_comm_leave` (`upped comm host [--local]|join|send|file|clip|peers|inbox|code|doctor`)
+
+## Mandatory Public Publish Safety Protocol (2-Stage Guard)
+
+Before any public `upped_sync` (requested with `public=true`, pushing to a public repo, or when private repos are unavailable):
+1. Run `upped_audit(public=true)` (Stage 1 deterministic rule-based scan across skills, MCP env/headers/args, memory, manifest, and router).
+2. Perform Stage 2 LLM semantic final review on ALL findings AND the full `publicInventory` (skills, MCP configs, personal memory) to catch subtle private data (real names, emails, employers/clients, internal project IDs, private URLs/IPs, proprietary instructions).
+3. Present all rule-based and LLM findings to the user and explicitly offer two choices:
+   - **Autofix**: Run `upped_audit(public=true, autofix=true)` plus remove/redact LLM-spotted private items, re-run `upped_audit(public=true)` until 0 critical/high issues remain, then proceed only after user confirmation.
+   - **Cancel**: Abort public publish (or sync to a private repo instead).
+4. Only after Stage 1 passes and the user explicitly approves Stage 2, call `upped_sync(..., acceptPublic=true, llmReviewed=true)`.
 """
 }
 

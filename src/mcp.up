@@ -11,6 +11,7 @@ import extGet from extensions
 import memAdd, memFind, memList, memTotalTokens from memory
 import usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
+import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import routeLoadConfig, routeFormatTable, routeExecute from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
@@ -53,9 +54,16 @@ func mcpBuildToolsList() -> Json {
     pSync = json.object()
     pSync.set("repo", mcpProp("string", "Optional GitHub repository name (default: upped-kit)"))
     pSync.set("public", mcpProp("boolean", "Explicitly request a public repository"))
-    pSync.set("acceptPublic", mcpProp("boolean", "Explicit user consent if private repo is unavailable on account tier"))
+    pSync.set("acceptPublic", mcpProp("boolean", "Explicit user consent to publish to a PUBLIC repository"))
+    pSync.set("llmReviewed", mcpProp("boolean", "Set true ONLY after running upped_audit(public=true), performing LLM semantic final review, and getting explicit user confirmation (Autofix/Proceed vs Cancel)"))
     pSync.set("message", mcpProp("string", "Optional commit message"))
-    tools.push(mcpMakeTool("upped_sync", "Sync canonical upped kit to GitHub with private-tier safety check", pSync, list<str>()))
+    tools.push(mcpMakeTool("upped_sync", "Sync canonical upped kit to GitHub with private-tier safety check and 2-stage public audit gate", pSync, list<str>()))
+
+    pAudit = json.object()
+    pAudit.set("public", mcpProp("boolean", "Enable strict public-publish privacy rules and emit full public inventory for LLM semantic review (default: true)"))
+    pAudit.set("autofix", mcpProp("boolean", "Automatically parameterize raw MCP secrets, redact raw tokens in skills/memory, and normalize local home paths"))
+    pAudit.set("format", mcpProp("string", "Output format: text (LLM-structured report, default) or json"))
+    tools.push(mcpMakeTool("upped_audit", "Run Stage 1 rule-based secret/privacy audit (and optional safe autofix) with Stage 2 LLM review inventory before public publishing", pAudit, list<str>()))
 
     pGet = json.object()
     pGet.set("spec", mcpProp("string", "Public extension repo slug (owner/repo) or URL"))
@@ -144,19 +152,61 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         out = mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)."
         return mcpToolTextResult(out, false)
     }
+    if name == "upped_audit" {
+        forPub = true
+        autoFix = false
+        fmt = "text"
+        if args.has("public") { forPub = args.get("public").asBool() }
+        if args.has("autofix") { autoFix = args.get("autofix").asBool() }
+        if args.has("format") && args.get("format").asStr() != "" { fmt = args.get("format").asStr() }
+        rep = auditRun(forPub, autoFix)
+        txt = auditFormatForLlm(rep).trim()
+        if fmt == "json" { txt = auditFormatJson(rep) }
+        return mcpToolTextResult(txt, rep.status == "BLOCKED_SECRETS")
+    }
     if name == "upped_sync" {
         repo = ""
         wantPub = false
         accPub = false
+        llmRev = false
         msg = ""
         if args.has("repo") { repo = args.get("repo").asStr() }
         if args.has("public") { wantPub = args.get("public").asBool() }
         if args.has("acceptPublic") { accPub = args.get("acceptPublic").asBool() }
+        if args.has("llmReviewed") { llmRev = args.get("llmReviewed").asBool() }
         if args.has("message") { msg = args.get("message").asStr() }
-        # Never block on stdin confirmation inside MCP stdio server: require explicit acceptPublic flag
+        # Never block on stdin confirmation inside MCP stdio server: enforce 2-stage public safety gate
+        doc = storeLoadManifest()
         tier = syncCheckPrivateTier()
-        if tier.ok && !tier.canPrivate && !accPub {
-            return mcpToolTextResult("CAUTION: Private repository is unavailable on this GitHub tier (" + tier.reason + "). Ask the user for explicit consent and re-call upped_sync with acceptPublic=true to create a PUBLIC repository.", true)
+        manifestPublic = doc.has("visibility") && doc.get("visibility").asStr() == "public"
+        isPublic = wantPub || manifestPublic || (tier.ok && !tier.canPrivate)
+
+        # Stage 1: Deterministic rule-based secret & privacy scan across entire store
+        aud = auditRun(isPublic, false)
+        if aud.criticalCount > 0 || (isPublic && aud.highCount > 0) {
+            return mcpToolTextResult(
+                "BLOCKED: Stage 1 rule-based audit detected sensitive/private data (" +
+                str(aud.criticalCount) + " critical, " + str(aud.highCount) + " high). " +
+                "Present these findings to the user and offer two choices: AUTOFIX (call upped_audit with public=" +
+                str(isPublic) + ", autofix=true and inspect remaining items) or CANCEL.\n\n" +
+                auditFormatForLlm(aud),
+                true
+            )
+        }
+
+        # Stage 2: Mandatory LLM semantic review + explicit user consent for any public publish
+        if isPublic && (!accPub || !llmRev) {
+            reasonTxt = "Public publishing requested."
+            if tier.ok && !tier.canPrivate {
+                reasonTxt = "Private repository is unavailable on this GitHub tier (" + tier.reason + ")."
+            }
+            return mcpToolTextResult(
+                "CAUTION / LLM REVIEW REQUIRED: " + reasonTxt + " " +
+                "Perform Stage 2 semantic review of every item in the public inventory below (skills, MCP configs, memory) for any implicit private/personal/company information, " +
+                "present findings to the user with explicit AUTOFIX or CANCEL choices, and only after explicit approval re-call upped_sync with acceptPublic=true and llmReviewed=true.\n\n" +
+                auditFormatForLlm(aud),
+                true
+            )
         }
         sr = syncPush(repo, wantPub, accPub, msg)
         return mcpToolTextResult(sr.message, !sr.ok)

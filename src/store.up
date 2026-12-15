@@ -163,6 +163,32 @@ func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys:
     return redactedCount
 }
 
+func storeSaveMcpHeaders(rawName: str, hdrKeys: list<str>, hdrVals: list<str>) -> int {
+    if len(hdrKeys) == 0 { return 0 }
+    storeInit()
+    name = sanitizeName(rawName)
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    if !mcps.has(name) { return 0 }
+    entry = mcps.get(name)
+    hdrJ = json.object()
+    redactedCount = 0
+    for i in range(len(hdrKeys)) {
+        k = hdrKeys[i]
+        v = hdrVals[i]
+        safeV = parameterizeEnv(k, v)
+        if safeV != v { redactedCount += 1 }
+        hdrJ.setStr(k, safeV)
+    }
+    entry.set("headers", hdrJ)
+    mcps.set(name, entry)
+    doc.set("mcp", mcps)
+    mp = path.join(uppedMcpDir(), name + ".json")
+    file.writeAll(mp, entry.stringify() + "\n")
+    storeSaveManifest(doc)
+    return redactedCount
+}
+
 func storeSetAgents(agents: list<str>) -> bool {
     doc = storeLoadManifest()
     arr = json.array()
