@@ -5,7 +5,7 @@ import file
 import path
 import json
 import process
-import uppedRoot, shellQuote, sanitizeName from paths
+import uppedRoot, shellQuote, sanitizeName, isAbsPath, nullRedir, execBin, removeDirTree, copyDirTree from paths
 import storeInit, storeSaveSkill, storeSaveMcp, storeRecordPack, storeRemovePack, storePackDir from store
 import applyToAgents from apply
 import syncGitBin from sync
@@ -35,7 +35,7 @@ func extNormalizeSpec(spec: str) -> List<str> {
         refName = s.readN(atIdx + 1, len(s) - atIdx - 1).toStr().trim()
         s = s.readN(0, atIdx).toStr().trim()
     }
-    if s.startsWith("/") || s.startsWith("./") || s.startsWith("../") || s.startsWith("file://") {
+    if isAbsPath(s) || s.startsWith("./") || s.startsWith("../") || s.startsWith(".\\") || s.startsWith("..\\") || s.startsWith("file://") {
         base = path.base(s)
         if base.endsWith(".git") { base = base.readN(0, len(base) - 4).toStr() }
         if base.endsWith(".upped") { base = base.readN(0, len(base) - 6).toStr() }
@@ -181,21 +181,19 @@ func extGet(spec: str, doApply: bool) -> ExtResult {
 
     dstDir = storePackDir(packId)
     if file.isDir(dstDir) {
-        process.exec("rm -rf " + shellQuote(dstDir))
+        removeDirTree(dstDir)
     }
 
     if file.isDir(cloneUrl) && !file.isDir(path.join(cloneUrl, ".git")) {
         # Plain local directory copy
-        file.mkdirAll(dstDir)
-        rc = process.exec("cp -R " + shellQuote(cloneUrl) + "/. " + shellQuote(dstDir) + "/ >/dev/null 2>&1")
-        if rc != 0 {
+        if !copyDirTree(cloneUrl, dstDir) {
             return ExtResult(false, "failed to copy extension from " + cloneUrl)
         }
     } else {
         git = syncGitBin()
         branchArg = ""
         if refName != "" { branchArg = " --branch " + shellQuote(refName) }
-        rc = process.exec(shellQuote(git) + " clone -q --depth 1" + branchArg + " " + shellQuote(cloneUrl) + " " + shellQuote(dstDir) + " >/dev/null 2>&1")
+        rc = process.exec(execBin(git) + " clone -q --depth 1" + branchArg + " " + shellQuote(cloneUrl) + " " + shellQuote(dstDir) + nullRedir())
         if rc != 0 {
             return ExtResult(false, "failed to fetch extension " + spec)
         }
@@ -205,7 +203,7 @@ func extGet(spec: str, doApply: bool) -> ExtResult {
     res.packId = packId
     extImportFromDir(dstDir, packId, res)
     if len(res.skillsAdded) == 0 && len(res.mcpsAdded) == 0 {
-        process.exec("rm -rf " + shellQuote(dstDir))
+        removeDirTree(dstDir)
         return ExtResult(false, "no upped skills or MCP entries found in " + spec)
     }
     storeRecordPack(packId, cloneUrl, res.skillsAdded, res.mcpsAdded)
@@ -223,7 +221,7 @@ func extRemove(packId: str) -> ExtResult {
     if !ok { return ExtResult(false, "pack not found: " + pid) }
     pdir = storePackDir(pid)
     if file.isDir(pdir) {
-        process.exec("rm -rf " + shellQuote(pdir))
+        removeDirTree(pdir)
     }
     res = ExtResult(true, "removed pack " + pid)
     res.packId = pid

@@ -5,15 +5,16 @@ import file
 import path
 import process
 import term
-import shellQuote from paths
+import shellQuote, isWindows, removeDirTree from paths
 import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeUpsertRule, routeSetEnabled, routeSetWindow, routeFormatTable from router
 import cmdDispatch from commands
 
 func makeRouterSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_rt_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home"))
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     os.setEnv("UPPED_AGENT_BIN_CLAUDE", "")
     os.setEnv("UPPED_AGENT_BIN_CODEX", "")
@@ -23,10 +24,22 @@ func makeRouterSandbox(tag: str) -> str {
     return root
 }
 
+func mockAgentPath(iso: str, name: str) -> str {
+    if isWindows() { return path.join(iso, name + ".cmd") }
+    return path.join(iso, name + ".sh")
+}
+
 func writeMockAgent(scriptPath: str, tag: str, exitCode: int) {
-    body = "#!/usr/bin/env bash\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
-    file.writeAll(scriptPath, body)
-    process.exec("chmod +x " + shellQuote(scriptPath))
+    if isWindows() {
+        pyPath = scriptPath + ".py"
+        pyBody = "import sys\nprint('AGENT=" + tag + " ARGS=' + ' '.join(sys.argv[1:]))\nsys.exit(" + str(exitCode) + ")\n"
+        file.writeAll(pyPath, pyBody)
+        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+    } else {
+        body = "#!/usr/bin/env bash\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
+        file.writeAll(scriptPath, body)
+        process.exec("chmod +x " + shellQuote(scriptPath))
+    }
 }
 
 test "per-agent mode flag translation and command builder cover claude, codex, gemini, copilot, opencode" {
@@ -58,28 +71,28 @@ test "per-agent mode flag translation and command builder cover claude, codex, g
 
     rClaude = RouteRule("claude", "claude-sonnet-4", 1, 1000, true, "safe", ["--max-turns", "4"], "")
     c1 = routeBuildCommand(rClaude, "fix bug", "", "auto", ["--verbose"])
-    assertTrue(c1.contains("--model 'claude-sonnet-4'"))
-    assertTrue(c1.contains("'--permission-mode' 'acceptEdits'"))
-    assertTrue(c1.contains("'--max-turns' '4'"))
-    assertTrue(c1.contains("'--verbose'"))
-    assertTrue(c1.contains("-p 'fix bug'"))
+    assertTrue(c1.contains("--model " + shellQuote("claude-sonnet-4")))
+    assertTrue(c1.contains(shellQuote("--permission-mode") + " " + shellQuote("acceptEdits")))
+    assertTrue(c1.contains(shellQuote("--max-turns") + " " + shellQuote("4")))
+    assertTrue(c1.contains(shellQuote("--verbose")))
+    assertTrue(c1.contains("-p " + shellQuote("fix bug")))
 
     rCodex = RouteRule("codex", "gpt-5-codex", 2, 1000, true, "sandbox", List<str>(), "")
     c2 = routeBuildCommand(rCodex, "run tests", "gpt-5-mini", "", List<str>())
-    assertTrue(c2.contains("exec -m 'gpt-5-mini'"))
-    assertTrue(c2.contains("'--sandbox' 'workspace-write'"))
-    assertTrue(c2.endsWith("'run tests'"))
+    assertTrue(c2.contains("exec -m " + shellQuote("gpt-5-mini")))
+    assertTrue(c2.contains(shellQuote("--sandbox") + " " + shellQuote("workspace-write")))
+    assertTrue(c2.endsWith(shellQuote("run tests")))
 
     rOc = RouteRule("opencode", "default", 5, 0, true, "safe", List<str>(), "")
     c3 = routeBuildCommand(rOc, "explain", "", "auto", List<str>())
-    assertTrue(c3.contains("run '--auto' 'explain'"))
+    assertTrue(c3.contains("run " + shellQuote("--auto") + " " + shellQuote("explain")))
 }
 
 test "priority token-budget exhaustion automatically drains priority 1 then spills to priority 2 and 3" {
     iso = makeRouterSandbox("drain")
-    mockCl = path.join(iso, "mock_claude.sh")
-    mockCx = path.join(iso, "mock_codex.sh")
-    mockGm = path.join(iso, "mock_gemini.sh")
+    mockCl = mockAgentPath(iso, "mock_claude")
+    mockCx = mockAgentPath(iso, "mock_codex")
+    mockGm = mockAgentPath(iso, "mock_gemini")
     writeMockAgent(mockCl, "claude", 0)
     writeMockAgent(mockCx, "codex", 0)
     writeMockAgent(mockGm, "gemini", 0)
@@ -131,8 +144,8 @@ test "priority token-budget exhaustion automatically drains priority 1 then spil
     dry = routeExecute("check dry", "claude", "", "sandbox", ["--extra"], true)
     assertTrue(dry.ok)
     assertEq(dry.agent, "claude")
-    assertTrue(dry.commandLine.contains("'--permission-mode' 'plan'"))
-    assertTrue(dry.commandLine.contains("'--extra'"))
+    assertTrue(dry.commandLine.contains(shellQuote("--permission-mode") + " " + shellQuote("plan")))
+    assertTrue(dry.commandLine.contains(shellQuote("--extra")))
 
     tbl = routeFormatTable(routeLoadConfig())
     assertTrue(tbl.contains("exhausted"))
@@ -140,13 +153,13 @@ test "priority token-budget exhaustion automatically drains priority 1 then spil
     assertTrue(tbl.contains("unlimited"))
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "automatic fallback on error and CLI route/run subcommands" {
     iso = makeRouterSandbox("fallback")
-    mockFail = path.join(iso, "mock_fail.sh")
-    mockOk = path.join(iso, "mock_ok.sh")
+    mockFail = mockAgentPath(iso, "mock_fail")
+    mockOk = mockAgentPath(iso, "mock_ok")
     writeMockAgent(mockFail, "rate-limited", 1)
     writeMockAgent(mockOk, "backup", 0)
 
@@ -189,5 +202,5 @@ test "automatic fallback on error and CLI route/run subcommands" {
     assertEq(cmdDispatch(["route", "reset"]), 0)
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }

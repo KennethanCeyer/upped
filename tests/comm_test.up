@@ -6,7 +6,7 @@ import path
 import json
 import process
 import term
-import shellQuote from paths
+import shellQuote, isWindows, execBin, removeDirTree from paths
 import cmdDispatch from commands
 import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commChatLine from comm
 import mcpHandleRequestWithState from mcp
@@ -14,9 +14,10 @@ import GroupClient from upcom.session.client
 
 func makeCommSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_comm_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home"))
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     os.setEnv("UPCOM_HOME", path.join(root, "upcom"))
     term.setColor(false)
@@ -93,7 +94,7 @@ test "built-in upcom MCP tools: host, join, peers, send, wait, file, clipboard, 
 
     cli.disconnect()
     cliState.reset()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "built-in comm CLI subcommands, chat helpers, and prompt editor" {
@@ -139,37 +140,50 @@ test "built-in comm CLI subcommands, chat helpers, and prompt editor" {
     assertEq(commShellExecHostLine(st.hub, "/quit"), -1)
     st.hub.stop()
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "compiled binary E2E: upped comm host + send + MCP stateful agent communication" {
     iso = makeCommSandbox("bin_e2e")
     bin = "./upped"
+    if isWindows() { bin = path.join(os.cwd(), "upped.exe") }
     assertTrue(file.exists(bin))
-
-    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) +
-        " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) +
-        " UPCOM_HOME=" + shellQuote(path.join(iso, "upcom")) + " "
+    binExec = execBin(bin)
 
     # 1. Compiled binary two-process live E2EE host + send + file + peers E2E
     hostLog = path.join(iso, "host.log")
     sendPayload = path.join(iso, "note.txt")
     file.writeAll(sendPayload, "e2ee built-in payload\n")
-    e2eScript = envPrefix + bin + " comm host --name agent-host --bind 127.0.0.1 --ip 127.0.0.1 --serve-ms 2500 --no-color > " + shellQuote(hostLog) + " 2>&1 &\n" +
-        "HPID=$!\n" +
-        "CODE=\"\"\n" +
-        "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do\n" +
-        "  if [ -f " + shellQuote(hostLog) + " ]; then\n" +
-        "    CODE=$(grep 'upped comm join ' " + shellQuote(hostLog) + " | sed 's/.*upped comm join //' | tr -d ' \\r\\n')\n" +
-        "    if [ -n \"$CODE\" ]; then break; fi\n" +
-        "  fi\n" +
-        "  sleep 0.05\n" +
-        "done\n" +
-        envPrefix + bin + " comm peers --code \"$CODE\" --no-color\n" +
-        envPrefix + bin + " comm send agent-host \"hello from agent-b\" --code \"$CODE\" --name agent-b --no-color\n" +
-        envPrefix + bin + " comm file agent-host " + shellQuote(sendPayload) + " --code \"$CODE\" --name agent-b --no-color\n" +
-        "wait $HPID\n"
-    liveOut = process.capture(e2eScript)
+    pyBin = "python3"
+    if isWindows() { pyBin = "python" }
+    drv = path.join(iso, "drive_comm.py")
+    pyCode = """import os, re, subprocess, sys, time
+bin_path, host_log, payload = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(host_log, "w", encoding="utf-8") as lf:
+    hp = subprocess.Popen([bin_path, "comm", "host", "--name", "agent-host", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "2500", "--no-color"], stdout=lf, stderr=subprocess.STDOUT)
+    code = ""
+    for _ in range(50):
+        if os.path.exists(host_log):
+            txt = open(host_log, encoding="utf-8", errors="ignore").read()
+            m = re.search(r"upped comm join ([A-Za-z0-9_=-]+)", txt)
+            if m:
+                code = m.group(1)
+                break
+        time.sleep(0.05)
+    out = []
+    if code:
+        for cmd in [
+            [bin_path, "comm", "peers", "--code", code, "--no-color"],
+            [bin_path, "comm", "send", "agent-host", "hello from agent-b", "--code", code, "--name", "agent-b", "--no-color"],
+            [bin_path, "comm", "file", "agent-host", payload, "--code", code, "--name", "agent-b", "--no-color"],
+        ]:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            out.append(r.stdout + r.stderr)
+    hp.wait(timeout=10)
+print("".join(out))
+"""
+    file.writeAll(drv, pyCode)
+    liveOut = process.capture(pyBin + " " + shellQuote(drv) + " " + shellQuote(bin) + " " + shellQuote(hostLog) + " " + shellQuote(sendPayload))
     assertTrue(liveOut.contains("agent-host"))
     assertTrue(liveOut.contains("sent -> agent-host"))
     assertTrue(liveOut.contains("sent file"))
@@ -187,23 +201,33 @@ test "compiled binary E2E: upped comm host + send + MCP stateful agent communica
         "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_leave\",\"arguments\":{}}}\n"
     file.writeAll(reqFile, reqs)
 
-    mcpOut = process.capture(envPrefix + bin + " mcp < " + shellQuote(reqFile))
+    mcpOut = process.capture(binExec + " mcp < " + shellQuote(reqFile))
     assertTrue(mcpOut.contains("mcp-agent-a"))
     assertTrue(mcpOut.contains("sent to all"))
     assertTrue(mcpOut.contains("left group session"))
 
-    # 3. Zero-port local-only IPC mode via compiled binary (`comm host --local`)
-    localLog = path.join(iso, "local_host.log")
-    localScript = envPrefix + "UPCOM_IPC_DIR=" + shellQuote(iso) + " " + bin + " comm host --local --name local-a --serve-ms 2500 --no-color > " + shellQuote(localLog) + " 2>&1 &\n" +
-        "LPID=$!\n" +
-        "sleep 0.3\n" +
-        envPrefix + "UPCOM_IPC_DIR=" + shellQuote(iso) + " " + bin + " comm send local-a \"zero-port ipc hello\" --name local-b --no-color\n" +
-        "wait $LPID\n"
-    localOut = process.capture(localScript)
-    assertTrue(localOut.contains("sent -> local-a"))
-    localLogTxt = file.readAll(localLog)
-    assertTrue(localLogTxt.contains("local ipc only"))
-    assertTrue(localLogTxt.contains("zero-port ipc hello"))
+    # 3. Zero-port local-only IPC mode via compiled binary (`comm host --local`, Unix domain sockets only)
+    if !isWindows() {
+        localLog = path.join(iso, "local_host.log")
+        localDrv = path.join(iso, "drive_local.py")
+        localPy = """import os, subprocess, sys, time
+bin_path, local_log, ipc_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+env = os.environ.copy()
+env["UPCOM_IPC_DIR"] = ipc_dir
+with open(local_log, "w", encoding="utf-8") as lf:
+    lp = subprocess.Popen([bin_path, "comm", "host", "--local", "--name", "local-a", "--serve-ms", "2500", "--no-color"], stdout=lf, stderr=subprocess.STDOUT, env=env)
+    time.sleep(0.35)
+    r = subprocess.run([bin_path, "comm", "send", "local-a", "zero-port ipc hello", "--name", "local-b", "--no-color"], capture_output=True, text=True, env=env)
+    lp.wait(timeout=10)
+print(r.stdout + r.stderr)
+"""
+        file.writeAll(localDrv, localPy)
+        localOut = process.capture(pyBin + " " + shellQuote(localDrv) + " " + shellQuote(bin) + " " + shellQuote(localLog) + " " + shellQuote(iso))
+        assertTrue(localOut.contains("sent -> local-a"))
+        localLogTxt = file.readAll(localLog)
+        assertTrue(localLogTxt.contains("local ipc only"))
+        assertTrue(localLogTxt.contains("zero-port ipc hello"))
+    }
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }

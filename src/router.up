@@ -6,7 +6,7 @@ import path
 import json
 import process
 import term
-import uppedRouterFile, uppedEnsureDirs, shellQuote from paths
+import uppedRouterFile, uppedEnsureDirs, shellQuote, isWindows, hasCommand from paths
 import estimateTokens from memory
 import usageSummarize, usageRecord, formatTokensShort from usage
 import uiHeader, uiSection, uiKv, uiRow, uiMeter, uiOk, uiWarn, uiErr, uiInfo from ui
@@ -234,10 +234,7 @@ func routeResolveBinary(rule: RouteRule) -> str {
 }
 
 func routeBinaryAvailable(binPath: str) -> bool {
-    b = binPath.trim()
-    if b == "" { return false }
-    if b.startsWith("/") { return file.exists(b) }
-    return process.exec("command -v " + shellQuote(b) + " >/dev/null 2>&1") == 0
+    return hasCommand(binPath)
 }
 
 func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: List<str>) -> str {
@@ -360,8 +357,17 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
 func routeRunShellCapture(cmdLine: str) -> List<str> {
     # Returns [exitCodeStr, stdoutStderr]
     marker = "__UPPED_ROUTE_RC__="
-    wrapped = "(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?"
-    raw = process.capture(wrapped)
+    raw = ""
+    if isWindows() {
+        bat = path.join(file.tempDir(), "upped_route_" + str(os.pid()) + ".cmd")
+        batBody = "@echo off\r\ncall " + cmdLine + " 2>&1\r\necho.\r\necho " + marker + "%ERRORLEVEL%\r\n"
+        file.writeAll(bat, batBody)
+        raw = process.capture("call " + shellQuote(bat))
+        file.remove(bat)
+    } else {
+        wrapped = "(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?"
+        raw = process.capture(wrapped)
+    }
     idx = raw.lastIndexOf(marker)
     if idx < 0 { return ["1", raw] }
     outPart = raw.readN(0, idx).toStr().trimEnd()

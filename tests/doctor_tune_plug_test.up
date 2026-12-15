@@ -6,7 +6,7 @@ import path
 import json
 import process
 import term
-import shellQuote, uppedMcpDir, uppedManifestPath, uppedTuneFile from paths
+import removeDirTree, uppedMcpDir, uppedManifestPath, uppedTuneFile from paths
 import storeInit, storeSaveSkill, storeSaveMcp, storeLoadManifest, storeSaveManifest from store
 import memAdd from memory
 import usageRecord from usage
@@ -16,10 +16,11 @@ import plugAttach, plugDetach from plug
 
 func makeDtpSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_dtp_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home/.claude"))
     file.mkdirAll(path.join(root, "home/.gemini/config"))
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     return root
 }
@@ -87,7 +88,7 @@ test "doctor detects issues and --fix remediates store and raw secrets" {
     os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "tune analyzes overhead and --apply marks excess MCP lazy and deduplicates memory" {
@@ -126,7 +127,7 @@ test "tune analyzes overhead and --apply marks excess MCP lazy and deduplicates 
     assertTrue(tuneFormat(tApp).contains("applied"))
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "one-line plug and unplug attach upped skill and local MCP without clobbering existing servers" {
@@ -185,5 +186,5 @@ test "one-line plug and unplug attach upped skill and local MCP without clobberi
     assertTrue(codexAfter.contains("[mcp_servers.vercel]"))
     assertFalse(codexAfter.contains("[mcp_servers.upped]"))
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }

@@ -5,7 +5,7 @@ import file
 import path
 import json
 import process
-import shellQuote from paths
+import shellQuote, isWindows, removeDirTree from paths
 import storeInit, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeLoadManifest from store
 import scannerScanAll from scanner
 import memAdd from memory
@@ -15,16 +15,38 @@ import syncPush from sync
 
 func makeAuditSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_aud_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home/.gemini/config/skills"))
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
     return root
 }
 
 func writeAuditMockGh(scriptPath: str, bareRemote: str) {
-    body = """#!/usr/bin/env bash
+    if isWindows() {
+        pyPath = scriptPath + ".py"
+        barePy = bareRemote.replace("\\", "/")
+        pyBody = "import sys, subprocess\n" +
+            "args = sys.argv[1:]\n" +
+            "if len(args) >= 2 and args[0] == 'api' and args[1] == 'user':\n" +
+            "    print('{\"login\":\"auditor\",\"plan\":{\"name\":\"pro\",\"private_repos\":100}}')\n" +
+            "    sys.exit(0)\n" +
+            "if len(args) >= 2 and args[0] == 'repo' and args[1] == 'view':\n" +
+            "    sys.exit(1)\n" +
+            "if len(args) >= 2 and args[0] == 'repo' and args[1] == 'create':\n" +
+            "    src = ''\n" +
+            "    for a in args:\n" +
+            "        if a.startswith('--source='): src = a[len('--source='):]\n" +
+            "    subprocess.run(['git', '-C', src, 'remote', 'add', 'origin', '" + barePy + "'], check=True)\n" +
+            "    subprocess.run(['git', '-C', src, 'push', '-q', '-u', 'origin', 'HEAD'], check=True)\n" +
+            "    sys.exit(0)\n" +
+            "sys.exit(0)\n"
+        file.writeAll(pyPath, pyBody)
+        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+    } else {
+        body = """#!/usr/bin/env bash
 set -e
 if [ "$1" = "api" ] && [ "$2" = "user" ]; then
   echo '{"login":"auditor","plan":{"name":"pro","private_repos":100}}'
@@ -46,8 +68,9 @@ if [ "$1" = "repo" ] && [ "$2" = "create" ]; then
 fi
 exit 0
 """
-    file.writeAll(scriptPath, body)
-    process.exec("chmod +x " + shellQuote(scriptPath))
+        file.writeAll(scriptPath, body)
+        process.exec("chmod +x " + shellQuote(scriptPath))
+    }
 }
 
 test "stage 1 rule-based audit detects secrets, headers, IPs, credentials, emails, home paths, and memory" {
@@ -97,7 +120,7 @@ test "stage 1 rule-based audit detects secrets, headers, IPs, credentials, email
     assertFalse(file.readAll(path.join(iso, "upped/skills/leaky-skill/SKILL.md")).contains("/home/alice/"))
     assertFalse(file.readAll(path.join(iso, "upped/memory/memory.json")).contains("ghp_secretToken"))
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "scanner redacts raw MCP headers and imports serverUrl safely" {
@@ -118,14 +141,16 @@ test "scanner redacts raw MCP headers and imports serverUrl safely" {
     assertFalse(pbRaw.contains("sk1_2222"))
     assertTrue(pbRaw.contains("${X_API_KEY}"))
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "MCP upped_sync enforces 2-stage audit and llmReviewed gate before public publish" {
     iso = makeAuditSandbox("mcp_gate")
     bare = path.join(iso, "pub_remote.git")
     process.exec("git init -q --bare " + shellQuote(bare))
-    ghMock = path.join(iso, "mock_gh.sh")
+    ghName = "mock_gh.sh"
+    if isWindows() { ghName = "mock_gh.cmd" }
+    ghMock = path.join(iso, ghName)
     writeAuditMockGh(ghMock, bare)
     os.setEnv("UPPED_GH_BIN", ghMock)
 
@@ -160,5 +185,5 @@ test "MCP upped_sync enforces 2-stage audit and llmReviewed gate before public p
     assertTrue(okTxt.contains("created public repo"))
 
     os.setEnv("UPPED_GH_BIN", "")
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }

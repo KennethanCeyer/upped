@@ -5,7 +5,7 @@ import path
 import json
 import process
 import term
-import uppedRoot, uppedManifestPath, uppedMcpDir, shellQuote from paths
+import uppedRoot, uppedManifestPath, uppedMcpDir, shellQuote, hasCommand from paths
 import parameterizeEnv, scanTextForSecrets from secrets
 import storeInit, storeLoadManifest, storeSaveManifest, storeReadSkill from store
 import scannerAllAgents, scannerAgentPresent from scanner
@@ -48,8 +48,7 @@ func doctorCommandAvailable(cmd: str) -> bool {
     c = cmd.trim()
     if c == "" { return false }
     if c.startsWith("http://") || c.startsWith("https://") { return true }
-    if c.startsWith("/") { return file.exists(c) }
-    return process.exec("command -v " + shellQuote(c) + " >/dev/null 2>&1") == 0
+    return hasCommand(c)
 }
 
 func doctorRedactStoreMcpSecrets() -> int {

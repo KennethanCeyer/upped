@@ -6,25 +6,69 @@ import path
 import json
 import process
 import term
-import shellQuote from paths
+import shellQuote, isWindows, execBin, removeDirTree from paths
 import mcpHandleRequest from mcp
 import cmdDispatch from commands
 import shellSplitArgs, shellExecLine from shell
 
 func makeE2eSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_e2e_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home/.claude/skills/hello"))
     file.writeAll(path.join(root, "home/.claude/skills/hello/SKILL.md"), "---\ndescription: Hello skill\n---\n# Hello\n")
     file.writeAll(path.join(root, "home/.claude.json"), """{"mcpServers":{"fs":{"command":"sh","args":["-c","echo ok"]}}}""")
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     return root
 }
 
 func resolveUppedBin() -> str {
+    if isWindows() {
+        winBin = path.join(os.cwd(), "upped.exe")
+        if file.exists(winBin) { return winBin }
+        return "upped.exe"
+    }
     if file.exists("./upped") { return "./upped" }
     return "~/.local/bin/upped"
+}
+
+func writeE2eGhMock(scriptPath: str, bareRemote: str, login: str, privRepos: str, logFile: str) {
+    if isWindows() {
+        pyPath = scriptPath + ".py"
+        barePy = bareRemote.replace("\\", "/")
+        logPy = logFile.replace("\\", "/")
+        pyBody = "import sys, subprocess\n" +
+            "args = sys.argv[1:]\n"
+        if logPy != "" {
+            pyBody += "with open('" + logPy + "', 'a', encoding='utf-8') as f:\n" +
+                "    f.write(' '.join(args) + '\\n')\n"
+        }
+        pyBody += "if len(args) >= 1 and args[0] == 'api':\n" +
+            "    print('{\"login\":\"" + login + "\",\"plan\":{\"name\":\"plan\",\"private_repos\":" + privRepos + "}}')\n" +
+            "    sys.exit(0)\n" +
+            "if len(args) >= 2 and args[0] == 'repo' and args[1] == 'view':\n" +
+            "    sys.exit(1)\n" +
+            "if len(args) >= 2 and args[0] == 'repo' and args[1] == 'create':\n" +
+            "    src = ''\n" +
+            "    for a in args:\n" +
+            "        if a.startswith('--source='): src = a[len('--source='):]\n" +
+            "    subprocess.run(['git', '-C', src, 'remote', 'add', 'origin', '" + barePy + "'], check=True)\n" +
+            "    subprocess.run(['git', '-C', src, 'push', '-q', '-u', 'origin', 'HEAD'], check=True)\n" +
+            "    sys.exit(0)\n" +
+            "sys.exit(0)\n"
+        file.writeAll(pyPath, pyBody)
+        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+    } else {
+        logLine = ""
+        if logFile != "" { logLine = "echo \"$@\" >> " + shellQuote(logFile) + "\n" }
+        body = "#!/usr/bin/env bash\nset -e\n" + logLine +
+            "if [ \"$1\" = \"api\" ]; then echo '{\"login\":\"" + login + "\",\"plan\":{\"name\":\"plan\",\"private_repos\":" + privRepos + "}}'; exit 0; fi\n" +
+            "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then exit 1; fi\n" +
+            "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"create\" ]; then src=\"\"; for a in \"$@\"; do case \"$a\" in --source=*) src=\"${a#--source=}\";; esac; done; git -C \"$src\" remote add origin " + shellQuote(bareRemote) + "; git -C \"$src\" push -q -u origin HEAD; exit 0; fi\n"
+        file.writeAll(scriptPath, body)
+        process.exec("chmod +x " + shellQuote(scriptPath))
+    }
 }
 
 test "mcpHandleRequest covers JSON-RPC 2.0 protocol and all 10 upped tools" {
@@ -93,7 +137,7 @@ test "mcpHandleRequest covers JSON-RPC 2.0 protocol and all 10 upped tools" {
     assertTrue(rSyncWarn.get("result").get("isError").asBool())
     os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "shell argument splitter and command dispatcher cover all subcommands" {
@@ -162,8 +206,8 @@ test "shell argument splitter and command dispatcher cover all subcommands" {
     bareC = path.join(iso, "cmd_remote.git")
     process.exec("git init -q --bare " + shellQuote(bareC))
     ghC = path.join(iso, "gh_cmd.sh")
-    file.writeAll(ghC, "#!/usr/bin/env bash\nif [ \"$1\" = \"api\" ]; then echo '{\"login\":\"u\",\"plan\":{\"private_repos\":10}}'; exit 0; fi\nif [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then exit 1; fi\nif [ \"$1\" = \"repo\" ] && [ \"$2\" = \"create\" ]; then for a in \"$@\"; do case \"$a\" in --source=*) s=\"${a#--source=}\";; esac; done; git -C \"$s\" remote add origin " + shellQuote(bareC) + "; git -C \"$s\" push -q -u origin HEAD; exit 0; fi\n")
-    process.exec("chmod +x " + shellQuote(ghC))
+    if isWindows() { ghC = path.join(iso, "gh_cmd.cmd") }
+    writeE2eGhMock(ghC, bareC, "u", "10", "")
     os.setEnv("UPPED_GH_BIN", ghC)
     assertEq(cmdDispatch(["sync", "--repo", "my-kit", "-m", "cmd sync"]), 0)
     assertEq(cmdDispatch(["pull", bareC, "--no-apply"]), 0)
@@ -172,17 +216,22 @@ test "shell argument splitter and command dispatcher cover all subcommands" {
     assertEq(cmdDispatch(["unknown-xyz"]), 1)
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "compiled binary E2E: interactive shell, stdio MCP, and public-tier interactive consent" {
     iso = makeE2eSandbox("bin_e2e")
     bin = resolveUppedBin()
-    envPrefix = "HOME=" + shellQuote(path.join(iso, "home")) + " UPPED_HOME=" + shellQuote(path.join(iso, "upped")) + " "
+    binExec = execBin(bin)
+    os.setEnv("HOME", path.join(iso, "home"))
+    os.setEnv("USERPROFILE", path.join(iso, "home"))
+    os.setEnv("UPPED_HOME", path.join(iso, "upped"))
 
     # 1. Interactive shell piped session E2E
     shellIn = "init\nmem add \"prefer concise prose\" --tag docs\nmem ls\nusage add gemini gemini-flash 2000 1000\nusage\n/ls\nexit\n"
-    shellOut = process.capture("printf " + shellQuote(shellIn) + " | " + envPrefix + shellQuote(bin) + " --no-color")
+    shellInFile = path.join(iso, "shell_in.txt")
+    file.writeAll(shellInFile, shellIn)
+    shellOut = process.capture(binExec + " --no-color < " + shellQuote(shellInFile))
     assertTrue(shellOut.contains("interactive shell"))
     assertTrue(shellOut.contains("initialized kit"))
     assertTrue(shellOut.contains("prefer concise prose"))
@@ -192,13 +241,17 @@ test "compiled binary E2E: interactive shell, stdio MCP, and public-tier interac
     # 2. Stdio MCP E2E (newline-delimited + Content-Length framed)
     mcpReq1 = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n"
     mcpReq2 = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_list\",\"arguments\":{}}}\n"
-    mcpOut = process.capture("printf " + shellQuote(mcpReq1 + mcpReq2) + " | " + envPrefix + shellQuote(bin) + " mcp")
+    mcpFile1 = path.join(iso, "mcp1.jsonl")
+    file.writeAll(mcpFile1, mcpReq1 + mcpReq2)
+    mcpOut = process.capture(binExec + " mcp < " + shellQuote(mcpFile1))
     assertTrue(mcpOut.contains("2024-11-05"))
     assertTrue(mcpOut.contains("hello"))
 
     body3 = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}"
     framed = "Content-Length: " + str(len(body3)) + "\r\n\r\n" + body3
-    mcpOut2 = process.capture("printf " + shellQuote(framed) + " | " + envPrefix + shellQuote(bin) + " mcp")
+    mcpFile2 = path.join(iso, "mcp2.framed")
+    file.writeAll(mcpFile2, framed)
+    mcpOut2 = process.capture(binExec + " mcp < " + shellQuote(mcpFile2))
     assertTrue(mcpOut2.contains("Content-Length:"))
     assertTrue(mcpOut2.contains("\"id\":3"))
 
@@ -206,38 +259,24 @@ test "compiled binary E2E: interactive shell, stdio MCP, and public-tier interac
     bare = path.join(iso, "pub_remote.git")
     process.exec("git init -q --bare " + shellQuote(bare))
     ghMock = path.join(iso, "gh_nopriv.sh")
+    if isWindows() { ghMock = path.join(iso, "gh_nopriv.cmd") }
     ghLog = path.join(iso, "gh_nopriv.log")
-    file.writeAll(ghMock, """#!/usr/bin/env bash
-set -e
-echo "$@" >> """ + shellQuote(ghLog) + """
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then
-  echo '{"login":"demo","plan":{"name":"public-only","private_repos":0}}'
-  exit 0
-fi
-if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
-  exit 1
-fi
-if [ "$1" = "repo" ] && [ "$2" = "create" ]; then
-  src=""
-  for arg in "$@"; do
-    case "$arg" in --source=*) src="${arg#--source=}" ;; esac
-  done
-  git -C "$src" remote add origin """ + shellQuote(bare) + """
-  git -C "$src" push -q -u origin HEAD
-  exit 0
-fi
-""")
-    process.exec("chmod +x " + shellQuote(ghMock))
-    syncEnv = envPrefix + "UPPED_GH_BIN=" + shellQuote(ghMock) + " "
+    writeE2eGhMock(ghMock, bare, "demo", "0", ghLog)
+    os.setEnv("UPPED_GH_BIN", ghMock)
 
-    outNo = process.capture("printf 'n\\n' | " + syncEnv + shellQuote(bin) + " --no-color sync demo-kit")
+    noFile = path.join(iso, "in_no.txt")
+    file.writeAll(noFile, "n\n")
+    outNo = process.capture(binExec + " --no-color sync demo-kit < " + shellQuote(noFile))
     assertTrue(outNo.contains("CAUTION"))
     assertTrue(outNo.contains("cancelled"))
 
-    outYes = process.capture("printf 'y\\n' | " + syncEnv + shellQuote(bin) + " --no-color sync demo-kit")
+    yesFile = path.join(iso, "in_yes.txt")
+    file.writeAll(yesFile, "y\n")
+    outYes = process.capture(binExec + " --no-color sync demo-kit < " + shellQuote(yesFile))
     assertTrue(outYes.contains("CAUTION"))
     assertTrue(outYes.contains("created public repo"))
     assertTrue(file.readAll(ghLog).contains("--public"))
 
-    process.exec("rm -rf " + shellQuote(iso))
+    os.setEnv("UPPED_GH_BIN", "")
+    removeDirTree(iso)
 }

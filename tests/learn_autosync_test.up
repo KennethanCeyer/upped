@@ -5,7 +5,7 @@ import file
 import path
 import json
 import process
-import shellQuote from paths
+import shellQuote, isWindows, nullRedir, errNullRedir, removeDirTree from paths
 import storeInit, storeSetRepo, storeLoadManifest, storeSaveManifest, storeReadSkill from store
 import syncEnsureGitRepo from sync
 import memAdd from memory
@@ -14,26 +14,34 @@ import applyToAgents from apply
 import learnRun, learnSyncNow, learnAutoSyncEnabled, learnSetAutoSync, learnAutoSyncGate from learn
 
 func writeLearnMockGh(scriptPath: str, visFile: str) {
-    body = """#!/usr/bin/env bash
+    if isWindows() {
+        body = "@echo off\r\nif \"%1\"==\"repo\" if \"%2\"==\"view\" (\r\n  type \"" + visFile.replace("/", "\\") + "\" 2>NUL\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n"
+        file.writeAll(scriptPath, body)
+    } else {
+        body = """#!/usr/bin/env bash
 if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
   cat """ + shellQuote(visFile) + """ 2>/dev/null
   exit 0
 fi
 exit 1
 """
-    file.writeAll(scriptPath, body)
-    process.exec("chmod +x " + shellQuote(scriptPath))
+        file.writeAll(scriptPath, body)
+        process.exec("chmod +x " + shellQuote(scriptPath))
+    }
 }
 
 func makeLearnSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_learn_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home/.claude/skills/alpha"))
     file.writeAll(path.join(root, "home/.claude/skills/alpha/SKILL.md"), "---\ndescription: Alpha skill\n---\n# Alpha\nBody\n")
     file.writeAll(path.join(root, "home/.claude.json"), """{"mcpServers":{"fs":{"command":"npx","args":["-y","fs-server"],"env":{"API_TOKEN":"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}}}}""")
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
-    ghMock = path.join(root, "mock_gh.sh")
+    ghName = "mock_gh.sh"
+    if isWindows() { ghName = "mock_gh.cmd" }
+    ghMock = path.join(root, ghName)
     writeLearnMockGh(ghMock, path.join(root, "gh_vis"))
     os.setEnv("UPPED_GH_BIN", ghMock)
     return root
@@ -48,18 +56,18 @@ func attachBareRemote(root: str) -> str {
     process.exec("git init -q --bare " + shellQuote(bare))
     storeInit()
     syncEnsureGitRepo()
-    process.exec("git -C " + shellQuote(path.join(root, "upped")) + " remote add origin " + shellQuote(bare) + " >/dev/null 2>&1")
+    process.exec("git -C " + shellQuote(path.join(root, "upped")) + " remote add origin " + shellQuote(bare) + nullRedir())
     storeSetRepo("testuser/upped-kit", "private")
     return bare
 }
 
 func remoteLog(bare: str) -> str {
-    return process.capture("git --git-dir " + shellQuote(bare) + " log --oneline --all 2>/dev/null").trim()
+    return process.capture("git --git-dir " + shellQuote(bare) + " log --oneline --all" + errNullRedir()).trim()
 }
 
 func cleanupLearnSandbox(root: str) {
     os.setEnv("UPPED_GH_BIN", "")
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
 }
 
 test "learn detects new and changed skills and MCP, auto-syncs to private remote, then no-ops" {

@@ -5,16 +5,17 @@ import file
 import path
 import process
 import term
-import shellQuote, uppedMemoryFile from paths
+import removeDirTree, uppedMemoryFile from paths
 import memAdd, memList, memFind, memRemove, memDeduplicate, memTotalTokens, memExportMarkdown, estimateTokens from memory
 import usageEstimateCost, usageRecord, usageSummarize, formatTokensShort, usageFormatDashboard from usage
 
 func makeMemUsageSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_mu_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     file.mkdirAll(path.join(root, "home/.claude"))
     file.mkdirAll(path.join(root, "home/.gemini"))
     os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
     return root
 }
@@ -60,7 +61,7 @@ test "personal prompt memory CRUD, search, dedup, tokens, and recovery" {
     file.writeAll(uppedMemoryFile(), "not json")
     assertEq(len(memList()), 0)
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "unified token usage recording, multi-agent log ingestion, cost estimation, and dashboard" {
@@ -119,5 +120,5 @@ test "unified token usage recording, multi-agent log ingestion, cost estimation,
     assertEq(sumAll.entries, 4)
 
     term.resetColor()
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }

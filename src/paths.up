@@ -3,9 +3,21 @@
 import os
 import file
 import path
+import process
+
+func isWindows() -> bool {
+    return os.platform() == "windows"
+}
+
+func isAbsPath(p: str) -> bool {
+    if p.startsWith("/") || p.startsWith("\\\\") { return true }
+    if len(p) >= 2 && p.byteAt(1) == 58 { return true }
+    return false
+}
 
 func upHomeDir() -> str {
     h = os.env("HOME")
+    if h == "" { h = os.env("USERPROFILE") }
     if h == "" { h = file.tempDir() }
     return h
 }
@@ -67,6 +79,9 @@ func uppedEnsureDirs() -> bool {
 }
 
 func shellQuote(s: str) -> str {
+    if os.platform() == "windows" {
+        return "\"" + s + "\""
+    }
     sb = StrBuf()
     sb.append("'")
     n = len(s)
@@ -80,6 +95,64 @@ func shellQuote(s: str) -> str {
     }
     sb.append("'")
     return sb.str()
+}
+
+func nullRedir() -> str {
+    if os.platform() == "windows" { return " >NUL 2>&1" }
+    return " >/dev/null 2>&1"
+}
+
+func errNullRedir() -> str {
+    if os.platform() == "windows" { return " 2>NUL" }
+    return " 2>/dev/null"
+}
+
+func execBin(bin: str) -> str {
+    if os.platform() == "windows" {
+        return "call " + shellQuote(bin)
+    }
+    return shellQuote(bin)
+}
+
+func hasCommand(cmd: str) -> bool {
+    c = cmd.trim()
+    if c == "" { return false }
+    if isAbsPath(c) { return file.exists(c) }
+    if os.platform() == "windows" {
+        return file.exists(c) || process.exec("where " + shellQuote(c) + " >NUL 2>&1") == 0
+    }
+    return process.exec("command -v " + shellQuote(c) + " >/dev/null 2>&1") == 0 || file.exists(c)
+}
+
+func removeDirTree(dirPath: str) {
+    if dirPath.trim() == "" { return }
+    if os.platform() == "windows" {
+        if file.isDir(dirPath) {
+            process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
+        } else if file.exists(dirPath) {
+            file.remove(dirPath)
+        }
+    } else {
+        process.exec("rm -rf " + shellQuote(dirPath))
+    }
+}
+
+func copyDirTree(srcDir: str, dstDir: str) -> bool {
+    if !file.isDir(srcDir) { return false }
+    if !file.mkdirAll(dstDir) { return false }
+    entries = file.listDir(srcDir)
+    for i in range(len(entries)) {
+        ent = entries[i]
+        if ent == "." || ent == ".." { continue }
+        sp = path.join(srcDir, ent)
+        dp = path.join(dstDir, ent)
+        if file.isDir(sp) {
+            if !copyDirTree(sp, dp) { return false }
+        } else {
+            if file.writeAll(dp, file.readAll(sp)) < 0 { return false }
+        }
+    }
+    return true
 }
 
 func sanitizeName(raw: str) -> str {

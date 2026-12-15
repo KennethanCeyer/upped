@@ -4,7 +4,7 @@ import os
 import file
 import path
 import process
-import uppedRoot, uppedManifestPath, shellQuote from paths
+import uppedRoot, uppedManifestPath, shellQuote, errNullRedir, execBin, hasCommand, removeDirTree from paths
 import storeLoadManifest, storeSaveManifest, storeMcpSignature from store
 import scannerScanAll from scanner
 import syncPush, syncGhBin, syncGitBin from sync
@@ -53,7 +53,7 @@ func learnSetAutoSync(on: bool) -> bool {
 func learnOriginUrl() -> str {
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return "" }
-    return process.capture(shellQuote(syncGitBin()) + " -C " + shellQuote(root) + " remote get-url origin 2>/dev/null").trim()
+    return process.capture(execBin(syncGitBin()) + " -C " + shellQuote(root) + " remote get-url origin" + errNullRedir()).trim()
 }
 
 # Ask GitHub for the live repository visibility; empty string means unknown (gh missing, offline, or no access)
@@ -61,8 +61,8 @@ func learnRemoteVisibility(repo: str) -> str {
     r = repo.trim()
     if r == "" { return "" }
     gh = syncGhBin()
-    if process.exec("command -v " + shellQuote(gh) + " >/dev/null 2>&1") != 0 && !file.exists(gh) { return "" }
-    return process.capture(shellQuote(gh) + " repo view " + shellQuote(r) + " --json visibility -q .visibility 2>/dev/null").trim().toLower()
+    if !hasCommand(gh) { return "" }
+    return process.capture(execBin(gh) + " repo view " + shellQuote(r) + " --json visibility -q .visibility" + errNullRedir()).trim().toLower()
 }
 
 # Returns "" when auto-push is allowed, otherwise one of: disabled, no-remote, guarded
@@ -98,7 +98,7 @@ func learnPendingFiles() -> List<str> {
     out = List<str>()
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return out }
-    raw = process.capture(shellQuote(syncGitBin()) + " -C " + shellQuote(root) + " status --porcelain 2>/dev/null")
+    raw = process.capture(execBin(syncGitBin()) + " -C " + shellQuote(root) + " status --porcelain" + errNullRedir())
     lines = raw.split("\n")
     for i in range(len(lines)) {
         ln = lines[i].trimEnd()
@@ -139,7 +139,7 @@ func learnDiffManifests(before: Json, after: Json, rep: LearnReport) {
 func learnPreviewScan(rep: LearnReport) -> Json {
     orig = os.env("UPPED_HOME")
     tmp = path.join(file.tempDir(), "upped_learn_preview_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(tmp))
+    removeDirTree(tmp)
     file.mkdirAll(tmp)
     mp = uppedManifestPath()
     if file.exists(mp) {
@@ -149,7 +149,7 @@ func learnPreviewScan(rep: LearnReport) -> Json {
     sc = scannerScanAll("")
     after = storeLoadManifest()
     os.setEnv("UPPED_HOME", orig)
-    process.exec("rm -rf " + shellQuote(tmp))
+    removeDirTree(tmp)
     rep.agentsDetected = sc.agentsDetected
     rep.secretsRedacted = sc.secretsRedacted
     rep.warnings = sc.warnings

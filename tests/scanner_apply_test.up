@@ -5,7 +5,7 @@ import file
 import path
 import json
 import process
-import shellQuote from paths
+import removeDirTree from paths
 import storeInit, storeSkillNames, storeMcpNames, storeLoadManifest from store
 import scannerAllAgents, scannerFindAgent, scannerDetectAgents, scannerScanAll from scanner
 import applyToAgents, mergeManagedBlock, renderMemoryMarkdown from apply
@@ -13,10 +13,11 @@ import memAdd from memory
 
 func setupMultiAgentSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_sa_" + tag + "_" + str(os.pid()))
-    process.exec("rm -rf " + shellQuote(root))
+    removeDirTree(root)
     home = path.join(root, "home")
     file.mkdirAll(home)
     os.setEnv("HOME", home)
+    os.setEnv("USERPROFILE", home)
     os.setEnv("UPPED_HOME", path.join(root, "upped"))
 
     # Gemini setup: 1 dir skill + 1 .md skill + MCP config with secret + manual GEMINI.md
@@ -78,7 +79,7 @@ test "scanner discovers multi-agent setups, redacts secrets, and handles corrupt
     assertEq(len(rep2.agentsDetected), 1)
     assertEq(rep2.agentsDetected[0], "claude")
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
 
 test "apply propagates skills, merges MCP safely, and manages memory block idempotently" {
@@ -125,5 +126,5 @@ test "apply propagates skills, merges MCP safely, and manages memory block idemp
     assertEq(mergeManagedBlock("", "<!-- upped:start -->\nhi\n<!-- upped:end -->"), "<!-- upped:start -->\nhi\n<!-- upped:end -->\n")
     assertTrue(renderMemoryMarkdown().contains("workflow"))
 
-    process.exec("rm -rf " + shellQuote(iso))
+    removeDirTree(iso)
 }
