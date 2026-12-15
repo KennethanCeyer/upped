@@ -83,7 +83,7 @@ upped plug copilot
 upped plug opencode
 ```
 
-To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twenty-two MCP tools exposed to agents.
+To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twenty-five MCP tools exposed to agents.
 
 ### 3. Manual Installation and Direct Control
 
@@ -154,6 +154,19 @@ upped rollback v1.0.0
 
 Keeping tagged snapshots lets you test new skills or MCP servers without risking your daily setup.
 
+### Learn Auto-Sync
+
+When you teach an agent something new, such as a `/learn` rule, a new or edited `SKILL.md`, or a new memory entry, `upped learn` picks it up with one lookup and syncs it automatically.
+
+```bash
+upped learn --dry-run
+upped learn
+```
+
+The first command previews what would be added or updated without writing anything. The second command imports the changes and, if anything changed, commits and pushes them through the normal sync audit. Agents attached with `upped plug` call the `upped_learn` MCP tool once after each lesson, so you usually do not need to run it yourself.
+
+Auto-sync only pushes to an existing **private** kit repository. If the repository is public or its visibility is unknown, `upped learn` keeps the changes local and asks you to run the 2-stage public publish guard (`upped audit --public` plus explicit confirmation) before `upped sync`. With auto-sync on, `upped mem add` also pushes new memory to the private repository right after saving. To turn this off, run `upped learn --auto off`, and run `upped learn --auto on` to turn it back on.
+
 ## Pulling Public Community Extensions
 
 When someone publishes a public `upped` extension repository on GitHub, install it in one line using the repository slug.
@@ -218,7 +231,7 @@ upped comm peers
 upped comm doctor
 ```
 
-When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server exposes twenty-four tools in total, including eleven built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_status`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). Same-machine sessions automatically upgrade to owner-only (`0600`) Unix Domain Socket IPC with epoll wakeup. To keep every agent's reasoning quality intact without transcript pollution, sessions publish compact out-of-band worktree, branch, 1-line plan, and touched-file presence via `upped_comm_status` and check `checkPath` for edit conflicts before touching shared files.
+When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server exposes twenty-five tools in total, including eleven built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_status`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). Same-machine sessions automatically upgrade to owner-only (`0600`) Unix Domain Socket IPC with epoll wakeup. To keep every agent's reasoning quality intact without transcript pollution, sessions publish compact out-of-band worktree, branch, 1-line plan, and touched-file presence via `upped_comm_status` and check `checkPath` for edit conflicts before touching shared files.
 
 ## Managing Prompt Memory and Token Usage
 

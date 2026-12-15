@@ -1,0 +1,276 @@
+# Learn auto-sync: one lookup across agents for new/changed skills, MCP, and memory, then private-only commit + push
+
+import os
+import file
+import path
+import process
+import uppedRoot, uppedManifestPath, shellQuote from paths
+import storeLoadManifest, storeSaveManifest, storeMcpSignature from store
+import scannerScanAll from scanner
+import syncPush, syncGhBin, syncGitBin from sync
+
+class LearnReport {
+    agentsDetected: list<str>
+    added: list<str>
+    updated: list<str>
+    pending: list<str>
+    warnings: list<str>
+    secretsRedacted: int
+    changed: bool
+    dryRun: bool
+    synced: bool
+    status: str
+    message: str
+
+    func init() {
+        this.agentsDetected = list<str>()
+        this.added = list<str>()
+        this.updated = list<str>()
+        this.pending = list<str>()
+        this.warnings = list<str>()
+        this.secretsRedacted = 0
+        this.changed = false
+        this.dryRun = false
+        this.synced = false
+        this.status = ""
+        this.message = ""
+    }
+}
+
+func learnAutoSyncEnabled() -> bool {
+    doc = storeLoadManifest()
+    if doc.has("autoSync") { return doc.get("autoSync").asBool() }
+    # Default on: pushes still require an existing private remote
+    return true
+}
+
+func learnSetAutoSync(on: bool) -> bool {
+    doc = storeLoadManifest()
+    doc.setBool("autoSync", on)
+    return storeSaveManifest(doc)
+}
+
+func learnOriginUrl() -> str {
+    root = uppedRoot()
+    if !file.isDir(path.join(root, ".git")) { return "" }
+    return process.capture(shellQuote(syncGitBin()) + " -C " + shellQuote(root) + " remote get-url origin 2>/dev/null").trim()
+}
+
+# Ask GitHub for the live repository visibility; empty string means unknown (gh missing, offline, or no access)
+func learnRemoteVisibility(repo: str) -> str {
+    r = repo.trim()
+    if r == "" { return "" }
+    gh = syncGhBin()
+    if process.exec("command -v " + shellQuote(gh) + " >/dev/null 2>&1") != 0 && !file.exists(gh) { return "" }
+    return process.capture(shellQuote(gh) + " repo view " + shellQuote(r) + " --json visibility -q .visibility 2>/dev/null").trim().toLower()
+}
+
+# Returns "" when auto-push is allowed, otherwise one of: disabled, no-remote, guarded
+func learnAutoSyncGate() -> str {
+    doc = storeLoadManifest()
+    if doc.has("autoSync") && !doc.get("autoSync").asBool() { return "disabled" }
+    if learnOriginUrl() == "" { return "no-remote" }
+    vis = ""
+    if doc.has("visibility") { vis = doc.get("visibility").asStr().trim().toLower() }
+    if vis != "private" { return "guarded" }
+    repo = ""
+    if doc.has("repo") { repo = doc.get("repo").asStr() }
+    live = learnRemoteVisibility(repo)
+    if live != "" && live != "private" { return "guarded" }
+    return ""
+}
+
+func learnGateMessage(gate: str) -> str {
+    if gate == "disabled" { return "auto-sync is off (turn it on with `upped learn --auto on`)" }
+    if gate == "no-remote" { return "no GitHub remote yet; run `upped sync` once to create your private kit repository" }
+    if gate == "guarded" {
+        doc = storeLoadManifest()
+        vis = "unknown"
+        if doc.has("visibility") && doc.get("visibility").asStr().trim() != "" { vis = doc.get("visibility").asStr().trim() }
+        return "kit repository is not verified private (visibility: " + vis + "); auto-sync never pushes publicly. " +
+            "Run the 2-stage public publish guard (`upped audit --public`, LLM review, explicit user confirmation), then `upped sync` manually"
+    }
+    return ""
+}
+
+# Uncommitted files inside the store git repository (memory edits, imported skills, MCP changes)
+func learnPendingFiles() -> list<str> {
+    out = list<str>()
+    root = uppedRoot()
+    if !file.isDir(path.join(root, ".git")) { return out }
+    raw = process.capture(shellQuote(syncGitBin()) + " -C " + shellQuote(root) + " status --porcelain 2>/dev/null")
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trimEnd()
+        if len(ln) <= 3 { continue }
+        out.push(ln.readN(3, len(ln) - 3).toStr().trim())
+    }
+    return out
+}
+
+func learnDiffManifests(before: Json, after: Json, rep: LearnReport) {
+    bSk = before.get("skills")
+    aSk = after.get("skills")
+    sks = aSk.keys()
+    sks.sort()
+    for i in range(len(sks)) {
+        k = sks[i]
+        if !bSk.has(k) {
+            rep.added.push("skill:" + k)
+        } else if bSk.get(k).get("hash").asStr() != aSk.get(k).get("hash").asStr() {
+            rep.updated.push("skill:" + k)
+        }
+    }
+    bMc = before.get("mcp")
+    aMc = after.get("mcp")
+    mks = aMc.keys()
+    mks.sort()
+    for i in range(len(mks)) {
+        k = mks[i]
+        if !bMc.has(k) {
+            rep.added.push("mcp:" + k)
+        } else if storeMcpSignature(bMc.get(k)) != storeMcpSignature(aMc.get(k)) {
+            rep.updated.push("mcp:" + k)
+        }
+    }
+}
+
+# Run the real scanner against a throwaway copy of the manifest so dry-run never touches the store
+func learnPreviewScan(rep: LearnReport) -> Json {
+    orig = os.env("UPPED_HOME")
+    tmp = path.join(file.tempDir(), "upped_learn_preview_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(tmp))
+    file.mkdirAll(tmp)
+    mp = uppedManifestPath()
+    if file.exists(mp) {
+        file.writeAll(path.join(tmp, "upped.json"), file.readAll(mp))
+    }
+    os.setEnv("UPPED_HOME", tmp)
+    sc = scannerScanAll("")
+    after = storeLoadManifest()
+    os.setEnv("UPPED_HOME", orig)
+    process.exec("rm -rf " + shellQuote(tmp))
+    rep.agentsDetected = sc.agentsDetected
+    rep.secretsRedacted = sc.secretsRedacted
+    rep.warnings = sc.warnings
+    return after
+}
+
+func learnSummary(rep: LearnReport) -> str {
+    parts = list<str>()
+    for i in range(len(rep.added)) { parts.push("+" + rep.added[i]) }
+    for i in range(len(rep.updated)) { parts.push("~" + rep.updated[i]) }
+    if len(parts) == 0 {
+        for i in range(len(rep.pending)) { parts.push(rep.pending[i]) }
+    }
+    if len(parts) > 4 {
+        extra = len(parts) - 4
+        head = list<str>()
+        for i in range(4) { head.push(parts[i]) }
+        return head.join(", ") + ", +" + str(extra) + " more"
+    }
+    return parts.join(", ")
+}
+
+func learnPushChanges(rep: LearnReport, gate: str, commitMsg: str) {
+    if gate != "" {
+        rep.status = gate
+        rep.message = learnGateMessage(gate)
+        return
+    }
+    sr = syncPush("", false, false, commitMsg)
+    if sr.ok {
+        rep.synced = true
+        rep.status = "synced"
+        rep.message = "auto-synced to " + sr.repo
+        return
+    }
+    rep.status = "failed"
+    if sr.message.startsWith("blocked sync") { rep.status = "blocked" }
+    rep.message = sr.message
+}
+
+# One lookup across detected agents, report what changed, then auto-sync to a private remote when allowed
+func learnRun(dryRun: bool, noSync: bool) -> LearnReport {
+    rep = LearnReport()
+    rep.dryRun = dryRun
+    before = storeLoadManifest()
+    after = before
+    if dryRun {
+        after = learnPreviewScan(rep)
+    } else {
+        sc = scannerScanAll("")
+        rep.agentsDetected = sc.agentsDetected
+        rep.secretsRedacted = sc.secretsRedacted
+        rep.warnings = sc.warnings
+        after = storeLoadManifest()
+    }
+    learnDiffManifests(before, after, rep)
+    rep.pending = learnPendingFiles()
+    rep.changed = len(rep.added) + len(rep.updated) + len(rep.pending) > 0
+    if !rep.changed {
+        rep.status = "noop"
+        rep.message = "nothing new to learn; store is already up to date"
+        return rep
+    }
+    gate = learnAutoSyncGate()
+    if dryRun {
+        rep.status = "dry-run"
+        if gate == "" { rep.message = "would auto-sync to private remote " + learnOriginUrl() }
+        else { rep.message = "would not auto-sync: " + learnGateMessage(gate) }
+        return rep
+    }
+    if noSync {
+        rep.status = "skipped"
+        rep.message = "auto-sync skipped (--no-sync); run `upped sync` when ready"
+        return rep
+    }
+    learnPushChanges(rep, gate, "upped: learn auto-sync (" + learnSummary(rep) + ")")
+    return rep
+}
+
+# Sync-only path after a store-mutating save (memory) without re-scanning agents
+func learnSyncNow(reason: str) -> LearnReport {
+    rep = LearnReport()
+    gate = learnAutoSyncGate()
+    if gate == "disabled" || gate == "no-remote" {
+        rep.status = gate
+        rep.message = learnGateMessage(gate)
+        return rep
+    }
+    rep.pending = learnPendingFiles()
+    rep.changed = len(rep.pending) > 0
+    if !rep.changed {
+        rep.status = "noop"
+        rep.message = "nothing to sync"
+        return rep
+    }
+    learnPushChanges(rep, gate, "upped: learn auto-sync (" + reason + ")")
+    return rep
+}
+
+# Short note for memory saves; empty when auto-sync is quietly inactive (off or local-only store)
+func learnSyncNote(rep: LearnReport) -> str {
+    if rep.status == "synced" { return rep.message }
+    if rep.status == "guarded" || rep.status == "blocked" || rep.status == "failed" {
+        return "auto-sync not pushed: " + rep.message
+    }
+    return ""
+}
+
+func learnFormat(rep: LearnReport) -> str {
+    sb = StrBuf()
+    head = "Learn lookup"
+    if rep.dryRun { head = "Learn lookup (dry-run)" }
+    sb.append(head + ": " + str(len(rep.agentsDetected)) + " agent(s), " + str(len(rep.added)) + " added, " +
+        str(len(rep.updated)) + " updated, " + str(len(rep.pending)) + " pending file(s)\n")
+    for i in range(len(rep.added)) { sb.append("  + " + rep.added[i] + "\n") }
+    for i in range(len(rep.updated)) { sb.append("  ~ " + rep.updated[i] + "\n") }
+    for i in range(len(rep.pending)) { sb.append("  * " + rep.pending[i] + "\n") }
+    if rep.secretsRedacted > 0 {
+        sb.append("Redacted " + str(rep.secretsRedacted) + " secret value(s) into ${VAR} placeholders.\n")
+    }
+    for i in range(len(rep.warnings)) { sb.append("Warning: " + rep.warnings[i] + "\n") }
+    sb.append("Auto-sync [" + rep.status + "]: " + rep.message + "\n")
+    return sb.str()
+}

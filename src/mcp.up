@@ -15,6 +15,7 @@ import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import routeLoadConfig, routeFormatTable, routeExecute from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
+import learnRun, learnFormat, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 
 func mcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
     t = json.object()
@@ -45,6 +46,12 @@ func mcpBuildToolsList() -> Json {
     tools.push(mcpMakeTool("upped_scan", "Scan local AI agents and generalize skills and MCP servers into ~/.upped", pScan, list<str>()))
 
     tools.push(mcpMakeTool("upped_list", "List tracked skills, MCP servers, packs, memory count, and detected agents", json.object(), list<str>()))
+
+    pLearn = json.object()
+    pLearn.set("dryRun", mcpProp("boolean", "Preview new or changed skills, MCP entries, and pending memory without writing or pushing"))
+    pLearn.set("noSync", mcpProp("boolean", "Import changes locally but skip the automatic private push"))
+    pLearn.set("autoSync", mcpProp("boolean", "Persist the learn auto-sync toggle (true = on, false = off) and return without scanning"))
+    tools.push(mcpMakeTool("upped_learn", "Call once after adding or editing an MCP server, writing a SKILL.md, saving memory, or running /learn: one lookup across agents, report changes, and auto-sync to the PRIVATE kit repo (never public)", pLearn, list<str>()))
 
     pApply = json.object()
     pApply.set("agent", mcpProp("string", "Target agent id or all"))
@@ -126,7 +133,24 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         if args.has("agent") { ag = args.get("agent").asStr() }
         rep = scannerScanAll(ag)
         out = "Scanned " + str(len(rep.agentsDetected)) + " agent(s): " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s), " + str(rep.secretsRedacted) + " secret(s) redacted."
+        note = learnSyncNote(learnSyncNow("scan"))
+        if note != "" { out = out + "\n" + note }
         return mcpToolTextResult(out, false)
+    }
+    if name == "upped_learn" {
+        if args.has("autoSync") {
+            on = args.get("autoSync").asBool()
+            if !learnSetAutoSync(on) { return mcpToolTextResult("failed to update auto-sync setting", true) }
+            st = "off"
+            if learnAutoSyncEnabled() { st = "on" }
+            return mcpToolTextResult("learn auto-sync turned " + st, false)
+        }
+        dry = false
+        noSync = false
+        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
+        if args.has("noSync") { noSync = args.get("noSync").asBool() }
+        rep = learnRun(dry, noSync)
+        return mcpToolTextResult(learnFormat(rep).trim(), rep.status == "blocked" || rep.status == "failed")
     }
     if name == "upped_list" {
         skills = storeSkillNames()
@@ -224,6 +248,8 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         if args.has("tag") { tag = args.get("tag").asStr() }
         id = memAdd(txt, tag)
         if id == "" { return mcpToolTextResult("memory text is required", true) }
+        note = learnSyncNote(learnSyncNow("memory " + id))
+        if note != "" { return mcpToolTextResult("saved memory " + id + "\n" + note, false) }
         return mcpToolTextResult("saved memory " + id, false)
     }
     if name == "upped_memory_search" {

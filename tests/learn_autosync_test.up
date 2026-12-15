@@ -1,0 +1,243 @@
+# Tests for learn auto-sync: change detection, idempotent no-op, private-only push guard, toggle, and memory hook
+
+import os
+import file
+import path
+import json
+import process
+import shellQuote from paths
+import storeInit, storeSetRepo, storeLoadManifest, storeSaveManifest, storeReadSkill from store
+import syncEnsureGitRepo from sync
+import memAdd from memory
+import mcpHandleRequest from mcp
+import applyToAgents from apply
+import learnRun, learnSyncNow, learnAutoSyncEnabled, learnSetAutoSync, learnAutoSyncGate from learn
+
+func writeLearnMockGh(scriptPath: str, visFile: str) {
+    body = """#!/usr/bin/env bash
+if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
+  cat """ + shellQuote(visFile) + """ 2>/dev/null
+  exit 0
+fi
+exit 1
+"""
+    file.writeAll(scriptPath, body)
+    process.exec("chmod +x " + shellQuote(scriptPath))
+}
+
+func makeLearnSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_learn_" + tag + "_" + str(os.pid()))
+    process.exec("rm -rf " + shellQuote(root))
+    file.mkdirAll(path.join(root, "home/.claude/skills/alpha"))
+    file.writeAll(path.join(root, "home/.claude/skills/alpha/SKILL.md"), "---\ndescription: Alpha skill\n---\n# Alpha\nBody\n")
+    file.writeAll(path.join(root, "home/.claude.json"), """{"mcpServers":{"fs":{"command":"npx","args":["-y","fs-server"],"env":{"API_TOKEN":"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}}}}""")
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    ghMock = path.join(root, "mock_gh.sh")
+    writeLearnMockGh(ghMock, path.join(root, "gh_vis"))
+    os.setEnv("UPPED_GH_BIN", ghMock)
+    return root
+}
+
+func setRemoteVisibility(root: str, vis: str) {
+    file.writeAll(path.join(root, "gh_vis"), vis + "\n")
+}
+
+func attachBareRemote(root: str) -> str {
+    bare = path.join(root, "remote.git")
+    process.exec("git init -q --bare " + shellQuote(bare))
+    storeInit()
+    syncEnsureGitRepo()
+    process.exec("git -C " + shellQuote(path.join(root, "upped")) + " remote add origin " + shellQuote(bare) + " >/dev/null 2>&1")
+    storeSetRepo("testuser/upped-kit", "private")
+    return bare
+}
+
+func remoteLog(bare: str) -> str {
+    return process.capture("git --git-dir " + shellQuote(bare) + " log --oneline --all 2>/dev/null").trim()
+}
+
+func cleanupLearnSandbox(root: str) {
+    os.setEnv("UPPED_GH_BIN", "")
+    process.exec("rm -rf " + shellQuote(root))
+}
+
+test "learn detects new and changed skills and MCP, auto-syncs to private remote, then no-ops" {
+    iso = makeLearnSandbox("detect")
+    bare = attachBareRemote(iso)
+    setRemoteVisibility(iso, "PRIVATE")
+    assertTrue(learnAutoSyncEnabled())
+    assertEq(learnAutoSyncGate(), "")
+
+    r1 = learnRun(false, false)
+    assertTrue(r1.changed)
+    assertTrue(r1.added.contains("skill:alpha"))
+    assertTrue(r1.added.contains("mcp:fs"))
+    assertTrue(r1.secretsRedacted > 0)
+    assertEq(r1.status, "synced")
+    assertTrue(r1.synced)
+    assertTrue(remoteLog(bare).contains("learn auto-sync"))
+
+    # Second lookup with no source changes is an idempotent no-op (no MCP timestamp churn)
+    r2 = learnRun(false, false)
+    assertFalse(r2.changed)
+    assertEq(len(r2.added), 0)
+    assertEq(len(r2.updated), 0)
+    assertEq(len(r2.pending), 0)
+    assertEq(r2.status, "noop")
+    commitsBefore = len(remoteLog(bare).split("\n"))
+
+    # Dry-run reports the edited skill but never writes the store or pushes
+    file.writeAll(path.join(iso, "home/.claude/skills/alpha/SKILL.md"), "---\ndescription: Alpha skill v2\n---\n# Alpha\nNew rule\n")
+    r3 = learnRun(true, false)
+    assertTrue(r3.dryRun)
+    assertEq(r3.status, "dry-run")
+    assertTrue(r3.updated.contains("skill:alpha"))
+    assertTrue(r3.message.contains("would auto-sync"))
+    assertFalse(storeReadSkill("alpha").contains("New rule"))
+    assertEq(len(remoteLog(bare).split("\n")), commitsBefore)
+    assertEq(os.env("UPPED_HOME"), path.join(iso, "upped"))
+
+    # Real run imports and pushes the updated skill plus a changed MCP entry
+    file.writeAll(path.join(iso, "home/.claude.json"), """{"mcpServers":{"fs":{"command":"npx","args":["-y","fs-server","--ro"]}}}""")
+    r4 = learnRun(false, false)
+    assertTrue(r4.updated.contains("skill:alpha"))
+    assertTrue(r4.updated.contains("mcp:fs"))
+    assertEq(r4.status, "synced")
+    assertTrue(storeReadSkill("alpha").contains("New rule"))
+    assertTrue(len(remoteLog(bare).split("\n")) > commitsBefore)
+
+    cleanupLearnSandbox(iso)
+}
+
+test "learn never auto-pushes when kit visibility is public, unknown, or remote reports public" {
+    iso = makeLearnSandbox("guard")
+    bare = attachBareRemote(iso)
+
+    # Manifest says public
+    storeSetRepo("testuser/upped-kit", "public")
+    setRemoteVisibility(iso, "PUBLIC")
+    r1 = learnRun(false, false)
+    assertTrue(r1.changed)
+    assertEq(r1.status, "guarded")
+    assertFalse(r1.synced)
+    assertTrue(r1.message.contains("audit --public"))
+    assertEq(remoteLog(bare), "")
+
+    # Manifest claims private but GitHub reports the live repository as public
+    storeSetRepo("testuser/upped-kit", "private")
+    assertEq(learnAutoSyncGate(), "guarded")
+    memAdd("Prefer small commits", "workflow")
+    r2 = learnSyncNow("memory m1")
+    assertEq(r2.status, "guarded")
+    assertEq(remoteLog(bare), "")
+
+    # Unknown visibility is treated as not private
+    setRemoteVisibility(iso, "")
+    doc = storeLoadManifest()
+    doc.setStr("visibility", "")
+    storeSaveManifest(doc)
+    assertEq(learnAutoSyncGate(), "guarded")
+    assertEq(remoteLog(bare), "")
+
+    # Private again, but a raw secret in a skill is still blocked by the existing audit gate
+    storeSetRepo("testuser/upped-kit", "private")
+    setRemoteVisibility(iso, "PRIVATE")
+    file.mkdirAll(path.join(iso, "home/.claude/skills/leaky"))
+    file.writeAll(path.join(iso, "home/.claude/skills/leaky/SKILL.md"), "# Leaky\ntoken = ghp_1234567890abcdef\n")
+    r3 = learnRun(false, false)
+    assertEq(r3.status, "blocked")
+    assertFalse(r3.synced)
+    assertEq(remoteLog(bare), "")
+
+    cleanupLearnSandbox(iso)
+}
+
+test "auto-sync toggle off and noSync keep learned changes local; memory save auto-syncs when on" {
+    iso = makeLearnSandbox("toggle")
+    bare = attachBareRemote(iso)
+    setRemoteVisibility(iso, "PRIVATE")
+
+    assertTrue(learnSetAutoSync(false))
+    assertFalse(learnAutoSyncEnabled())
+    assertFalse(storeLoadManifest().get("autoSync").asBool())
+    r1 = learnRun(false, false)
+    assertTrue(r1.changed)
+    assertEq(r1.status, "disabled")
+    assertEq(remoteLog(bare), "")
+    r1m = learnSyncNow("memory m0")
+    assertEq(r1m.status, "disabled")
+
+    assertTrue(learnSetAutoSync(true))
+    file.mkdirAll(path.join(iso, "home/.claude/skills/beta"))
+    file.writeAll(path.join(iso, "home/.claude/skills/beta/SKILL.md"), "# Beta\n")
+    r2 = learnRun(false, true)
+    assertTrue(r2.added.contains("skill:beta"))
+    assertEq(r2.status, "skipped")
+    assertEq(remoteLog(bare), "")
+
+    # Memory save through MCP triggers the sync-only path and pushes pending store changes
+    rSave = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"upped_memory_save","arguments":{"text":"Always run lint before commit","tag":"workflow"}}}"""))
+    txt = rSave.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(txt.contains("saved memory m1"))
+    assertTrue(txt.contains("auto-synced"))
+    assertTrue(remoteLog(bare).contains("memory m1"))
+
+    cleanupLearnSandbox(iso)
+}
+
+test "learn without a remote stays local and upped_learn MCP tool reports dry-run and toggle" {
+    iso = makeLearnSandbox("noremote")
+    storeInit()
+
+    rTools = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""))
+    tools = rTools.get("result").get("tools")
+    found = false
+    for i in range(tools.len()) {
+        if tools.at(i).get("name").asStr() == "upped_learn" { found = true }
+    }
+    assertTrue(found)
+
+    rDry = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"upped_learn","arguments":{"dryRun":true}}}"""))
+    dTxt = rDry.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(dTxt.contains("Learn lookup (dry-run)"))
+    assertTrue(dTxt.contains("+ skill:alpha"))
+    assertTrue(dTxt.contains("no GitHub remote"))
+    assertEq(storeReadSkill("alpha"), "")
+
+    r1 = learnRun(false, false)
+    assertTrue(r1.added.contains("skill:alpha"))
+    assertEq(r1.status, "no-remote")
+    assertFalse(r1.synced)
+
+    rOff = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upped_learn","arguments":{"autoSync":false}}}"""))
+    assertTrue(rOff.get("result").get("content").at(0).get("text").asStr().contains("turned off"))
+    assertFalse(learnAutoSyncEnabled())
+
+    cleanupLearnSandbox(iso)
+}
+
+test "upped_scan auto-syncs codex config.toml and apply preserves HTTP MCP url and headers" {
+    iso = makeLearnSandbox("mcp_http_codex")
+    bare = attachBareRemote(iso)
+    setRemoteVisibility(iso, "PRIVATE")
+
+    file.mkdirAll(path.join(iso, "home/.codex"))
+    file.writeAll(path.join(iso, "home/.codex/config.toml"), "[mcp_servers.remote_api]\nurl = \"https://mcp.example.com/mcp\"\n\n[mcp_servers.remote_api.http_headers]\nAuthorization = \"Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789\"\n")
+
+    rScan = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"upped_scan","arguments":{}}}"""))
+    sTxt = rScan.get("result").get("content").at(0).get("text").asStr()
+    assertTrue(sTxt.contains("auto-synced"))
+    assertTrue(remoteLog(bare).contains("scan"))
+
+    # Apply to gemini and verify HTTP MCP preserves url + redacted headers rather than writing command
+    file.mkdirAll(path.join(iso, "home/.gemini/config"))
+    applyToAgents("gemini", false)
+    applied = json.parse(file.readAll(path.join(iso, "home/.gemini/config/mcp_config.json")))
+    srv = applied.get("mcpServers").get("remote_api")
+    assertEq(srv.get("url").asStr(), "https://mcp.example.com/mcp")
+    assertFalse(srv.has("command"))
+    assertTrue(srv.has("headers"))
+
+    cleanupLearnSandbox(iso)
+}

@@ -11,12 +11,16 @@ Use these commands to collect local agent setups, inspect your canonical store, 
 | `upped` / `upped shell` | Launch the interactive shell |
 | `upped init` | Initialize `~/.upped` and scan local agents |
 | `upped scan [agent]` | Discover and generalize skills and MCP entries |
+| `upped learn [--dry-run] [--no-sync]` | One lookup for new or changed skills, MCP entries, and memory, then auto-sync to your private kit repository |
+| `upped learn --auto [on\|off]` | Show or persist the learn auto-sync toggle (`autoSync` in `upped.json`) |
 | `upped ls` | Show tracked skills, MCP servers, packs, memory, and agents |
 | `upped apply [agent] [--dry-run]` | Apply tracked skills, MCP configs, and memory to local agents |
 | `upped sync [--public] [--accept-public] [--repo name] [-m msg]` | Sync `~/.upped` to GitHub |
 | `upped pull [owner/repo] [--no-apply]` | Pull your kit from GitHub and apply it locally |
 
 When `upped sync` creates a new repository, it checks whether the authenticated GitHub account can create private repositories. Private is the default when supported. If private repositories are unavailable on the account, `upped` shows a public-repository caution and requires explicit confirmation, or `--accept-public` in non-interactive runs.
+
+`upped learn` runs the same scan as `upped scan`, reports only what was added or updated (plus pending store files such as new memory), and then commits and pushes through the normal `upped sync` audit path. Auto-sync pushes only when the store already has a GitHub remote and its visibility is `private` (also verified with `gh repo view` when available). Public or unknown visibility is never pushed automatically; run `upped audit --public`, complete the 2-stage review with explicit confirmation, and then `upped sync`. With auto-sync on, `upped mem add` uses the same private-only path after saving.
 
 ## Versioning and Community Extensions
 
@@ -70,7 +74,7 @@ Attach `upped` to AI agents and keep prompt memory, token spend, and configurati
 | --- | --- |
 | `upped plug [agent]` | Attach the `upped` skill and local MCP server in one line |
 | `upped unplug [agent]` | Detach `upped` from local agents |
-| `upped mem add <text> [--tag tag]` | Save a personal prompt memory entry |
+| `upped mem add <text> [--tag tag]` | Save a personal prompt memory entry (auto-syncs to a private remote when learn auto-sync is on) |
 | `upped mem ls` | List stored memory entries |
 | `upped mem find <query>` | Search memory entries by text or tag |
 | `upped mem rm <id>` | Delete a memory entry by id |

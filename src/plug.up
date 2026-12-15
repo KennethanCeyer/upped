@@ -37,6 +37,7 @@ Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, 
 ## Commands & Tools
 
 - Scan local agents: `upped_scan` (`upped scan`)
+- Learn auto-sync: `upped_learn` (`upped learn [--dry-run]`) — call once after the user teaches a new rule or skill
 - List tracked bundle: `upped_list` (`upped ls`)
 - 2-stage secret & privacy audit: `upped_audit` (`upped audit [--public] [--fix]`)
 - Sync to GitHub: `upped_sync` (`upped sync`) — private by default; enforces 2-stage audit + LLM review before public publish
@@ -46,6 +47,10 @@ Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, 
 - Token usage, health, optimization: `upped_usage`, `upped_doctor`, `upped_tune`
 - Priority and quota-based model routing: `upped_route`, `upped_run` (`upped route`, `upped run "<prompt>" --auto|--sandbox|--yolo`)
 - Built-in agent & peer communication (upcom): `upped_comm_host` (pass `local=true` for zero-port same-machine Unix IPC), `upped_comm_join` (auto-upgrades to zero-cost local IPC on same machine; omit `code` to join active local session), `upped_comm_status` (context-safe out-of-band worktree/branch/task/plan/files presence and conflict check with zero transcript pollution), `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, `upped_comm_leave` (`upped comm host [--local]|join|send|file|clip|peers|inbox|code|doctor`)
+
+## Learn & MCP Auto-Sync
+
+Whenever the user teaches something to persist (`/learn`, a new or edited `SKILL.md`, a correction, a rule to remember) OR whenever a local/remote MCP server is added or updated in any agent configuration, finish writing the skill/memory/MCP config first, then call `upped_learn` (or `upped_scan`) exactly once. It performs one lookup across detected agents, redacts raw secrets into `${VAR}` placeholders, reports added/updated/pending items, and auto-pushes only to an existing PRIVATE kit repo after the Stage 1 audit passes. If it reports `guarded` (public or unknown visibility), never force a public push: tell the user and use the 2-stage guard below only on explicit request. If `blocked`, offer Autofix or Cancel. If `no-remote`, suggest `upped sync` once.
 
 ## Mandatory Public Publish Safety Protocol (2-Stage Guard)
 

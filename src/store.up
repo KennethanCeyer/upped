@@ -125,6 +125,22 @@ func storeReadSkill(rawName: str) -> str {
     return file.readAll(sp)
 }
 
+func storeJsonField(entry: Json, key: str) -> str {
+    if !entry.has(key) { return "" }
+    return entry.get(key).stringify()
+}
+
+# Stable fingerprint of an MCP entry, excluding volatile fields (updatedAt) and headers
+func storeMcpCoreSignature(entry: Json) -> str {
+    return storeJsonField(entry, "source") + "|" + storeJsonField(entry, "command") + "|" +
+        storeJsonField(entry, "args") + "|" + storeJsonField(entry, "env") + "|" + storeJsonField(entry, "lazy")
+}
+
+# Full fingerprint of an MCP entry including headers, used for learn change detection
+func storeMcpSignature(entry: Json) -> str {
+    return storeMcpCoreSignature(entry) + "|" + storeJsonField(entry, "headers")
+}
+
 func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys: list<str>, envVals: list<str>, lazy: bool) -> int {
     storeInit()
     name = sanitizeName(rawName)
@@ -150,13 +166,22 @@ func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys:
     }
     entry.set("env", envJ)
     entry.setBool("lazy", lazy)
-    entry.setInt("updatedAt", time.nowSec())
+
+    # Keep the prior timestamp when nothing changed so re-scans stay idempotent in git
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    stamp = time.nowSec()
+    if mcps.has(name) {
+        prev = mcps.get(name)
+        if prev.has("updatedAt") && storeMcpCoreSignature(prev) == storeMcpCoreSignature(entry) {
+            stamp = prev.get("updatedAt").asInt()
+        }
+    }
+    entry.setInt("updatedAt", stamp)
 
     mp = path.join(uppedMcpDir(), name + ".json")
     file.writeAll(mp, entry.stringify() + "\n")
 
-    doc = storeLoadManifest()
-    mcps = doc.get("mcp")
     mcps.set(name, entry)
     doc.set("mcp", mcps)
     storeSaveManifest(doc)

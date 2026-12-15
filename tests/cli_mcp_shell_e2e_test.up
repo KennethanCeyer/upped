@@ -46,9 +46,9 @@ test "mcpHandleRequest covers JSON-RPC 2.0 protocol and all 10 upped tools" {
     rUnk = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":2,"method":"nope"}"""))
     assertEq(rUnk.get("error").get("code").asInt(), -32601)
 
-    # tools/list returns all 24 tools (13 core incl. upped_audit + 11 built-in upcom comm tools incl. upped_comm_status)
+    # tools/list returns all 25 tools (14 core incl. upped_audit and upped_learn + 11 built-in upcom comm tools incl. upped_comm_status)
     rTools = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}"""))
-    assertEq(rTools.get("result").get("tools").len(), 24)
+    assertEq(rTools.get("result").get("tools").len(), 25)
 
     # Call tools
     rScan = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"upped_scan","arguments":{}}}"""))
