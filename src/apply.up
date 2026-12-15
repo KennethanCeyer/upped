@@ -91,14 +91,22 @@ func applyMcpToFile(mcpFile: str, mcpKey: str, mcpsDoc: Json, dryRun: bool, rep:
         name = ks[i]
         src = mcpsDoc.get(name)
         entry = json.object()
-        entry.setStr("command", src.get("command").asStr())
-        if src.has("args") && src.get("args").kind() == "array" {
-            entry.set("args", src.get("args"))
+        cmd = src.get("command").asStr()
+        if cmd.startsWith("http://") || cmd.startsWith("https://") {
+            entry.setStr("url", cmd)
+            if src.has("headers") && src.get("headers").kind() == "object" {
+                entry.set("headers", src.get("headers"))
+            }
         } else {
-            entry.set("args", json.array())
-        }
-        if src.has("env") && src.get("env").kind() == "object" {
-            entry.set("env", src.get("env"))
+            entry.setStr("command", cmd)
+            if src.has("args") && src.get("args").kind() == "array" {
+                entry.set("args", src.get("args"))
+            } else {
+                entry.set("args", json.array())
+            }
+            if src.has("env") && src.get("env").kind() == "object" {
+                entry.set("env", src.get("env"))
+            }
         }
         servers.set(name, entry)
         rep.mcpsWritten += 1

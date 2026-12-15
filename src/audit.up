@@ -347,20 +347,22 @@ func auditFormatForLlm(rep: AuditReport) -> str {
     }
 
     if rep.forPublic {
-        sb.append(uiSection("stage 2: public inventory for LLM semantic review") + "\n")
-        sb.append("  skills (" + str(len(rep.publicSkills)) + "): " + rep.publicSkills.join(", ") + "\n")
-        sb.append("  mcp (" + str(len(rep.publicMcps)) + "): " + rep.publicMcps.join(", ") + "\n")
-        sb.append("  memory (" + str(rep.publicMemoryCount) + "):\n")
+        invBlock = uiSection("stage 2: public inventory for LLM semantic review") + "\n" +
+            "  skills (" + str(len(rep.publicSkills)) + "): " + rep.publicSkills.join(", ") + "\n" +
+            "  mcp (" + str(len(rep.publicMcps)) + "): " + rep.publicMcps.join(", ") + "\n" +
+            "  memory (" + str(rep.publicMemoryCount) + "):\n"
+        sb.append(invBlock)
         for i in range(len(rep.memoryPreviews)) {
             sb.append("    - " + rep.memoryPreviews[i] + "\n")
         }
 
         sb.append(uiSection("required LLM action before public publish") + "\n")
-        sb.append("  1. Review every Stage 1 rule-based finding above.\n")
-        sb.append("  2. Semantically inspect the listed skills, MCP configs (URLs/args/env/headers), and memory items for implicit private or sensitive data rules cannot catch (real names, emails, employer/client names, internal project IDs, private IPs/domains, personal rules).\n")
-        sb.append("  3. Present all rule-based and LLM-reviewed findings to the user and explicitly ask them to choose:\n")
-        sb.append("     - AUTOFIX: run upped_audit(public=true, autofix=true) and redact/remove any LLM-identified private items, re-run upped_audit(public=true) to confirm 0 critical/high issues, then call upped_sync(public=true, acceptPublic=true, llmReviewed=true).\n")
-        sb.append("     - CANCEL: abort public publishing (or sync to a private repository instead).\n")
+        sb.append("""  1. Review every Stage 1 rule-based finding above.
+  2. Semantically inspect the listed skills, MCP configs (URLs/args/env/headers), and memory items for implicit private or sensitive data rules cannot catch (real names, emails, employer/client names, internal project IDs, private IPs/domains, personal rules).
+  3. Present all rule-based and LLM-reviewed findings to the user and explicitly ask them to choose:
+     - AUTOFIX: run upped_audit(public=true, autofix=true) and redact/remove any LLM-identified private items, re-run upped_audit(public=true) to confirm 0 critical/high issues, then call upped_sync(public=true, acceptPublic=true, llmReviewed=true).
+     - CANCEL: abort public publishing (or sync to a private repository instead).
+""")
     }
     return sb.str()
 }

@@ -235,6 +235,109 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
     }
 }
 
+func scannerStripQuotes(raw: str) -> str {
+    t = raw.trim()
+    if len(t) >= 2 && ((t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'"))) {
+        return t.readN(1, len(t) - 2).toStr()
+    }
+    return t
+}
+
+func scannerParseTomlStringArray(raw: str) -> list<str> {
+    out = list<str>()
+    t = raw.trim()
+    if !t.startsWith("[") || !t.endsWith("]") { return out }
+    inner = t.readN(1, len(t) - 2).toStr().trim()
+    if inner == "" { return out }
+    parts = inner.split(",")
+    for i in range(len(parts)) {
+        v = scannerStripQuotes(parts[i])
+        if v != "" { out.push(v) }
+    }
+    return out
+}
+
+func scannerImportCodexToml(tomlFile: str, source: str, rep: ScanReport) {
+    if !file.exists(tomlFile) { return }
+    raw = file.readAll(tomlFile)
+    if raw.trim() == "" { return }
+    lines = raw.split("\n")
+    curName = ""
+    curSub = ""
+    curCmd = ""
+    curArgs = list<str>()
+    curEnvK = list<str>()
+    curEnvV = list<str>()
+    curHdrK = list<str>()
+    curHdrV = list<str>()
+
+    for i in range(len(lines) + 1) {
+        isEnd = i == len(lines)
+        ln = ""
+        if !isEnd { ln = lines[i].trim() }
+        if !isEnd && (ln == "" || ln.startsWith("#")) { continue }
+
+        if isEnd || (ln.startsWith("[") && ln.endsWith("]")) {
+            nextName = ""
+            nextSub = ""
+            if !isEnd {
+                hdr = ln.readN(1, len(ln) - 2).toStr().trim()
+                if hdr.startsWith("mcp_servers.") {
+                    rest = hdr.readN(12, len(hdr) - 12).toStr()
+                    dot = rest.indexOf(".")
+                    if dot > 0 {
+                        nextName = scannerStripQuotes(rest.readN(0, dot).toStr())
+                        nextSub = rest.readN(dot + 1, len(rest) - dot - 1).toStr().trim()
+                    } else {
+                        nextName = scannerStripQuotes(rest)
+                        nextSub = ""
+                    }
+                }
+            }
+            if isEnd || nextName != curName {
+                if curName != "" && curName != "upped" && curCmd != "" {
+                    redacted = storeSaveMcp(curName, source, curCmd, curArgs, curEnvK, curEnvV, false)
+                    if len(curHdrK) > 0 {
+                        redacted += storeSaveMcpHeaders(curName, curHdrK, curHdrV)
+                    }
+                    rep.mcpsImported += 1
+                    rep.secretsRedacted += redacted
+                }
+                curName = nextName
+                curSub = nextSub
+                curCmd = ""
+                curArgs = list<str>()
+                curEnvK = list<str>()
+                curEnvV = list<str>()
+                curHdrK = list<str>()
+                curHdrV = list<str>()
+            } else {
+                curSub = nextSub
+            }
+            continue
+        }
+
+        if curName == "" { continue }
+        eq = ln.indexOf("=")
+        if eq <= 0 { continue }
+        k = scannerStripQuotes(ln.readN(0, eq).toStr())
+        vRaw = ln.readN(eq + 1, len(ln) - eq - 1).toStr().trim()
+        if curSub == "env" {
+            curEnvK.push(k)
+            curEnvV.push(scannerStripQuotes(vRaw))
+        } else if curSub == "http_headers" || curSub == "headers" {
+            curHdrK.push(k)
+            curHdrV.push(scannerStripQuotes(vRaw))
+        } else if curSub == "" {
+            if k == "command" || k == "url" {
+                if curCmd == "" { curCmd = scannerStripQuotes(vRaw) }
+            } else if k == "args" {
+                curArgs = scannerParseTomlStringArray(vRaw)
+            }
+        }
+    }
+}
+
 func scannerScanAll(filterAgent: str) -> ScanReport {
     storeInit()
     rep = ScanReport()
@@ -247,6 +350,9 @@ func scannerScanAll(filterAgent: str) -> ScanReport {
         rep.agentsDetected.push(sp.id)
         scannerImportSkillsFromDir(sp.skillsDir, sp.id, rep)
         scannerImportMcpFile(sp.mcpFile, sp.mcpKey, sp.id, rep)
+        if sp.id == "codex" {
+            scannerImportCodexToml(path.join(sp.rootDir, "config.toml"), sp.id, rep)
+        }
     }
     storeSetAgents(rep.agentsDetected)
     return rep
