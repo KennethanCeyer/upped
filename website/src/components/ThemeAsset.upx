@@ -1,7 +1,1 @@
-// Renders Light and Dark SVG variants controlled purely via html[data-theme]
-export func ThemeAsset({ lightSrc, darkSrc, alt }) {
-    return <div className="theme-asset-frame">
-        <img src={lightSrc} alt={alt} className="theme-asset-img theme-asset-light" loading="eager" />
-        <img src={darkSrc} alt={alt} className="theme-asset-img theme-asset-dark" loading="eager" />
-    </div>
-}
+export { ThemeAsset } from 'wrapup'
