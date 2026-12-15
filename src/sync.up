@@ -86,8 +86,8 @@ func syncEnsureGitRepo() -> bool {
     return true
 }
 
-func syncScanStoreSecrets() -> list<str> {
-    out = list<str>()
+func syncScanStoreSecrets() -> List<str> {
+    out = List<str>()
     rep = auditRun(false, false)
     for i in range(len(rep.findings)) {
         f = rep.findings[i]
@@ -354,8 +354,8 @@ func syncTag(tagName: str, msg: str) -> SyncResult {
     return SyncResult(true, "created version tag " + t)
 }
 
-func syncHistory(limit: int) -> list<str> {
-    out = list<str>()
+func syncHistory(limit: int) -> List<str> {
+    out = List<str>()
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return out }
     lim = limit

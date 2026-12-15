@@ -31,8 +31,8 @@ func commChatLine(fromPeer: str, toPeer: str, kind: str, body: str) -> str {
     return who + "  " + body
 }
 
-func commSplit(line: str) -> list<str> {
-    out = list<str>()
+func commSplit(line: str) -> List<str> {
+    out = List<str>()
     cur = StrBuf()
     inSingle = false
     inDouble = false
@@ -485,7 +485,7 @@ func commResolveCode(explicitCode: str) -> str {
     return rec.code
 }
 
-func commHost(args: list<str>) -> int {
+func commHost(args: List<str>) -> int {
     name = os.hostname()
     bindHost = "0.0.0.0"
     advIp = ""
@@ -584,7 +584,7 @@ func commHost(args: list<str>) -> int {
     return 0
 }
 
-func commJoin(args: list<str>) -> int {
+func commJoin(args: List<str>) -> int {
     codeStr = ""
     name = os.hostname()
     passphrase = ""
@@ -622,11 +622,11 @@ func commJoin(args: list<str>) -> int {
     return 0
 }
 
-func commSend(args: list<str>) -> int {
+func commSend(args: List<str>) -> int {
     codeStr = ""
     name = os.hostname()
     passphrase = ""
-    pos = list<str>()
+    pos = List<str>()
     i = 0
     while i < len(args) {
         a = args[i]
@@ -641,7 +641,7 @@ func commSend(args: list<str>) -> int {
         return 1
     }
     target = pos[0].stripPrefix("@")
-    msgParts = list<str>()
+    msgParts = List<str>()
     for j in range(1, len(pos)) { msgParts.push(pos[j]) }
     msg = msgParts.join(" ")
 
@@ -666,11 +666,11 @@ func commSend(args: list<str>) -> int {
     return 0
 }
 
-func commFile(args: list<str>) -> int {
+func commFile(args: List<str>) -> int {
     codeStr = ""
     name = os.hostname()
     passphrase = ""
-    pos = list<str>()
+    pos = List<str>()
     i = 0
     while i < len(args) {
         a = args[i]
@@ -707,11 +707,11 @@ func commFile(args: list<str>) -> int {
     return 0
 }
 
-func commClip(args: list<str>) -> int {
+func commClip(args: List<str>) -> int {
     codeStr = ""
     name = os.hostname()
     passphrase = ""
-    pos = list<str>()
+    pos = List<str>()
     i = 0
     while i < len(args) {
         a = args[i]
@@ -725,7 +725,7 @@ func commClip(args: list<str>) -> int {
     txt = ""
     if len(pos) >= 1 { target = pos[0].stripPrefix("@") }
     if len(pos) >= 2 {
-        rest = list<str>()
+        rest = List<str>()
         for j in range(1, len(pos)) { rest.push(pos[j]) }
         txt = rest.join(" ")
     }
@@ -755,7 +755,7 @@ func commClip(args: list<str>) -> int {
     return 0
 }
 
-func commCode(args: list<str>) -> int {
+func commCode(args: List<str>) -> int {
     raw = ""
     if len(args) >= 1 { raw = args[0] }
     else { raw = commResolveCode("") }
@@ -779,7 +779,7 @@ func commCode(args: list<str>) -> int {
     return 0
 }
 
-func commDoctor(args: list<str>) -> int {
+func commDoctor(args: List<str>) -> int {
     codeStr = ""
     if len(args) >= 1 { codeStr = args[0] }
     rep = fwRunDoctor(codeStr, 1500)
@@ -801,7 +801,7 @@ func commDoctor(args: list<str>) -> int {
     return 0
 }
 
-func commInbox(args: list<str>) -> int {
+func commInbox(args: List<str>) -> int {
     doClear = false
     for i in range(len(args)) {
         if args[i] == "--clear" { doClear = true }
@@ -819,7 +819,7 @@ func commInbox(args: list<str>) -> int {
     return 0
 }
 
-func commPeers(args: list<str>) -> int {
+func commPeers(args: List<str>) -> int {
     codeStr = ""
     passphrase = ""
     i = 0
@@ -844,13 +844,13 @@ func commPeers(args: list<str>) -> int {
     return 0
 }
 
-func cmdComm(args: list<str>) -> int {
+func cmdComm(args: List<str>) -> int {
     if len(args) < 2 {
         commPrintHelp()
         return 0
     }
     sub = args[1]
-    rest = list<str>()
+    rest = List<str>()
     for i in range(2, len(args)) {
         rest.push(args[i])
     }
@@ -907,7 +907,7 @@ func commMcpProp(ty: str, desc: str) -> Json {
     return p
 }
 
-func commMcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
+func commMcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
     t = json.object()
     t.setStr("name", name)
     t.setStr("description", desc)
@@ -933,7 +933,7 @@ func commMcpTextResult(text: str, isErr: bool) -> Json {
     return res
 }
 
-func commFormatEnvelopes(items: list<WireEnvelope>) -> str {
+func commFormatEnvelopes(items: List<WireEnvelope>) -> str {
     arr = json.array()
     for i in range(len(items)) {
         o = json.parse(protoEnvelopeToJson(items[i]))
@@ -951,16 +951,16 @@ func commAppendMcpTools(tools: Json) {
     pHost.set("passphrase", commMcpProp("string", "Optional extra shared passphrase"))
     pHost.set("web", commMcpProp("boolean", "Enable built-in Mobile Web UI bridge"))
     pHost.set("local", commMcpProp("boolean", "Zero-port same-machine local IPC mode (Unix Domain Socket only; no TCP/UDP ports opened)"))
-    tools.push(commMcpMakeTool("upped_comm_host", "Start an agent communication group (built-in upcom with near-zero-cost same-machine Unix IPC + optional E2EE TCP) and return its join code", pHost, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_host", "Start an agent communication group (built-in upcom with near-zero-cost same-machine Unix IPC + optional E2EE TCP) and return its join code", pHost, List<str>()))
 
     pJoin = json.object()
     pJoin.set("code", commMcpProp("string", "Join code issued by the host (omit on the same machine to auto-join the active local session)"))
     pJoin.set("name", commMcpProp("string", "Display peer handle for this agent or machine"))
     pJoin.set("passphrase", commMcpProp("string", "Optional shared passphrase if required by host"))
     pJoin.set("timeoutMs", commMcpProp("integer", "Connection timeout in milliseconds (default: 2500)"))
-    tools.push(commMcpMakeTool("upped_comm_join", "Join an agent or peer communication group (auto-upgrades to zero-cost local Unix IPC on the same machine, or E2EE TCP across machines)", pJoin, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_join", "Join an agent or peer communication group (auto-upgrades to zero-cost local Unix IPC on the same machine, or E2EE TCP across machines)", pJoin, List<str>()))
 
-    tools.push(commMcpMakeTool("upped_comm_peers", "List distinct peer handles currently in the active communication group", json.object(), list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_peers", "List distinct peer handles currently in the active communication group", json.object(), List<str>()))
 
     pStatus = json.object()
     pStatus.set("state", commMcpProp("string", "Optional session state: working, idle, blocked, or done"))
@@ -970,7 +970,7 @@ func commAppendMcpTools(tools: Json) {
     pStatus.set("plan", commMcpProp("string", "Optional concise 1-line plan (never dump full conversation history)"))
     pStatus.set("files", commMcpProp("string", "Optional comma-separated file paths currently being edited or claimed"))
     pStatus.set("checkPath", commMcpProp("string", "Optional file or worktree path to check for edit conflicts with other active sessions"))
-    tools.push(commMcpMakeTool("upped_comm_status", "Publish or inspect lightweight out-of-band agent presence (worktree, branch, task, 1-line plan, claimed files) and detect edit conflicts without polluting conversation context", pStatus, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_status", "Publish or inspect lightweight out-of-band agent presence (worktree, branch, task, 1-line plan, claimed files) and detect edit conflicts without polluting conversation context", pStatus, List<str>()))
 
     pSend = json.object()
     pSend.set("to", commMcpProp("string", "Target peer handle or 'all' for group broadcast"))
@@ -979,11 +979,11 @@ func commAppendMcpTools(tools: Json) {
 
     pWait = json.object()
     pWait.set("timeoutMs", commMcpProp("integer", "Maximum reactive wait duration in milliseconds (default: 5000)"))
-    tools.push(commMcpMakeTool("upped_comm_wait", "Reactively wait on the event loop for the next incoming peer message, file, or clipboard push", pWait, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_wait", "Reactively wait on the event loop for the next incoming peer message, file, or clipboard push", pWait, List<str>()))
 
     pInbox = json.object()
     pInbox.set("clear", commMcpProp("boolean", "Clear buffered inbox entries after reading"))
-    tools.push(commMcpMakeTool("upped_comm_inbox", "Read buffered incoming messages, received file paths, and clipboard events without blocking", pInbox, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_inbox", "Read buffered incoming messages, received file paths, and clipboard events without blocking", pInbox, List<str>()))
 
     pFile = json.object()
     pFile.set("path", commMcpProp("string", "Local file path to transmit"))
@@ -993,13 +993,13 @@ func commAppendMcpTools(tools: Json) {
     pClip = json.object()
     pClip.set("to", commMcpProp("string", "Target peer handle or 'all'"))
     pClip.set("text", commMcpProp("string", "Optional text to push (omitting reads the local system clipboard)"))
-    tools.push(commMcpMakeTool("upped_comm_clipboard", "Push text or the local system clipboard directly to a remote peer's clipboard", pClip, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_clipboard", "Push text or the local system clipboard directly to a remote peer's clipboard", pClip, List<str>()))
 
     pDoc = json.object()
     pDoc.set("code", commMcpProp("string", "Optional join code to test reachability against"))
-    tools.push(commMcpMakeTool("upped_comm_doctor", "Diagnose local sockets, clipboard backend, reachability, and firewall fallback options", pDoc, list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_doctor", "Diagnose local sockets, clipboard backend, reachability, and firewall fallback options", pDoc, List<str>()))
 
-    tools.push(commMcpMakeTool("upped_comm_leave", "Gracefully leave or shut down the active agent communication session", json.object(), list<str>()))
+    tools.push(commMcpMakeTool("upped_comm_leave", "Gracefully leave or shut down the active agent communication session", json.object(), List<str>()))
 }
 
 func commIsMcpTool(name: str) -> bool {

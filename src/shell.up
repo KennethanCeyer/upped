@@ -5,8 +5,8 @@ import uppedHistoryFile, uppedEnsureDirs from paths
 import cmdDispatch from commands
 import uiHeader from ui
 
-func shellSplitArgs(line: str) -> list<str> {
-    out = list<str>()
+func shellSplitArgs(line: str) -> List<str> {
+    out = List<str>()
     cur = StrBuf()
     inSingle = false
     inDouble = false

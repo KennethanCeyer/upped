@@ -141,7 +141,7 @@ func storeMcpSignature(entry: Json) -> str {
     return storeMcpCoreSignature(entry) + "|" + storeJsonField(entry, "headers")
 }
 
-func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys: list<str>, envVals: list<str>, lazy: bool) -> int {
+func storeSaveMcp(rawName: str, source: str, cmd: str, args: List<str>, envKeys: List<str>, envVals: List<str>, lazy: bool) -> int {
     storeInit()
     name = sanitizeName(rawName)
     redactedCount = 0
@@ -188,7 +188,7 @@ func storeSaveMcp(rawName: str, source: str, cmd: str, args: list<str>, envKeys:
     return redactedCount
 }
 
-func storeSaveMcpHeaders(rawName: str, hdrKeys: list<str>, hdrVals: list<str>) -> int {
+func storeSaveMcpHeaders(rawName: str, hdrKeys: List<str>, hdrVals: List<str>) -> int {
     if len(hdrKeys) == 0 { return 0 }
     storeInit()
     name = sanitizeName(rawName)
@@ -214,7 +214,7 @@ func storeSaveMcpHeaders(rawName: str, hdrKeys: list<str>, hdrVals: list<str>) -
     return redactedCount
 }
 
-func storeSetAgents(agents: list<str>) -> bool {
+func storeSetAgents(agents: List<str>) -> bool {
     doc = storeLoadManifest()
     arr = json.array()
     for i in range(len(agents)) {
@@ -269,7 +269,7 @@ func storeRemoveMcp(rawName: str) -> bool {
     return storeSaveManifest(doc)
 }
 
-func storeRecordPack(packId: str, url: str, skillNames: list<str>, mcpNames: list<str>) -> bool {
+func storeRecordPack(packId: str, url: str, skillNames: List<str>, mcpNames: List<str>) -> bool {
     doc = storeLoadManifest()
     packs = doc.get("packs")
     p = json.object()
@@ -313,21 +313,21 @@ func storeRemovePack(packId: str) -> bool {
     return storeSaveManifest(doc2)
 }
 
-func storeSkillNames() -> list<str> {
+func storeSkillNames() -> List<str> {
     doc = storeLoadManifest()
     ks = doc.get("skills").keys()
     ks.sort()
     return ks
 }
 
-func storeMcpNames() -> list<str> {
+func storeMcpNames() -> List<str> {
     doc = storeLoadManifest()
     ks = doc.get("mcp").keys()
     ks.sort()
     return ks
 }
 
-func storePackNames() -> list<str> {
+func storePackNames() -> List<str> {
     doc = storeLoadManifest()
     ks = doc.get("packs").keys()
     ks.sort()

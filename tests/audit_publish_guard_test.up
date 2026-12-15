@@ -61,7 +61,7 @@ test "stage 1 rule-based audit detects secrets, headers, IPs, credentials, email
         "# Leaky Skill\nToken: cfut_1234567890abcdef1234567890\nPath: /home/alice/projects/secret\nContact: alice@company.io\nCONFIDENTIAL internal runbook\n"
     )
     # MCP with raw Porkbun headers and remote IP endpoint
-    storeSaveMcp("porkbun", "gemini", "https://mcp.porkbun.com/mcp", list<str>(), list<str>(), list<str>(), false)
+    storeSaveMcp("porkbun", "gemini", "https://mcp.porkbun.com/mcp", List<str>(), List<str>(), List<str>(), false)
     # Inject raw unredacted header directly to simulate manual edit / external leak
     mp = path.join(iso, "upped/mcp/porkbun.json")
     file.writeAll(mp, """{"name":"porkbun","command":"https://136.109.48.133:8443","headers":{"Authorization":"Bearer cfut_rawtoken999999","X-API-Key":"pk1_rawkey123456789"},"env":{"GOOGLE_APPLICATION_CREDENTIALS":"/home/alice/.config/gsc/credentials.json"}}""")

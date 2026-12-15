@@ -105,7 +105,7 @@ func cmdList() -> int {
     return 0
 }
 
-func cmdMem(args: list<str>) -> int {
+func cmdMem(args: List<str>) -> int {
     sub = "ls"
     if len(args) >= 2 { sub = args[1] }
     if sub == "ls" || sub == "list" {
@@ -125,7 +125,7 @@ func cmdMem(args: list<str>) -> int {
     }
     if sub == "add" {
         tag = ""
-        parts = list<str>()
+        parts = List<str>()
         i = 2
         while i < len(args) {
             if (args[i] == "--tag" || args[i] == "-t") && i + 1 < len(args) {
@@ -186,7 +186,7 @@ func cmdMem(args: list<str>) -> int {
     return 1
 }
 
-func cmdUsage(args: list<str>) -> int {
+func cmdUsage(args: List<str>) -> int {
     if len(args) >= 2 && args[1] == "add" {
         if len(args) < 6 {
             print(uiErr("usage: upped usage add <agent> <model> <inputTokens> <outputTokens>"))
@@ -210,7 +210,7 @@ func cmdUsage(args: list<str>) -> int {
     return 0
 }
 
-func cmdRoute(args: list<str>) -> int {
+func cmdRoute(args: List<str>) -> int {
     sub = "ls"
     if len(args) >= 2 { sub = args[1] }
     if sub == "ls" || sub == "list" || sub == "status" {
@@ -259,7 +259,7 @@ func cmdRoute(args: list<str>) -> int {
         mdl = ""
         md = ""
         binP = ""
-        extra = list<str>()
+        extra = List<str>()
         clearEx = false
         i = 3
         while i < len(args) {
@@ -284,13 +284,13 @@ func cmdRoute(args: list<str>) -> int {
     return 1
 }
 
-func cmdRun(args: list<str>) -> int {
+func cmdRun(args: List<str>) -> int {
     forceAg = ""
     modelOv = ""
     modeOv = ""
     dry = false
-    promptParts = list<str>()
-    passthrough = list<str>()
+    promptParts = List<str>()
+    passthrough = List<str>()
     inPassthrough = false
     i = 1
     while i < len(args) {
@@ -338,7 +338,7 @@ func cmdRun(args: list<str>) -> int {
     return 0
 }
 
-func cmdLearn(args: list<str>) -> int {
+func cmdLearn(args: List<str>) -> int {
     dry = false
     noSync = false
     i = 1
@@ -385,7 +385,7 @@ func cmdLearn(args: list<str>) -> int {
     return 0
 }
 
-func cmdDispatch(args: list<str>) -> int {
+func cmdDispatch(args: List<str>) -> int {
     if len(args) == 0 {
         cmdPrintHelp()
         return 0

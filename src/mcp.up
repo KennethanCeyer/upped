@@ -1,5 +1,6 @@
 # Built-in local stdio JSON-RPC 2.0 MCP server (`upped mcp`)
 
+import c
 import io
 import json
 import term
@@ -17,7 +18,7 @@ import routeLoadConfig, routeFormatTable, routeExecute from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
 import learnRun, learnFormat, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 
-func mcpMakeTool(name: str, desc: str, props: Json, required: list<str>) -> Json {
+func mcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
     t = json.object()
     t.setStr("name", name)
     t.setStr("description", desc)
@@ -43,20 +44,20 @@ func mcpBuildToolsList() -> Json {
 
     pScan = json.object()
     pScan.set("agent", mcpProp("string", "Optional agent id (gemini, claude, codex, cursor, copilot, opencode, or all)"))
-    tools.push(mcpMakeTool("upped_scan", "Scan local AI agents and generalize skills and MCP servers into ~/.upped", pScan, list<str>()))
+    tools.push(mcpMakeTool("upped_scan", "Scan local AI agents and generalize skills and MCP servers into ~/.upped", pScan, List<str>()))
 
-    tools.push(mcpMakeTool("upped_list", "List tracked skills, MCP servers, packs, memory count, and detected agents", json.object(), list<str>()))
+    tools.push(mcpMakeTool("upped_list", "List tracked skills, MCP servers, packs, memory count, and detected agents", json.object(), List<str>()))
 
     pLearn = json.object()
     pLearn.set("dryRun", mcpProp("boolean", "Preview new or changed skills, MCP entries, and pending memory without writing or pushing"))
     pLearn.set("noSync", mcpProp("boolean", "Import changes locally but skip the automatic private push"))
     pLearn.set("autoSync", mcpProp("boolean", "Persist the learn auto-sync toggle (true = on, false = off) and return without scanning"))
-    tools.push(mcpMakeTool("upped_learn", "Call once after adding or editing an MCP server, writing a SKILL.md, saving memory, or running /learn: one lookup across agents, report changes, and auto-sync to the PRIVATE kit repo (never public)", pLearn, list<str>()))
+    tools.push(mcpMakeTool("upped_learn", "Call once after adding or editing an MCP server, writing a SKILL.md, saving memory, or running /learn: one lookup across agents, report changes, and auto-sync to the PRIVATE kit repo (never public)", pLearn, List<str>()))
 
     pApply = json.object()
     pApply.set("agent", mcpProp("string", "Target agent id or all"))
     pApply.set("dryRun", mcpProp("boolean", "Preview changes without writing files"))
-    tools.push(mcpMakeTool("upped_apply", "Apply tracked skills, MCP servers, and memory to local agents", pApply, list<str>()))
+    tools.push(mcpMakeTool("upped_apply", "Apply tracked skills, MCP servers, and memory to local agents", pApply, List<str>()))
 
     pSync = json.object()
     pSync.set("repo", mcpProp("string", "Optional GitHub repository name (default: upped-kit)"))
@@ -64,13 +65,13 @@ func mcpBuildToolsList() -> Json {
     pSync.set("acceptPublic", mcpProp("boolean", "Explicit user consent to publish to a PUBLIC repository"))
     pSync.set("llmReviewed", mcpProp("boolean", "Set true ONLY after running upped_audit(public=true), performing LLM semantic final review, and getting explicit user confirmation (Autofix/Proceed vs Cancel)"))
     pSync.set("message", mcpProp("string", "Optional commit message"))
-    tools.push(mcpMakeTool("upped_sync", "Sync canonical upped kit to GitHub with private-tier safety check and 2-stage public audit gate", pSync, list<str>()))
+    tools.push(mcpMakeTool("upped_sync", "Sync canonical upped kit to GitHub with private-tier safety check and 2-stage public audit gate", pSync, List<str>()))
 
     pAudit = json.object()
     pAudit.set("public", mcpProp("boolean", "Enable strict public-publish privacy rules and emit full public inventory for LLM semantic review (default: true)"))
     pAudit.set("autofix", mcpProp("boolean", "Automatically parameterize raw MCP secrets, redact raw tokens in skills/memory, and normalize local home paths"))
     pAudit.set("format", mcpProp("string", "Output format: text (LLM-structured report, default) or json"))
-    tools.push(mcpMakeTool("upped_audit", "Run Stage 1 rule-based secret/privacy audit (and optional safe autofix) with Stage 2 LLM review inventory before public publishing", pAudit, list<str>()))
+    tools.push(mcpMakeTool("upped_audit", "Run Stage 1 rule-based secret/privacy audit (and optional safe autofix) with Stage 2 LLM review inventory before public publishing", pAudit, List<str>()))
 
     pGet = json.object()
     pGet.set("spec", mcpProp("string", "Public extension repo slug (owner/repo) or URL"))
@@ -83,21 +84,21 @@ func mcpBuildToolsList() -> Json {
 
     pMemSearch = json.object()
     pMemSearch.set("query", mcpProp("string", "Search substring across memory text and tags"))
-    tools.push(mcpMakeTool("upped_memory_search", "Search stored personal prompt memory entries", pMemSearch, list<str>()))
+    tools.push(mcpMakeTool("upped_memory_search", "Search stored personal prompt memory entries", pMemSearch, List<str>()))
 
     pUsage = json.object()
     pUsage.set("days", mcpProp("integer", "Lookback window in days (0 = all time)"))
-    tools.push(mcpMakeTool("upped_usage", "Summarize unified token usage across local AI agents", pUsage, list<str>()))
+    tools.push(mcpMakeTool("upped_usage", "Summarize unified token usage across local AI agents", pUsage, List<str>()))
 
     pDoc = json.object()
     pDoc.set("fix", mcpProp("boolean", "Automatically fix safe issues such as raw MCP secrets"))
-    tools.push(mcpMakeTool("upped_doctor", "Run health diagnostics on skills, MCPs, secrets, memory, and sync", pDoc, list<str>()))
+    tools.push(mcpMakeTool("upped_doctor", "Run health diagnostics on skills, MCPs, secrets, memory, and sync", pDoc, List<str>()))
 
     pTune = json.object()
     pTune.set("apply", mcpProp("boolean", "Apply safe context and token optimizations"))
-    tools.push(mcpMakeTool("upped_tune", "Analyze and optimize context token overhead across MCPs, skills, and memory", pTune, list<str>()))
+    tools.push(mcpMakeTool("upped_tune", "Analyze and optimize context token overhead across MCPs, skills, and memory", pTune, List<str>()))
 
-    tools.push(mcpMakeTool("upped_route", "Inspect agent routing priorities, token budgets, modes, and remaining quota", json.object(), list<str>()))
+    tools.push(mcpMakeTool("upped_route", "Inspect agent routing priorities, token budgets, modes, and remaining quota", json.object(), List<str>()))
 
     pRun = json.object()
     pRun.set("prompt", mcpProp("string", "Prompt to route and execute"))
@@ -299,7 +300,7 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         if args.has("model") { mdl = args.get("model").asStr() }
         if args.has("mode") { md = args.get("mode").asStr() }
         if args.has("dryRun") { dry = args.get("dryRun").asBool() }
-        rr = routeExecute(pr, ag, mdl, md, list<str>(), dry)
+        rr = routeExecute(pr, ag, mdl, md, List<str>(), dry)
         if !rr.ok { return mcpToolTextResult(rr.message, true) }
         if dry {
             return mcpToolTextResult(rr.message + "\ncommand: " + rr.commandLine, false)
@@ -401,9 +402,39 @@ func mcpHandleRequest(raw: str) -> str {
     return out
 }
 
+@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "poll")
+func mcpPosixPoll(fds: Ptr, nfds: int32, timeoutMs: int32) -> int32
+
+func mcpStdinReady(timeoutMs: int) -> bool {
+    buf = c.alloc(8)
+    buf.writeI32(0, 0)
+    buf.writeU8(4, 1)
+    buf.writeU8(5, 0)
+    buf.writeU8(6, 0)
+    buf.writeU8(7, 0)
+    rc = mcpPosixPoll(buf.ptr(), 1, timeoutMs)
+    if rc < 0 { return true }
+    if rc == 0 { return false }
+    rev = buf.readU8(6)
+    return (rev & 57) != 0
+}
+
+func mcpPumpWhileWaitingStdin(state: CommSessionState) {
+    if state.mode == "idle" { return }
+    while state.mode == "host" || state.mode == "client" {
+        if mcpStdinReady(0) { return }
+        if state.mode == "host" {
+            state.hub.step(40)
+        } else if state.mode == "client" {
+            state.client.waitReactive(40)
+        }
+    }
+}
+
 func mcpServeStdio() -> int {
     state = CommSessionState()
     while true {
+        mcpPumpWhileWaitingStdin(state)
         line = term.readLinePrompt("")
         if term.eof() && line == "" { break }
         t = line.trim()

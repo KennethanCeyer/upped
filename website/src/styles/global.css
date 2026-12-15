@@ -2813,7 +2813,7 @@ html[data-theme="dark"] .theme-asset-dark {
 
 /* Scroll-Driven Multi-Agent Coordination & IPC Visualizer */
 .coord-scroll-section {
-  min-height: 215vh;
+  min-height: 580vh;
   padding-top: 72px;
   padding-bottom: 72px;
   border-top: 1px solid var(--border-subtle);

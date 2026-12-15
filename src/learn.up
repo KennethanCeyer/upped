@@ -10,11 +10,11 @@ import scannerScanAll from scanner
 import syncPush, syncGhBin, syncGitBin from sync
 
 class LearnReport {
-    agentsDetected: list<str>
-    added: list<str>
-    updated: list<str>
-    pending: list<str>
-    warnings: list<str>
+    agentsDetected: List<str>
+    added: List<str>
+    updated: List<str>
+    pending: List<str>
+    warnings: List<str>
     secretsRedacted: int
     changed: bool
     dryRun: bool
@@ -23,11 +23,11 @@ class LearnReport {
     message: str
 
     func init() {
-        this.agentsDetected = list<str>()
-        this.added = list<str>()
-        this.updated = list<str>()
-        this.pending = list<str>()
-        this.warnings = list<str>()
+        this.agentsDetected = List<str>()
+        this.added = List<str>()
+        this.updated = List<str>()
+        this.pending = List<str>()
+        this.warnings = List<str>()
         this.secretsRedacted = 0
         this.changed = false
         this.dryRun = false
@@ -94,8 +94,8 @@ func learnGateMessage(gate: str) -> str {
 }
 
 # Uncommitted files inside the store git repository (memory edits, imported skills, MCP changes)
-func learnPendingFiles() -> list<str> {
-    out = list<str>()
+func learnPendingFiles() -> List<str> {
+    out = List<str>()
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return out }
     raw = process.capture(shellQuote(syncGitBin()) + " -C " + shellQuote(root) + " status --porcelain 2>/dev/null")
@@ -157,7 +157,7 @@ func learnPreviewScan(rep: LearnReport) -> Json {
 }
 
 func learnSummary(rep: LearnReport) -> str {
-    parts = list<str>()
+    parts = List<str>()
     for i in range(len(rep.added)) { parts.push("+" + rep.added[i]) }
     for i in range(len(rep.updated)) { parts.push("~" + rep.updated[i]) }
     if len(parts) == 0 {
@@ -165,7 +165,7 @@ func learnSummary(rep: LearnReport) -> str {
     }
     if len(parts) > 4 {
         extra = len(parts) - 4
-        head = list<str>()
+        head = List<str>()
         for i in range(4) { head.push(parts[i]) }
         return head.join(", ") + ", +" + str(extra) + " more"
     }

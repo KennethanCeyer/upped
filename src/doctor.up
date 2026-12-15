@@ -27,12 +27,12 @@ class DoctorFinding {
 
 class UppedDoctorReport {
     score: int
-    findings: list<DoctorFinding>
+    findings: List<DoctorFinding>
     fixedCount: int
 
     func init() {
         this.score = 100
-        this.findings = list<DoctorFinding>()
+        this.findings = List<DoctorFinding>()
         this.fixedCount = 0
     }
 

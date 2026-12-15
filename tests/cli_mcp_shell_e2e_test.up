@@ -110,7 +110,7 @@ test "shell argument splitter and command dispatcher cover all subcommands" {
     print("")
     assertEq(shellExecLine("exit"), -1)
 
-    assertEq(cmdDispatch(list<str>()), 0)
+    assertEq(cmdDispatch(List<str>()), 0)
     assertEq(cmdDispatch(["help"]), 0)
     assertEq(cmdDispatch(["version"]), 0)
     assertEq(cmdDispatch(["init"]), 0)

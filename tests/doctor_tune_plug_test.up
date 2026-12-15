@@ -41,7 +41,7 @@ test "doctor detects issues and --fix remediates store and raw secrets" {
 
     # Plant broken agent JSON, missing MCP binary, oversized skill, raw secret in manifest MCP
     file.writeAll(path.join(home, ".claude.json"), "{bad")
-    storeSaveMcp("broken-bin", "claude", "nonexistent_bin_xyz_999", list<str>(), list<str>(), list<str>(), false)
+    storeSaveMcp("broken-bin", "claude", "nonexistent_bin_xyz_999", List<str>(), List<str>(), List<str>(), false)
 
     # Manually inject an unredacted secret into manifest to verify doctor catches and --fix redacts it
     doc = storeLoadManifest()
@@ -102,7 +102,7 @@ test "tune analyzes overhead and --apply marks excess MCP lazy and deduplicates 
 
     # Add 5 eager MCPs, oversized skill, duplicate memory, heavy model usage
     for i in range(5) {
-        storeSaveMcp("srv-" + str(i), "claude", "sh", list<str>(), list<str>(), list<str>(), false)
+        storeSaveMcp("srv-" + str(i), "claude", "sh", List<str>(), List<str>(), List<str>(), false)
     }
     storeSaveSkill("big-ref", "gemini", "word ".repeat(1200))
     memAdd("Keep responses minimal", "style")
@@ -156,6 +156,34 @@ test "one-line plug and unplug attach upped skill and local MCP without clobberi
     assertTrue(clAfter.get("mcpServers").has("keep-me"))
     assertFalse(clAfter.get("mcpServers").has("upped"))
     assertFalse(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
+
+    # Codex TOML plug/unplug preserves existing sections & Copilot includes local/tools schema
+    file.mkdirAll(path.join(home, ".codex"))
+    file.writeAll(path.join(home, ".codex/config.toml"), "[mcp_servers.vercel]\ntype = \"http\"\nurl = \"https://mcp.vercel.com\"\n")
+    file.mkdirAll(path.join(home, ".copilot"))
+    file.writeAll(path.join(home, ".copilot/mcp-config.json"), """{"mcpServers":{"vercel":{"type":"http","url":"https://mcp.vercel.com","tools":["*"]}}}""")
+
+    repCodex = plugAttach("codex")
+    assertEq(len(repCodex.agentsPlugged), 1)
+    codexToml = file.readAll(path.join(home, ".codex/config.toml"))
+    assertTrue(codexToml.contains("[mcp_servers.vercel]"))
+    assertTrue(codexToml.contains("[mcp_servers.upped]"))
+    assertTrue(codexToml.contains("args = [\"mcp\"]"))
+    assertTrue(file.exists(path.join(home, ".codex/skills/upped/SKILL.md")))
+
+    repCop = plugAttach("copilot")
+    assertEq(len(repCop.agentsPlugged), 1)
+    copDoc = json.parse(file.readAll(path.join(home, ".copilot/mcp-config.json")))
+    assertTrue(copDoc.get("mcpServers").has("vercel"))
+    assertTrue(copDoc.get("mcpServers").has("upped"))
+    assertEq(copDoc.get("mcpServers").get("upped").get("type").asStr(), "local")
+    assertEq(copDoc.get("mcpServers").get("upped").get("tools").at(0).asStr(), "*")
+
+    detCodex = plugDetach("codex")
+    assertEq(len(detCodex), 1)
+    codexAfter = file.readAll(path.join(home, ".codex/config.toml"))
+    assertTrue(codexAfter.contains("[mcp_servers.vercel]"))
+    assertFalse(codexAfter.contains("[mcp_servers.upped]"))
 
     process.exec("rm -rf " + shellQuote(iso))
 }

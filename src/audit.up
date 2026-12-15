@@ -33,30 +33,30 @@ class AuditFinding {
 class AuditReport {
     forPublic: bool
     status: str
-    findings: list<AuditFinding>
+    findings: List<AuditFinding>
     criticalCount: int
     highCount: int
     mediumCount: int
     autofixableCount: int
     fixedCount: int
-    publicSkills: list<str>
-    publicMcps: list<str>
+    publicSkills: List<str>
+    publicMcps: List<str>
     publicMemoryCount: int
-    memoryPreviews: list<str>
+    memoryPreviews: List<str>
 
     func init(forPublic: bool) {
         this.forPublic = forPublic
         this.status = "CLEAN"
-        this.findings = list<AuditFinding>()
+        this.findings = List<AuditFinding>()
         this.criticalCount = 0
         this.highCount = 0
         this.mediumCount = 0
         this.autofixableCount = 0
         this.fixedCount = 0
-        this.publicSkills = list<str>()
-        this.publicMcps = list<str>()
+        this.publicSkills = List<str>()
+        this.publicMcps = List<str>()
         this.publicMemoryCount = 0
-        this.memoryPreviews = list<str>()
+        this.memoryPreviews = List<str>()
     }
 
     func add(severity: str, category: str, filePath: str, line: int, detail: str, autofixable: bool) {

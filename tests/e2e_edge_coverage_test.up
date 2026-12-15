@@ -253,9 +253,9 @@ test "router, store, apply, scanner, doctor, extensions, sync, and commands edge
     assertFalse(routeBinaryAvailable(""))
     assertFalse(routeBinaryAvailable("/nonexistent/bin/path"))
 
-    assertTrue(routeUpsertRule("customagent", 0, -1, "", "", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("customagent", 0, -1, "", "", List<str>(), false, ""))
     assertTrue(routeUpsertRule("customagent", 1, 100, "custom-1", "auto", ["--x"], false, "/bin/sh"))
-    assertTrue(routeUpsertRule("customagent", 1, 100, "", "", list<str>(), true, ""))
+    assertTrue(routeUpsertRule("customagent", 1, 100, "", "", List<str>(), true, ""))
     # Force sorting swaps (priority 1 at the end of rules list)
     cfg2 = routeLoadConfig()
     ord = routeSortedIndices(cfg2.rules)
@@ -263,15 +263,15 @@ test "router, store, apply, scanner, doctor, extensions, sync, and commands edge
     assertFalse(routeSetWindow(-5))
 
     # Missing forced agent & no eligible routes when binaries missing
-    noForced = routeExecute("hi", "nonexistent_agent", "", "safe", list<str>(), false)
+    noForced = routeExecute("hi", "nonexistent_agent", "", "safe", List<str>(), false)
     assertFalse(noForced.ok)
     os.setEnv("UPPED_AGENT_BIN_CLAUDE", "/nonexistent/claude")
     os.setEnv("UPPED_AGENT_BIN_CODEX", "/nonexistent/codex")
     os.setEnv("UPPED_AGENT_BIN_GEMINI", "/nonexistent/gemini")
     os.setEnv("UPPED_AGENT_BIN_COPILOT", "/nonexistent/copilot")
     os.setEnv("UPPED_AGENT_BIN_OPENCODE", "/nonexistent/opencode")
-    assertTrue(routeUpsertRule("customagent", 9, 100, "m", "safe", list<str>(), false, "/nonexistent/custom"))
-    noAny = routeExecute("hi", "", "", "safe", list<str>(), false)
+    assertTrue(routeUpsertRule("customagent", 9, 100, "m", "safe", List<str>(), false, "/nonexistent/custom"))
+    noAny = routeExecute("hi", "", "", "safe", List<str>(), false)
     assertFalse(noAny.ok)
 
     # All eligible routes failing
@@ -279,7 +279,7 @@ test "router, store, apply, scanner, doctor, extensions, sync, and commands edge
     writeExecScript(failBin, "echo boom\nexit 2")
     os.setEnv("UPPED_AGENT_BIN_CLAUDE", failBin)
     os.setEnv("UPPED_AGENT_BIN_CODEX", failBin)
-    failAll = routeExecute("hi", "", "", "safe", list<str>(), false)
+    failAll = routeExecute("hi", "", "", "safe", List<str>(), false)
     assertFalse(failAll.ok)
     assertTrue(failAll.message.contains("all"))
     assertEq(failAll.exitCode, 2)

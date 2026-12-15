@@ -8,20 +8,20 @@ import storeLoadManifest, storeReadSkill from store
 import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
 
 class ApplyReport {
-    agentsUpdated: list<str>
+    agentsUpdated: List<str>
     skillsWritten: int
     mcpsWritten: int
     memoryInjected: int
     dryRun: bool
-    actions: list<str>
+    actions: List<str>
 
     func init(dryRun: bool) {
-        this.agentsUpdated = list<str>()
+        this.agentsUpdated = List<str>()
         this.skillsWritten = 0
         this.mcpsWritten = 0
         this.memoryInjected = 0
         this.dryRun = dryRun
-        this.actions = list<str>()
+        this.actions = List<str>()
     }
 }
 

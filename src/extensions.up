@@ -13,20 +13,20 @@ import syncGitBin from sync
 class ExtResult {
     ok: bool
     packId: str
-    skillsAdded: list<str>
-    mcpsAdded: list<str>
+    skillsAdded: List<str>
+    mcpsAdded: List<str>
     message: str
 
     func init(ok: bool, msg: str) {
         this.ok = ok
         this.packId = ""
-        this.skillsAdded = list<str>()
-        this.mcpsAdded = list<str>()
+        this.skillsAdded = List<str>()
+        this.mcpsAdded = List<str>()
         this.message = msg
     }
 }
 
-func extNormalizeSpec(spec: str) -> list<str> {
+func extNormalizeSpec(spec: str) -> List<str> {
     # Returns [packId, cloneUrl, refName]
     s = spec.trim()
     refName = ""
@@ -104,13 +104,13 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
             cmd = ""
             if doc.has("command") { cmd = doc.get("command").asStr() }
             if cmd == "" { continue }
-            args = list<str>()
+            args = List<str>()
             if doc.has("args") && doc.get("args").kind() == "array" {
                 aj = doc.get("args")
                 for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
             }
-            eks = list<str>()
-            evs = list<str>()
+            eks = List<str>()
+            evs = List<str>()
             if doc.has("env") && doc.get("env").kind() == "object" {
                 ej = doc.get("env")
                 ks = ej.keys()
@@ -147,13 +147,13 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
                 if srv.kind() != "object" || !srv.has("command") { continue }
                 cmd = srv.get("command").asStr()
                 if cmd == "" { continue }
-                args = list<str>()
+                args = List<str>()
                 if srv.has("args") && srv.get("args").kind() == "array" {
                     aj = srv.get("args")
                     for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
                 }
-                eks = list<str>()
-                evs = list<str>()
+                eks = List<str>()
+                evs = List<str>()
                 if srv.has("env") && srv.get("env").kind() == "object" {
                     ej = srv.get("env")
                     ek = ej.keys()

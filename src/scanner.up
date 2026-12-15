@@ -27,24 +27,24 @@ class AgentSpec {
 }
 
 class ScanReport {
-    agentsDetected: list<str>
+    agentsDetected: List<str>
     skillsImported: int
     mcpsImported: int
     secretsRedacted: int
-    warnings: list<str>
+    warnings: List<str>
 
     func init() {
-        this.agentsDetected = list<str>()
+        this.agentsDetected = List<str>()
         this.skillsImported = 0
         this.mcpsImported = 0
         this.secretsRedacted = 0
-        this.warnings = list<str>()
+        this.warnings = List<str>()
     }
 }
 
-func scannerAllAgents() -> list<AgentSpec> {
+func scannerAllAgents() -> List<AgentSpec> {
     home = upHomeDir()
-    out = list<AgentSpec>()
+    out = List<AgentSpec>()
     out.push(AgentSpec(
         "gemini",
         "Antigravity / Gemini",
@@ -121,9 +121,9 @@ func scannerAgentPresent(spec: AgentSpec) -> bool {
     return false
 }
 
-func scannerDetectAgents() -> list<str> {
+func scannerDetectAgents() -> List<str> {
     specs = scannerAllAgents()
-    out = list<str>()
+    out = List<str>()
     for i in range(len(specs)) {
         if scannerAgentPresent(specs[i]) {
             out.push(specs[i].id)
@@ -190,7 +190,7 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
         if cmd == "" && srv.has("serverUrl") { cmd = srv.get("serverUrl").asStr() }
         if cmd == "" { continue }
 
-        args = list<str>()
+        args = List<str>()
         if srv.has("args") && srv.get("args").kind() == "array" {
             aj = srv.get("args")
             for k in range(aj.len()) {
@@ -198,8 +198,8 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
             }
         }
 
-        envKeys = list<str>()
-        envVals = list<str>()
+        envKeys = List<str>()
+        envVals = List<str>()
         if srv.has("env") && srv.get("env").kind() == "object" {
             ej = srv.get("env")
             eks = ej.keys()
@@ -211,8 +211,8 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
             }
         }
 
-        hdrKeys = list<str>()
-        hdrVals = list<str>()
+        hdrKeys = List<str>()
+        hdrVals = List<str>()
         if srv.has("headers") && srv.get("headers").kind() == "object" {
             hj = srv.get("headers")
             hks = hj.keys()
@@ -243,8 +243,8 @@ func scannerStripQuotes(raw: str) -> str {
     return t
 }
 
-func scannerParseTomlStringArray(raw: str) -> list<str> {
-    out = list<str>()
+func scannerParseTomlStringArray(raw: str) -> List<str> {
+    out = List<str>()
     t = raw.trim()
     if !t.startsWith("[") || !t.endsWith("]") { return out }
     inner = t.readN(1, len(t) - 2).toStr().trim()
@@ -265,11 +265,11 @@ func scannerImportCodexToml(tomlFile: str, source: str, rep: ScanReport) {
     curName = ""
     curSub = ""
     curCmd = ""
-    curArgs = list<str>()
-    curEnvK = list<str>()
-    curEnvV = list<str>()
-    curHdrK = list<str>()
-    curHdrV = list<str>()
+    curArgs = List<str>()
+    curEnvK = List<str>()
+    curEnvV = List<str>()
+    curHdrK = List<str>()
+    curHdrV = List<str>()
 
     for i in range(len(lines) + 1) {
         isEnd = i == len(lines)
@@ -306,11 +306,11 @@ func scannerImportCodexToml(tomlFile: str, source: str, rep: ScanReport) {
                 curName = nextName
                 curSub = nextSub
                 curCmd = ""
-                curArgs = list<str>()
-                curEnvK = list<str>()
-                curEnvV = list<str>()
-                curHdrK = list<str>()
-                curHdrV = list<str>()
+                curArgs = List<str>()
+                curEnvK = List<str>()
+                curEnvV = List<str>()
+                curHdrK = List<str>()
+                curHdrV = List<str>()
             } else {
                 curSub = nextSub
             }

@@ -18,10 +18,10 @@ class RouteRule {
     budgetTokens: int
     enabled: bool
     defaultMode: str
-    extraArgs: list<str>
+    extraArgs: List<str>
     binary: str
 
-    func init(agent: str, model: str, priority: int, budgetTokens: int, enabled: bool, defaultMode: str, extraArgs: list<str>, binary: str) {
+    func init(agent: str, model: str, priority: int, budgetTokens: int, enabled: bool, defaultMode: str, extraArgs: List<str>, binary: str) {
         this.agent = agent
         this.model = model
         this.priority = priority
@@ -36,9 +36,9 @@ class RouteRule {
 class RouteConfig {
     windowDays: int
     fallbackOnError: bool
-    rules: list<RouteRule>
+    rules: List<RouteRule>
 
-    func init(windowDays: int, fallbackOnError: bool, rules: list<RouteRule>) {
+    func init(windowDays: int, fallbackOnError: bool, rules: List<RouteRule>) {
         this.windowDays = windowDays
         this.fallbackOnError = fallbackOnError
         this.rules = rules
@@ -100,12 +100,12 @@ class RunResult {
 }
 
 func routeDefaultConfig() -> RouteConfig {
-    rules = list<RouteRule>()
-    rules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "safe", list<str>(), ""))
-    rules.push(RouteRule("codex", "gpt-5-codex", 2, 500000, true, "sandbox", list<str>(), ""))
-    rules.push(RouteRule("gemini", "gemini-3.5-flash", 3, 1000000, true, "safe", list<str>(), ""))
-    rules.push(RouteRule("copilot", "gpt-5", 4, 300000, true, "safe", list<str>(), ""))
-    rules.push(RouteRule("opencode", "default", 5, 0, true, "safe", list<str>(), ""))
+    rules = List<RouteRule>()
+    rules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "safe", List<str>(), ""))
+    rules.push(RouteRule("codex", "gpt-5-codex", 2, 500000, true, "sandbox", List<str>(), ""))
+    rules.push(RouteRule("gemini", "gemini-3.5-flash", 3, 1000000, true, "safe", List<str>(), ""))
+    rules.push(RouteRule("copilot", "gpt-5", 4, 300000, true, "safe", List<str>(), ""))
+    rules.push(RouteRule("opencode", "default", 5, 0, true, "safe", List<str>(), ""))
     return RouteConfig(1, true, rules)
 }
 
@@ -123,7 +123,7 @@ func routeLoadConfig() -> RouteConfig {
     fb = true
     if doc.has("fallbackOnError") { fb = doc.get("fallbackOnError").asBool() }
 
-    rules = list<RouteRule>()
+    rules = List<RouteRule>()
     arr = doc.get("rules")
     if arr.kind() == "array" {
         for i in range(arr.len()) {
@@ -142,7 +142,7 @@ func routeLoadConfig() -> RouteConfig {
             if it.has("defaultMode") && it.get("defaultMode").asStr() != "" {
                 dm = it.get("defaultMode").asStr().toLower().trim()
             }
-            ex = list<str>()
+            ex = List<str>()
             if it.has("extraArgs") && it.get("extraArgs").kind() == "array" {
                 ea = it.get("extraArgs")
                 for k in range(ea.len()) { ex.push(ea.at(k).asStr()) }
@@ -190,7 +190,7 @@ func routeNormalizeMode(mode: str) -> str {
     return "safe"
 }
 
-func routeModeArgs(agent: str, mode: str) -> list<str> {
+func routeModeArgs(agent: str, mode: str) -> List<str> {
     ag = agent.toLower().trim()
     m = routeNormalizeMode(mode)
     if ag == "claude" {
@@ -209,20 +209,20 @@ func routeModeArgs(agent: str, mode: str) -> list<str> {
         if m == "auto" { return ["--approval-mode", "auto_edit"] }
         if m == "sandbox" { return ["--sandbox"] }
         if m == "yolo" { return ["--yolo"] }
-        return list<str>()
+        return List<str>()
     }
     if ag == "copilot" {
         if m == "auto" { return ["--allow-all-tools"] }
         if m == "sandbox" { return ["--deny-tool", "shell"] }
         if m == "yolo" { return ["--allow-all-tools", "--allow-all-paths"] }
-        return list<str>()
+        return List<str>()
     }
     if ag == "opencode" {
         if m == "auto" || m == "yolo" { return ["--auto"] }
         if m == "sandbox" { return ["--readonly"] }
-        return list<str>()
+        return List<str>()
     }
-    return list<str>()
+    return List<str>()
 }
 
 func routeResolveBinary(rule: RouteRule) -> str {
@@ -240,7 +240,7 @@ func routeBinaryAvailable(binPath: str) -> bool {
     return process.exec("command -v " + shellQuote(b) + " >/dev/null 2>&1") == 0
 }
 
-func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: list<str>) -> str {
+func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: List<str>) -> str {
     bin = routeResolveBinary(rule)
     ag = rule.agent.toLower().trim()
     mdl = rule.model
@@ -249,7 +249,7 @@ func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, 
     if modeOv.trim() != "" { md = routeNormalizeMode(modeOv) }
     else { md = routeNormalizeMode(md) }
 
-    parts = list<str>()
+    parts = List<str>()
     parts.push(shellQuote(bin))
 
     # Agent-specific immediate non-interactive invoke prefix
@@ -297,9 +297,9 @@ func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, 
     return parts.join(" ")
 }
 
-func routeSortedIndices(rules: list<RouteRule>) -> list<int> {
+func routeSortedIndices(rules: List<RouteRule>) -> List<int> {
     n = len(rules)
-    idx = list<int>()
+    idx = List<int>()
     for i in range(n) { idx.push(i) }
     # Simple stable insertion sort by priority ascending
     for i in range(1, n) {
@@ -315,8 +315,8 @@ func routeSortedIndices(rules: list<RouteRule>) -> list<int> {
     return idx
 }
 
-func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: list<str>, requireBinary: bool) -> list<RouteDecision> {
-    out = list<RouteDecision>()
+func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: List<str>, requireBinary: bool) -> List<RouteDecision> {
+    out = List<RouteDecision>()
     us = usageSummarize(cfg.windowDays)
     order = routeSortedIndices(cfg.rules)
     forced = forceAgent.toLower().trim()
@@ -357,7 +357,7 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
     return out
 }
 
-func routeRunShellCapture(cmdLine: str) -> list<str> {
+func routeRunShellCapture(cmdLine: str) -> List<str> {
     # Returns [exitCodeStr, stdoutStderr]
     marker = "__UPPED_ROUTE_RC__="
     wrapped = "(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?"
@@ -369,7 +369,7 @@ func routeRunShellCapture(cmdLine: str) -> list<str> {
     return [rcPart, outPart]
 }
 
-func routeExecute(prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: list<str>, dryRun: bool) -> RunResult {
+func routeExecute(prompt: str, forceAgent: str, modelOv: str, modeOv: str, passthroughArgs: List<str>, dryRun: bool) -> RunResult {
     cleanPrompt = prompt.trim()
     if cleanPrompt == "" {
         return RunResult(false, "prompt is required (example: upped run \"summarize repo\")")
@@ -438,7 +438,7 @@ func routeExecute(prompt: str, forceAgent: str, modelOv: str, modeOv: str, passt
     return failAll
 }
 
-func routeUpsertRule(agentId: str, priority: int, budgetTokens: int, model: str, mode: str, extraArgs: list<str>, clearArgs: bool, binPath: str) -> bool {
+func routeUpsertRule(agentId: str, priority: int, budgetTokens: int, model: str, mode: str, extraArgs: List<str>, clearArgs: bool, binPath: str) -> bool {
     ag = agentId.toLower().trim()
     if ag == "" { return false }
     cfg = routeLoadConfig()
@@ -450,7 +450,7 @@ func routeUpsertRule(agentId: str, priority: int, budgetTokens: int, model: str,
             if budgetTokens >= 0 { r.budgetTokens = budgetTokens }
             if model != "" { r.model = model }
             if mode != "" { r.defaultMode = routeNormalizeMode(mode) }
-            if clearArgs { r.extraArgs = list<str>() }
+            if clearArgs { r.extraArgs = List<str>() }
             if len(extraArgs) > 0 { r.extraArgs = extraArgs }
             if binPath != "" { r.binary = binPath }
             found = true

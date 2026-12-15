@@ -82,8 +82,8 @@ func memAdd(text: str, tag: str) -> str {
     return id
 }
 
-func memList() -> list<MemoryItem> {
-    out = list<MemoryItem>()
+func memList() -> List<MemoryItem> {
+    out = List<MemoryItem>()
     doc = memLoadDoc()
     items = doc.get("items")
     for i in range(items.len()) {
@@ -99,11 +99,11 @@ func memList() -> list<MemoryItem> {
     return out
 }
 
-func memFind(query: str) -> list<MemoryItem> {
+func memFind(query: str) -> List<MemoryItem> {
     q = query.toLower().trim()
     all = memList()
     if q == "" { return all }
-    out = list<MemoryItem>()
+    out = List<MemoryItem>()
     for i in range(len(all)) {
         it = all[i]
         if it.text.toLower().contains(q) || it.tag.toLower().contains(q) || it.id.toLower() == q {

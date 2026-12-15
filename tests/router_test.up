@@ -64,14 +64,14 @@ test "per-agent mode flag translation and command builder cover claude, codex, g
     assertTrue(c1.contains("'--verbose'"))
     assertTrue(c1.contains("-p 'fix bug'"))
 
-    rCodex = RouteRule("codex", "gpt-5-codex", 2, 1000, true, "sandbox", list<str>(), "")
-    c2 = routeBuildCommand(rCodex, "run tests", "gpt-5-mini", "", list<str>())
+    rCodex = RouteRule("codex", "gpt-5-codex", 2, 1000, true, "sandbox", List<str>(), "")
+    c2 = routeBuildCommand(rCodex, "run tests", "gpt-5-mini", "", List<str>())
     assertTrue(c2.contains("exec -m 'gpt-5-mini'"))
     assertTrue(c2.contains("'--sandbox' 'workspace-write'"))
     assertTrue(c2.endsWith("'run tests'"))
 
-    rOc = RouteRule("opencode", "default", 5, 0, true, "safe", list<str>(), "")
-    c3 = routeBuildCommand(rOc, "explain", "", "auto", list<str>())
+    rOc = RouteRule("opencode", "default", 5, 0, true, "safe", List<str>(), "")
+    c3 = routeBuildCommand(rOc, "explain", "", "auto", List<str>())
     assertTrue(c3.contains("run '--auto' 'explain'"))
 }
 
@@ -89,38 +89,38 @@ test "priority token-budget exhaustion automatically drains priority 1 then spil
     os.setEnv("UPPED_AGENT_BIN_GEMINI", mockGm)
 
     # Set tight budgets: claude=220 tokens (priority 1), codex=220 tokens (priority 2), gemini=unlimited (priority 3)
-    assertTrue(routeUpsertRule("claude", 1, 220, "claude-sonnet-4", "auto", list<str>(), false, ""))
-    assertTrue(routeUpsertRule("codex", 2, 220, "gpt-5-codex", "auto", list<str>(), false, ""))
-    assertTrue(routeUpsertRule("gemini", 3, 0, "gemini-3.5-flash", "auto", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("claude", 1, 220, "claude-sonnet-4", "auto", List<str>(), false, ""))
+    assertTrue(routeUpsertRule("codex", 2, 220, "gpt-5-codex", "auto", List<str>(), false, ""))
+    assertTrue(routeUpsertRule("gemini", 3, 0, "gemini-3.5-flash", "auto", List<str>(), false, ""))
     assertTrue(routeSetEnabled("copilot", false))
     assertTrue(routeSetEnabled("opencode", false))
 
     # Run 1 -> drains claude (records ~175 tokens)
-    r1 = routeExecute("audit auth handler", "", "", "", list<str>(), false)
+    r1 = routeExecute("audit auth handler", "", "", "", List<str>(), false)
     assertTrue(r1.ok)
     assertEq(r1.agent, "claude")
     assertTrue(r1.output.contains("AGENT=claude"))
     assertTrue(r1.output.contains("--permission-mode acceptEdits"))
 
     # Run 2 -> still claude (175 < 220), drains past 220
-    r2 = routeExecute("audit billing handler", "", "", "", list<str>(), false)
+    r2 = routeExecute("audit billing handler", "", "", "", List<str>(), false)
     assertTrue(r2.ok)
     assertEq(r2.agent, "claude")
 
     # Run 3 -> claude exhausted (>= 220), automatically spills over to priority 2 (codex)
-    r3 = routeExecute("write unit tests", "", "", "", list<str>(), false)
+    r3 = routeExecute("write unit tests", "", "", "", List<str>(), false)
     assertTrue(r3.ok)
     assertEq(r3.agent, "codex")
     assertTrue(r3.output.contains("AGENT=codex"))
     assertTrue(r3.output.contains("--full-auto"))
 
     # Run 4 -> still codex, drains past 220
-    r4 = routeExecute("write integration tests", "", "", "", list<str>(), false)
+    r4 = routeExecute("write integration tests", "", "", "", List<str>(), false)
     assertTrue(r4.ok)
     assertEq(r4.agent, "codex")
 
     # Run 5 -> codex also exhausted, spills over to priority 3 (gemini)
-    r5 = routeExecute("summarize changelog", "", "", "", list<str>(), false)
+    r5 = routeExecute("summarize changelog", "", "", "", List<str>(), false)
     assertTrue(r5.ok)
     assertEq(r5.agent, "gemini")
     assertTrue(r5.output.contains("AGENT=gemini"))
@@ -153,26 +153,26 @@ test "automatic fallback on error and CLI route/run subcommands" {
     os.setEnv("UPPED_AGENT_BIN_CLAUDE", mockFail)
     os.setEnv("UPPED_AGENT_BIN_CODEX", mockOk)
 
-    assertTrue(routeUpsertRule("claude", 1, 50000, "claude-sonnet-4", "safe", list<str>(), false, ""))
-    assertTrue(routeUpsertRule("codex", 2, 50000, "gpt-5-codex", "sandbox", list<str>(), false, ""))
+    assertTrue(routeUpsertRule("claude", 1, 50000, "claude-sonnet-4", "safe", List<str>(), false, ""))
+    assertTrue(routeUpsertRule("codex", 2, 50000, "gpt-5-codex", "sandbox", List<str>(), false, ""))
     assertTrue(routeSetEnabled("gemini", false))
     assertTrue(routeSetEnabled("copilot", false))
     assertTrue(routeSetEnabled("opencode", false))
 
     # Primary claude fails (exit 1), automatically falls back to codex
-    rr = routeExecute("fix build", "", "", "", list<str>(), false)
+    rr = routeExecute("fix build", "", "", "", List<str>(), false)
     assertTrue(rr.ok)
     assertTrue(rr.fallbackUsed)
     assertEq(rr.attempts, 2)
     assertEq(rr.agent, "codex")
 
     # Forced failing agent does not fall back silently
-    rf = routeExecute("fix build", "claude", "", "", list<str>(), false)
+    rf = routeExecute("fix build", "claude", "", "", List<str>(), false)
     assertFalse(rf.ok)
     assertEq(rf.exitCode, 1)
 
     # Empty prompt rejected cleanly
-    assertFalse(routeExecute("", "", "", "", list<str>(), false).ok)
+    assertFalse(routeExecute("", "", "", "", List<str>(), false).ok)
 
     # CLI route & run commands
     term.setColor(false)

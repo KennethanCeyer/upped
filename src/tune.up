@@ -24,14 +24,14 @@ class TuneRecommendation {
 }
 
 class TuneReport {
-    recommendations: list<TuneRecommendation>
+    recommendations: List<TuneRecommendation>
     estimatedSavings: int
     applied: bool
     lazyMarked: int
     memoryDeduped: int
 
     func init(applied: bool) {
-        this.recommendations = list<TuneRecommendation>()
+        this.recommendations = List<TuneRecommendation>()
         this.estimatedSavings = 0
         this.applied = applied
         this.lazyMarked = 0
@@ -52,7 +52,7 @@ func tuneRun(doApply: bool) -> TuneReport {
     mcps = doc.get("mcp")
     mks = mcps.keys()
     mks.sort()
-    eagerNames = list<str>()
+    eagerNames = List<str>()
     for i in range(len(mks)) {
         mn = mks[i]
         srv = mcps.get(mn)
