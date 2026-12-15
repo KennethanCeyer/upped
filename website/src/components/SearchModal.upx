@@ -119,7 +119,7 @@ export func SearchModal({ open, onClose, navigate }) {
                     ref={inputRef}
                     type="search"
                     className="search-input"
-                    placeholder="Search sync, routing, MCP, upcom, doctor, tune..."
+                    placeholder="Search memory, learn, audit, sync, routing, MCP, upcom..."
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     aria-label="Search upped documentation"

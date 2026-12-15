@@ -40,10 +40,58 @@ export const DOC_CHAPTERS = [
             {
                 id: "prompt-memory",
                 heading: "Personal Prompt Memory",
-                body: "Save recurring personal rules once and propagate them across every agent. upped writes entries strictly between <!-- upped:start --> and <!-- upped:end --> markers so handwritten instructions outside that block stay untouched.",
+                body: "Save recurring personal rules once and propagate them across every agent. upped writes entries strictly between <!-- upped:start --> and <!-- upped:end --> markers so handwritten instructions outside that block stay untouched. See the Memory, Learn & Publish Guard chapter for full details on Learn Auto-Sync and the two-stage publish guard.",
                 codeTitle: "shell",
                 codeLang: "bash",
                 code: "upped mem add \"Always run tests and lint before committing\" --tag workflow\nupped mem ls\nupped mem find lint\nupped apply"
+            }
+        ]
+    },
+    {
+        slug: "memory-and-learning",
+        group: "Core Store",
+        title: "Memory, Learn & Publish Guard",
+        description: "Sync personal prompt memory across all six agents, auto-sync new lessons to private repositories with upped learn, and enforce the two-stage secret and privacy guard before publishing.",
+        sections: [
+            {
+                id: "synced-prompt-memory",
+                heading: "Synced Personal Prompt Memory",
+                body: "Recurring engineering rules, style preferences, and operational guardrails live once in ~/.upped/memory.json with an ID, optional category tag, and estimated token count. Running upped apply propagates every entry into each agent's native instructions file strictly between <!-- upped:start --> and <!-- upped:end --> markers without overwriting handwritten rules outside that block. Run upped tune --apply to deduplicate repeated entries automatically.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Save, inspect, search, and remove synced prompt memory\nupped mem add \"Always scan public pushes for secrets and PII\" --tag security\nupped mem ls\nupped mem find security\nupped mem rm m1\n\n# Propagate into GEMINI.md, CLAUDE.md, AGENTS.md, Cursor, and Copilot\nupped apply"
+            },
+            {
+                id: "learn-auto-sync",
+                heading: "Learn Auto-Sync (upped learn)",
+                body: "Whenever you teach an agent a new rule, create or edit a SKILL.md, add an MCP server, or save a memory entry, upped learn performs a single lookup across all detected agents, diffs added and updated items, redacts secrets into ${VAR} placeholders, and pushes automatically to your verified private GitHub kit repository. Agents connected via upped plug invoke the upped_learn MCP tool once after each lesson. When auto-sync is on, upped mem add and upped_memory_save also push new memory immediately.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Preview newly learned skills, MCP entries, and memory without writing\nupped learn --dry-run\n\n# Import changes and auto-sync to your verified private kit repository\nupped learn\n\n# Import locally without pushing, or toggle auto-sync on/off\nupped learn --no-sync\nupped learn --auto off\nupped learn --auto on"
+            },
+            {
+                id: "auto-sync-safety-gates",
+                heading: "Private-Only Auto-Sync Gates",
+                body: "upped learn never pushes to a public or unverified repository. Before pushing, it checks both the manifest visibility and live GitHub repository visibility, returning an explicit status so agents know how to respond.",
+                table: {
+                    headers: ["Status", "Condition", "Behavior"],
+                    rows: [
+                        ["synced", "Changes found and remote is verified private", "Commits and pushes after passing Stage 1 secret audit"],
+                        ["noop", "No new skills, MCP changes, or pending files", "Exits cleanly without creating an empty commit"],
+                        ["guarded", "Remote repository is public or visibility is unknown", "Keeps changes local; requires two-stage public publish guard before upped sync"],
+                        ["blocked", "Stage 1 secret audit detected critical or high findings", "Stops push and reports exact findings for Autofix or Cancel"],
+                        ["no-remote", "Store has not been synced to GitHub yet", "Keeps changes local; prompts you to run upped sync once"],
+                        ["disabled", "Auto-sync turned off via upped learn --auto off", "Imports changes locally without pushing"]
+                    ]
+                }
+            },
+            {
+                id: "two-stage-protection",
+                heading: "Two-Stage Secret & Privacy Protection",
+                body: "Every public publish passes a mandatory two-stage safety guard. Stage 1 (upped audit --public) deterministically scans mcp/*.json (env, headers, args, url), skills/*/SKILL.md, memory.json, upped.json, and router.json for raw tokens, API keys, auth headers, PEM blocks, database URIs, private or raw IP endpoints, credential paths, confidential markers, emails, and local home paths. Running upped audit --public --fix automatically parameterizes MCP secrets into ${VAR}, redacts raw tokens in skills and memory, and normalizes home paths to ~/. Stage 2 emits a full publicInventory with memoryPreviews for LLM semantic inspection (real names, employer or client names, internal project IDs, codenames, personal rules) and requires explicit user Autofix or Cancel confirmation before upped_sync accepts acceptPublic=true and llmReviewed=true.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Stage 1: deterministic secret and privacy audit\nupped audit --public\n\n# Safe autofix: parameterize MCP env/headers, redact tokens, normalize ~/\nupped audit --public --fix\n\n# Re-verify 0 critical/high findings, then publish after Stage 2 user approval\nupped audit --public\nupped sync --public --accept-public"
             }
         ]
     },
@@ -251,16 +299,17 @@ export const DOC_CHAPTERS = [
             },
             {
                 id: "core-mcp-tools",
-                heading: "Core Management & Audit MCP Tools",
-                body: "Alongside the eleven upped_comm_* tools, upped mcp exposes thirteen core management and security tools over stdio JSON-RPC 2.0, for twenty-four local MCP tools in total.",
+                heading: "Core Management, Learn & Audit MCP Tools",
+                body: "Alongside the eleven upped_comm_* tools, upped mcp exposes fourteen core management, learning, and security tools over stdio JSON-RPC 2.0, for twenty-five local MCP tools in total.",
                 table: {
                     headers: ["MCP Tool", "Operation"],
                     rows: [
-                        ["upped_scan / upped_list", "Scan local agents (redacting MCP env & headers) and list tracked items"],
-                        ["upped_audit", "Run Stage 1 rule-based secret/privacy audit (+ autofix) and emit Stage 2 LLM review inventory"],
-                        ["upped_apply / upped_sync", "Propagate locally or sync ~/.upped to GitHub with private-first and 2-stage public guard"],
+                        ["upped_scan / upped_list", "Scan local agents (redacting MCP env and headers) and list tracked items"],
+                        ["upped_learn", "Run one lookup for new or edited skills, MCP configs, and memory, then auto-sync to a verified private repo"],
+                        ["upped_audit", "Run Stage 1 rule-based secret and privacy audit (with optional autofix) and emit Stage 2 LLM review inventory"],
+                        ["upped_apply / upped_sync", "Propagate locally or sync ~/.upped to GitHub with private-first and two-stage public guard"],
                         ["upped_get", "Pull and install a public community extension pack"],
-                        ["upped_memory_save / search", "Save and query personal prompt memory entries"],
+                        ["upped_memory_save / search", "Save and query personal prompt memory entries (auto-syncs privately when enabled)"],
                         ["upped_usage", "Summarize unified token consumption and estimated spend"],
                         ["upped_route / upped_run", "Inspect routing budgets and plan or execute routed prompts"],
                         ["upped_doctor / upped_tune", "Run diagnostics, safe auto-fixes, and context token optimization"]

@@ -11,8 +11,15 @@ const UPPED_FAQ = [
     {
         id: "upped-secrets",
         title: "Does `upped` ever upload API keys, headers, or private context to GitHub?",
-        body: "No. `upped` redacts MCP `env` and `headers` into `${VAR}` placeholders, creates private repositories by default, and enforces a 2-stage public publish guard: Stage 1 rule-based audit (`upped audit --public`) plus Stage 2 LLM semantic review requiring explicit Autofix or Cancel.",
-        docHref: "/docs/sync-and-backup",
+        body: "No. `upped` redacts MCP `env` and `headers` into `${VAR}` placeholders, creates private repositories by default, blocks auto-sync on public repos, and enforces a two-stage public publish guard: Stage 1 rule-based audit (`upped audit --public`) plus Stage 2 LLM semantic review requiring explicit Autofix or Cancel.",
+        docHref: "/docs/memory-and-learning",
+        docLabel: "Show more in Docs"
+    },
+    {
+        id: "upped-learn-memory",
+        title: "How do personal prompt memory and Learn Auto-Sync work?",
+        body: "Store recurring rules once with `upped mem add` and `upped apply` injects them between `<!-- upped:start -->` and `<!-- upped:end -->` markers across all six agents without touching handwritten notes. After any new rule or `SKILL.md` edit, `upped learn` (or MCP `upped_learn`) imports changes in one lookup and pushes automatically only when the remote repository is verified private.",
+        docHref: "/docs/memory-and-learning",
         docLabel: "Show more in Docs"
     },
     {
@@ -42,19 +49,19 @@ const INSTALL_CMD = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer
 
 const WORKFLOWS = [
     {
-        icon: "ri-folder-shield-2-line",
-        title: "Track & Generalize",
-        text: "Scan Claude Code, Gemini, Codex, Cursor, Copilot, and OpenCode into ~/.upped. Sensitive MCP keys are parameterized into ${VAR} placeholders automatically."
+        icon: "ri-brain-line",
+        title: "Prompt Memory & Learn Auto-Sync",
+        text: "Save recurring rules once in memory.json, inject safely inside managed markers across 6 agents, and auto-sync new lessons via upped learn to verified private repos."
     },
     {
-        icon: "ri-git-repository-private-line",
-        title: "Private-First Sync & 2-Stage Audit",
-        text: "Back up to private GitHub repos by default. Public publishes pass Stage 1 rule-based scanning (tokens, headers, IPs, certs, local paths) and Stage 2 LLM review with Autofix or Cancel."
+        icon: "ri-shield-keyhole-line",
+        title: "Two-Stage Secret & Privacy Guard",
+        text: "Parameterize MCP env and headers into ${VAR}, block public auto-sync, and enforce Stage 1 rule scanning (upped audit --public) plus Stage 2 LLM review with Autofix or Cancel."
     },
     {
         icon: "ri-download-cloud-2-line",
-        title: "Community Pull",
-        text: "Install public skill and MCP bundles in one line via upped get owner/repo@v1.0.0. Pin releases, inspect diffs, and remove packs cleanly with upped rm."
+        title: "Private Sync & Community Pull",
+        text: "Back up ~/.upped to private GitHub repos by default, restore on a new machine with upped pull, or install public packs via upped get owner/repo@v1.0.0."
     },
     {
         icon: "ri-route-line",
@@ -74,6 +81,19 @@ const WORKFLOWS = [
 ]
 
 const PREVIEW_TABS = [
+    {
+        id: "learn",
+        label: "Memory, Learn & Guard",
+        eyebrow: "Synced memory & safe publishing",
+        heading: "Persist new lessons automatically with two-stage secret protection",
+        bullets: [
+            "Saves tagged prompt memory inside non-destructive <!-- upped:start/end --> blocks",
+            "upped learn imports edited skills and memory in one lookup and pushes privately only",
+            "upped audit --public enforces Stage 1 rule scanning + Stage 2 LLM review before public sync"
+        ],
+        title: "shell",
+        code: "upped mem add \"Always run tests before push\" --tag workflow\nupped learn --dry-run\nupped learn\n\n# Before any public publish: Stage 1 scan + autofix\nupped audit --public\nupped audit --public --fix"
+    },
     {
         id: "sync",
         label: "Sync & Restore",
@@ -130,7 +150,7 @@ const PREVIEW_TABS = [
 
 export func HomePage({ navigate, theme }) {
     const [copiedInstall, setCopiedInstall] = useState(false)
-    const [activeTab, setActiveTab] = useState("sync")
+    const [activeTab, setActiveTab] = useState("learn")
     const [heroView, setHeroView] = useState("cast")
 
     const copyInstall = () => {
@@ -237,8 +257,8 @@ export func HomePage({ navigate, theme }) {
                     <span className="metric-label">Claude, Gemini, Codex, Cursor, Copilot, OpenCode</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">24 Tools</span>
-                    <span className="metric-label">Stdio MCP server with audit, IPC & presence</span>
+                    <span className="metric-value tnum">25 Tools</span>
+                    <span className="metric-label">Stdio MCP server with learn, audit, IPC & presence</span>
                 </div>
                 <div className="metric-item">
                     <span className="metric-value tnum">0 Ports</span>
@@ -323,10 +343,10 @@ export func HomePage({ navigate, theme }) {
             <div className="container">
                 <h2 className="section-title section-title-sp">Read the docs.</h2>
                 <div className="feature-grid">
-                    <a href="/docs/quick-start" className="feature-item" onClick={(e) => go(e, "/docs/quick-start")}>
-                        <i className="ri-book-2-line feature-icon" aria-hidden="true" />
-                        <h3 className="feature-title">Canonical Store & Sync</h3>
-                        <p className="feature-text">Understand ~/.upped layout, secret redaction, private-first GitHub sync, and tagged snapshots.</p>
+                    <a href="/docs/memory-and-learning" className="feature-item" onClick={(e) => go(e, "/docs/memory-and-learning")}>
+                        <i className="ri-shield-keyhole-line feature-icon" aria-hidden="true" />
+                        <h3 className="feature-title">Memory, Learn & Publish Guard</h3>
+                        <p className="feature-text">Propagate prompt memory inside managed markers, auto-sync lessons privately with upped learn, and run two-stage public audits.</p>
                     </a>
                     <a href="/docs/routing-and-usage" className="feature-item" onClick={(e) => go(e, "/docs/routing-and-usage")}>
                         <i className="ri-equalizer-line feature-icon" aria-hidden="true" />
@@ -336,7 +356,7 @@ export func HomePage({ navigate, theme }) {
                     <a href="/docs/agent-comm" className="feature-item" onClick={(e) => go(e, "/docs/agent-comm")}>
                         <i className="ri-share-forward-line feature-icon" aria-hidden="true" />
                         <h3 className="feature-title">Local IPC, Presence & MCP</h3>
-                        <p className="feature-text">Review all twenty-four local MCP tools including zero-port AF_UNIX IPC, context-safe worktree presence, and 2-stage publish audits.</p>
+                        <p className="feature-text">Review all twenty-five local MCP tools including zero-port AF_UNIX IPC, context-safe worktree presence, learn auto-sync, and publish audits.</p>
                     </a>
                 </div>
             </div>

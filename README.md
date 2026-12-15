@@ -235,16 +235,17 @@ When you attach `upped` to your agents with `upped plug`, the single `upped mcp`
 
 ## Managing Prompt Memory and Token Usage
 
-Personal rules that you repeat across sessions can be stored once and synced to every agent's instructions file.
+Personal rules and engineering conventions that you repeat across sessions can be stored once in `~/.upped/memory.json` and propagated to every agent's instructions file (`GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/upped.mdc`, and `copilot-instructions.md`).
 
 ```bash
 upped mem add "Always run tests and lint before committing" --tag workflow
 upped mem ls
 upped mem find lint
+upped mem rm m1
 upped apply
 ```
 
-`upped` writes memory entries strictly between `<!-- upped:start -->` and `<!-- upped:end -->` markers so any handwritten instructions outside that block stay intact.
+`upped` tracks an estimated token count per memory item and writes entries strictly between `<!-- upped:start -->` and `<!-- upped:end -->` markers so handwritten instructions outside that block stay untouched. When Learn Auto-Sync is enabled against a verified private kit repository, `upped mem add` and `upped_memory_save` also commit and push new memory automatically right after saving. Running `upped tune --apply` removes duplicate memory items automatically to keep prompt overhead small.
 
 To see how many tokens your agents consume over time, check the unified usage dashboard.
 
@@ -255,6 +256,30 @@ upped usage add claude claude-sonnet-4 12000 4000
 ```
 
 The dashboard aggregates usage records across agents and displays totals, estimated cost, and visual breakdowns by agent and by model.
+
+## Secret and Privacy Protection
+
+Syncing agent setups across machines can accidentally expose API tokens, auth headers, private IP addresses, local home paths, or personal notes if pushed to a public repository. `upped` protects your kit with three layers of defense:
+
+1. **Automatic secret parameterization:** `upped init`, `upped scan`, `upped learn`, and `upped get` detect sensitive MCP `env` and `headers` values and replace them with `${VAR}` placeholders so raw credentials never enter `~/.upped`.
+2. **Private-first sync and auto-sync gate:** `upped sync` creates private GitHub repositories by default. `upped learn` auto-sync only pushes when the remote repository is verified private; if the remote is public or its visibility cannot be verified, `upped learn` returns `guarded` and keeps changes local.
+3. **Two-stage public publish guard (`upped audit --public`):** Before any public repository sync, `upped` requires both deterministic scanning and semantic review:
+
+```bash
+# Stage 1: deterministic secret and privacy scan
+upped audit --public
+
+# Safe autofix: parameterize MCP secrets, redact tokens, normalize home paths to ~/
+upped audit --public --fix
+
+# Explicit public publish after Stage 1 (0 critical/high) and Stage 2 LLM review
+upped sync --public --accept-public
+```
+
+| Stage | What It Inspects | Action on Findings |
+| --- | --- | --- |
+| Stage 1 (Deterministic Rules) | `mcp/*.json` (`env`, `headers`, `args`, `url`), `skills/*/SKILL.md`, `memory.json`, `upped.json`, `router.json` for API keys, bearer tokens, PEM keys, DB URIs, private or raw IPs, credential paths, confidential markers, emails, and local home paths | Blocks sync on critical or high findings; `upped audit --public --fix` parameterizes secrets into `${VAR}`, redacts raw tokens, and normalizes home paths to `~/` |
+| Stage 2 (LLM Semantic Review) | Structured `publicInventory` listing all public skills, MCP configs, and `memoryPreviews` for implicit private context (real names, employer or client names, internal project IDs, codenames, personal rules) | Presents findings and asks the user to choose **Autofix** or **Cancel**; `upped_sync` enforces both `acceptPublic=true` and `llmReviewed=true` |
 
 ## Diagnostics and Optimization
 
@@ -284,7 +309,7 @@ upped tune --apply
 Keep the following operational boundaries in mind when running `upped`:
 
 - **Autonomous execution modes:** Flags such as `--auto` and `--yolo` forward permissive approval modes to third-party agent CLIs. Confirm the target command with `--dry-run` first, and prefer `--safe` or `--sandbox` for unfamiliar repositories.
-- **2-stage public publish guard:** `upped init`, `upped scan`, and `upped audit --fix` automatically parameterize MCP `env` and `headers` secrets into `${VAR}` placeholders. Before any public repository sync, `upped audit --public` runs Stage 1 deterministic scanning across skills, MCP configs, memory, manifest, and router files (tokens, keys, auth headers, private IPs, credential paths, confidential markers, emails, and local home paths) and emits a full public inventory for Stage 2 LLM semantic review requiring explicit Autofix or Cancel confirmation (`upped_sync` enforces `acceptPublic=true` and `llmReviewed=true`). Always review `git diff` inside `~/.upped` before pushing publicly.
+- **Two-stage public publish guard:** Always review both Stage 1 rule findings (`upped audit --public`) and Stage 2 semantic review items (skills, MCP configs, and personal memory entries) plus `git diff` inside `~/.upped` before pushing to a public repository.
 - **Third-party extension packs:** Running `upped get owner/repo` imports skills and MCP server definitions from an external repository that may run arbitrary local commands once applied. Inspect any community repository before installing it.
 - **Environment responsibility and liability:** Security depends on your local machine permissions, GitHub visibility settings, and underlying agent versions. `upped` is built on the experimental `up` toolchain and is provided as-is without warranty or liability for unintended agent actions, data loss, or credential exposure.
 
