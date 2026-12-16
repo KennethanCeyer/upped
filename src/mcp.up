@@ -19,6 +19,7 @@ import tuneRun, tuneFormat from tune
 import routeLoadConfig, routeFormatTable, routeExecute from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
 import certAppendMcpTools, certIsMcpTool, certDispatchMcpTool from cert_transfer
+import totpAppendMcpTools, totpIsMcpTool, totpDispatchMcpTool from totp
 import learnRun, learnFormat, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 
 func mcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
@@ -120,6 +121,7 @@ func mcpBuildToolsList() -> Json {
 
     commAppendMcpTools(tools)
     certAppendMcpTools(tools)
+    totpAppendMcpTools(tools)
     return tools
 }
 
@@ -142,6 +144,9 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
     }
     if certIsMcpTool(name) {
         return certDispatchMcpTool(name, args)
+    }
+    if totpIsMcpTool(name) {
+        return totpDispatchMcpTool(name, args)
     }
     if name == "upped_scan" {
         ag = ""

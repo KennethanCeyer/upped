@@ -18,6 +18,7 @@ import storeLoadSession from upcom.session.store
 import fwFallbackSteps from upcom.platform.firewall
 import fileSanitizeName from upcom.transfer.files
 import setPrivateFilePerms from paths
+import uppedRequireTwoFactor from totp
 import hostParseList from host
 import IpRule, ipEvalRules, ipNormalize from cert_net
 import CertAuditEntry, certAuditAppend, certAuditQuery, certAuditVerify, certAuditStats, certAuditExport, certAuditRotate, certAuditPrune from cert_audit
@@ -1312,14 +1313,29 @@ func cmdCert(args: List<str>) -> int {
     if sub == "issue" { return cmdCertIssue(rest) }
     if sub == "ls" || sub == "list" { return cmdCertList(rest) }
     if sub == "info" || sub == "show" { return cmdCertInfo(rest) }
-    if sub == "share" || sub == "serve" { return cmdCertShare(rest) }
+    if sub == "share" || sub == "serve" {
+        if !uppedRequireTwoFactor(rest, "cert share") { return 1 }
+        return cmdCertShare(rest)
+    }
     if sub == "recv" || sub == "receive" || sub == "pull" { return cmdCertRecv(rest) }
-    if sub == "send" || sub == "push" { return cmdCertSend(rest) }
-    if sub == "revoke" { return cmdCertRevoke(rest) }
+    if sub == "send" || sub == "push" {
+        if !uppedRequireTwoFactor(rest, "cert send") { return 1 }
+        return cmdCertSend(rest)
+    }
+    if sub == "revoke" {
+        if !uppedRequireTwoFactor(rest, "cert revoke") { return 1 }
+        return cmdCertRevoke(rest)
+    }
     if sub == "unrevoke" { return cmdCertUnrevoke(rest) }
-    if sub == "rotate" { return cmdCertRotate(rest) }
+    if sub == "rotate" {
+        if !uppedRequireTwoFactor(rest, "cert rotate") { return 1 }
+        return cmdCertRotate(rest)
+    }
     if sub == "crl" { return cmdCertCrl(rest) }
-    if sub == "lockdown" { return cmdCertLockdown(rest) }
+    if sub == "lockdown" {
+        if !uppedRequireTwoFactor(rest, "cert lockdown") { return 1 }
+        return cmdCertLockdown(rest)
+    }
     if sub == "ip" { return cmdCertIp(rest) }
     if sub == "access" { return cmdCertAccess(rest) }
     if sub == "approve" { return cmdCertApproveDeny(true, rest) }

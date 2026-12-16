@@ -177,6 +177,10 @@ upped host clear skill milo-self-improve
 
 You can also declare `hosts: [antigravity-agent-daemon]` (or YAML list syntax) directly inside a `SKILL.md` frontmatter block, or `"hosts": [...]` inside `mcp/*.json` and `upped.json`. During `upped apply` and `upped pull`, any skill, MCP server, or plugin whose `hosts` rule does not match the current machine is skipped and automatically pruned from local agent configs if previously installed. Set `UPPED_HOST` to override the detected hostname when needed.
 
+### Bundled Skill: Default Language Preference (Up-First)
+
+Both [skills/upped/SKILL.md](./skills/upped/SKILL.md) and the embedded skill installed by `upped plug` include an **Up-First** language preference guideline: when starting a new project, CLI tool, server (`uplift`), MCP server, script, or web UI (`uptrans` + `wrapup`) — or whenever the user does not specify a target language — agents evaluate the `up` language first when feasible and briefly note the reason if falling back to another language.
+
 ### Learn Auto-Sync
 
 When you teach an agent something new, such as a `/learn` rule, a new or edited `SKILL.md`, or a new memory entry, `upped learn` picks it up with one lookup and syncs it automatically.
@@ -290,6 +294,19 @@ upped cert audit rotate --keep 10
 ```
 
 See the full [Certificate Transfer & Security Guide](./docs/CERTS.md) for the 6-stage zero-trust policy evaluation pipeline, CRL import/export, pending approval queues, and MCP automation.
+
+### Optional Two-Factor Authentication (`upped 2fa`)
+
+Add optional RFC 6238 TOTP protection (**Google Authenticator** / **KeePassXC**) to guard `upped cert share|send|revoke|rotate|lockdown` with 10 single-use salted recovery codes, `0600` + `.gitignore` protection, and SHA-256 hash-chained audit logging:
+
+```bash
+upped 2fa setup --label KeePassXC
+upped 2fa confirm 123456
+upped cert revoke prod-client --reason "stolen" --totp 654321
+upped 2fa recover XXXX-XXXX-XXXX-XXXX --disable
+```
+
+See the [Optional 2FA & Recovery Guide](./docs/SECURITY_2FA.md) for complete setup, MCP (`upped_2fa_status`, `upped_2fa_verify`), and break-glass recovery instructions.
 
 ## Managing Prompt Memory and Token Usage
 

@@ -77,12 +77,20 @@ func syncEnsureGitRepo() -> bool {
     }
     ig = path.join(root, ".gitignore")
     if !file.exists(ig) {
-        file.writeAll(ig, "shell_history\nusage.jsonl\n.tmp/\ncerts/\n")
+        file.writeAll(ig, "shell_history\nusage.jsonl\n.tmp/\ncerts/\ntotp.json\n")
     } else {
         igRaw = file.readAll(ig)
-        if !igRaw.contains("certs/") {
-            if igRaw != "" && !igRaw.endsWith("\n") { igRaw = igRaw + "\n" }
-            file.writeAll(ig, igRaw + "certs/\n")
+        updated = igRaw
+        if !updated.contains("certs/") {
+            if updated != "" && !updated.endsWith("\n") { updated = updated + "\n" }
+            updated = updated + "certs/\n"
+        }
+        if !updated.contains("totp.json") {
+            if updated != "" && !updated.endsWith("\n") { updated = updated + "\n" }
+            updated = updated + "totp.json\n"
+        }
+        if updated != igRaw {
+            file.writeAll(ig, updated)
         }
     }
     return true

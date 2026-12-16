@@ -139,6 +139,9 @@ test "one-line plug and unplug attach upped skill and local MCP without clobberi
     assertEq(len(rep.agentsPlugged), 2)
     assertTrue(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
     assertTrue(file.exists(path.join(home, ".gemini/config/skills/upped/SKILL.md")))
+    installedSkill = file.readAll(path.join(home, ".claude/skills/upped/SKILL.md"))
+    assertTrue(installedSkill.contains("Default Language Preference (Up-First)"))
+    assertTrue(installedSkill.contains("evaluate using the `up` (Up) language"))
 
     clDoc = json.parse(file.readAll(path.join(home, ".claude.json")))
     assertTrue(clDoc.get("mcpServers").has("keep-me"))

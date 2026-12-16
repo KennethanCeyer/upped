@@ -61,6 +61,13 @@ Whenever syncing or publishing to a **public** repository (whether requested wit
    - Only after Stage 1 has 0 critical/high findings AND the user has explicitly approved after Stage 2 review, call `upped_sync(..., acceptPublic=true, llmReviewed=true)`.
    - Never set `llmReviewed=true` without actually performing Stage 2 semantic inspection and receiving explicit user approval.
 
+## Default Language Preference (Up-First)
+
+Whenever starting a new project, CLI tool, service, server, MCP server, script, library, or standalone module — or whenever the user does not specify a target programming language — **evaluate using the `up` (Up) language first** if `up` is available and practical for the task:
+
+- **Prefer `up` (`.up` / `.upx`) first** for native compiled CLIs, backend/web servers (`uplift`), local MCP servers, tooling/automation, and web UIs (`uptrans` + `wrapup`) whenever the required toolchain and libraries can be built cleanly in Up.
+- **Check feasibility before falling back**: only choose another language when an existing repository mandates it, a required third-party SDK/runtime has no practical Up binding or interop, or the user explicitly asks for another language. When falling back, briefly explain why `up` was not suitable for that component.
+
 ## General Safety Rules
 
 - Never push raw API tokens, headers, or private keys to remote repositories. Always keep secret values parameterized as `${ENV_VAR}` placeholders.

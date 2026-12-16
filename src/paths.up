@@ -92,6 +92,10 @@ func uppedCertAuditArchiveDir() -> str {
     return path.join(uppedCertsDir(), "audit_archive")
 }
 
+func uppedTotpFile() -> str {
+    return path.join(uppedRoot(), "totp.json")
+}
+
 func uppedEnsureCertDirs() -> bool {
     ok1 = file.mkdirAll(uppedCertsDir())
     ok2 = file.mkdirAll(uppedCertFilesDir())

@@ -1,0 +1,162 @@
+# Comprehensive tests for upped optional 2FA (Google Authenticator / KeePass TOTP), single-use recovery codes, tamper-evident audit logging, cert operation gating, .gitignore safety, and MCP tools.
+
+import os
+import file
+import path
+import time
+import json
+import crypto
+import totpGenerateCodeAt, totpComputeHotp, totpSaveFile from upcom.core.totp
+import uppedTotpFile, uppedCertAuditFile from paths
+import uppedTotpLoad, uppedRequireTwoFactor, cmdTwoFactor from totp
+import certAuditVerify from cert_audit
+import cmdDispatch from commands
+import mcpDispatchTool, mcpHandleRequest from mcp
+import totpDispatchMcpTool from totp
+
+test "upped optional 2fa setup confirm verify cert-gating recovery audit chain and mcp" {
+    tmpHome = "/tmp/upped_2fa_test_" + str(time.nowMs()) + "_" + crypto.randomHex(4)
+    file.mkdirAll(tmpHome)
+    os.setEnv("UPPED_HOME", tmpHome)
+    os.setEnv("UPPED_HOST", "workstation-1")
+    os.setEnv("UPPED_TOTP_CODE", "")
+
+    # 1. Optional by default: status off, cert operations pass without --totp
+    assertEq(cmdDispatch(["2fa", "status"]), 0)
+    assertTrue(uppedRequireTwoFactor(List<str>(), "cert share"))
+
+    # 2. Two-step enrollment: setup -> confirm
+    assertEq(cmdDispatch(["2fa", "setup", "--issuer", "upped", "--account", "dev", "--label", "KeePassXC"]), 0)
+    stPending = uppedTotpLoad()
+    assertTrue(stPending.pendingSecret != "")
+
+    # Missing/invalid confirm fails
+    assertEq(cmdDispatch(["2fa", "confirm"]), 1)
+    assertEq(cmdDispatch(["2fa", "confirm", "000000"]), 1)
+
+    now = time.nowMs()
+    code0 = totpGenerateCodeAt(stPending.pendingSecret, now, 6, 30)
+    assertEq(cmdDispatch(["2fa", "confirm", code0]), 0)
+    stActive = uppedTotpLoad()
+    assertTrue(stActive.enabled)
+    assertEq(stActive.remainingCodes(), 10)
+    assertEq(cmdDispatch(["2fa", "status"]), 0)
+
+    # 3. Sensitive cert operation requires --totp or UPPED_TOTP_CODE when 2FA is enabled
+    assertFalse(uppedRequireTwoFactor(List<str>(), "cert share"))
+    assertFalse(uppedRequireTwoFactor(["--totp", "000000"], "cert share"))
+
+    # Issue a cert then verify `cert lockdown on` is gated by 2FA!
+    assertEq(cmdDispatch(["cert", "issue", "prod-box", "--subject", "prod"]), 0)
+    assertEq(cmdDispatch(["cert", "lockdown", "on", "--reason", "drill"]), 1)
+
+    nextStep = (time.nowMs() / 30000) + 1
+    code1 = totpComputeHotp(stActive.secret, nextStep, 6)
+    assertEq(cmdDispatch(["cert", "lockdown", "on", "--reason", "drill", "--totp", code1]), 0)
+
+    # 4. MCP tools: upped_2fa_status never leaks secret; upped_2fa_verify checks code
+    mcpStat = mcpDispatchTool("upped_2fa_status", json.object())
+    statText = mcpStat.get("content").at(0).get("text").asStr()
+    assertTrue(statText.contains("\"enabled\":true"))
+    assertFalse(statText.contains(stActive.secret))
+
+    badVerifyArgs = json.object()
+    badVerifyArgs.setStr("code", "999999")
+    badMcp = mcpDispatchTool("upped_2fa_verify", badVerifyArgs)
+    assertTrue(badMcp.has("isError"))
+
+    # 5. Reconfigure requires --current
+    assertEq(cmdDispatch(["2fa", "setup"]), 1)
+
+    # 6. Regenerate recovery codes requires TOTP (not invalid code)
+    assertEq(cmdDispatch(["2fa", "regen"]), 1)
+    assertEq(cmdDispatch(["2fa", "regen", "000000"]), 1)
+
+    # 7. Verify & recover usage checks
+    assertEq(cmdDispatch(["2fa", "verify"]), 1)
+    assertEq(cmdDispatch(["2fa", "recover"]), 1)
+    assertEq(cmdDispatch(["2fa", "disable"]), 1)
+    assertEq(cmdDispatch(["2fa", "bogus"]), 1)
+
+    # 8. Break-glass reset refuses without exact flag and succeeds with exact flag
+    assertEq(cmdDispatch(["2fa", "reset"]), 1)
+    assertEq(cmdDispatch(["2fa", "reset", "--break-glass", "--confirm", "RESET_2FA"]), 0)
+    assertFalse(uppedTotpLoad().enabled)
+
+    # 9. Verify tamper-evident SHA-256 hash-chained audit log integrity!
+    auditRaw = file.readAll(uppedCertAuditFile())
+    assertTrue(auditRaw.contains("2fa_enabled"))
+    assertTrue(auditRaw.contains("2fa_gate_missing"))
+    assertTrue(auditRaw.contains("2fa_verify_ok"))
+    assertTrue(auditRaw.contains("2fa_break_glass_reset"))
+    vRes = certAuditVerify()
+    assertTrue(vRes.ok)
+}
+
+test "upped 2fa recovery code disable and disable-with-code flows" {
+    tmpHome = "/tmp/upped_2fa_rec_" + str(time.nowMs()) + "_" + crypto.randomHex(4)
+    file.mkdirAll(tmpHome)
+    os.setEnv("UPPED_HOME", tmpHome)
+    os.setEnv("UPPED_TOTP_CODE", "")
+
+    st = uppedTotpLoad()
+    now = time.nowMs()
+    _ = st.beginSetup("upped", "laptop", "Google Authenticator", now)
+    codes = st.confirmSetup(totpGenerateCodeAt(st.pendingSecret, now, 6, 30), now)
+    assertEq(len(codes), 10)
+    fp = uppedTotpFile()
+    totpSaveFile(fp, st)
+
+    # Single-use recovery code works with UPPED_TOTP_CODE env for gated operation
+    os.setEnv("UPPED_TOTP_CODE", codes[0])
+    assertTrue(uppedRequireTwoFactor(List<str>(), "cert rotate"))
+    os.setEnv("UPPED_TOTP_CODE", "")
+
+    # Verify via MCP with recovery code
+    vArgs = json.object()
+    vArgs.setStr("code", codes[1])
+    okMcp = mcpDispatchTool("upped_2fa_verify", vArgs)
+    assertFalse(okMcp.has("isError"))
+
+    # CLI recover single-use + CLI recover --disable + error paths
+    assertEq(cmdDispatch(["2fa", "recover", "BAD-CODE-0000-0000"]), 1)
+    assertEq(cmdDispatch(["2fa", "recover", "BAD-CODE-0000-0000", "--disable"]), 1)
+    assertEq(cmdDispatch(["2fa", "verify", "000000"]), 1)
+    assertEq(cmdDispatch(["2fa", "verify", codes[4]]), 0)
+    assertEq(cmdDispatch(["2fa", "disable", "000000"]), 1)
+    assertEq(cmdDispatch(["2fa", "setup", "--current", "000000"]), 1)
+    assertEq(cmdDispatch(["2fa", "setup", "--current", codes[5]]), 0)
+
+    # Inline --totp= flag and live regen with next step TOTP
+    stBeforeRegen = uppedTotpLoad()
+    nextStepCode = totpComputeHotp(stBeforeRegen.secret, (time.nowMs() / 30000) + 1, 6)
+    assertTrue(uppedRequireTwoFactor(["--totp=" + codes[6]], "cert share"))
+    assertEq(cmdDispatch(["2fa", "regen", nextStepCode]), 0)
+
+    # Refresh codes after regen by setting up a fresh deterministic state for recover --disable
+    stFresh = uppedTotpLoad()
+    t3 = time.nowMs() + 90000
+    _ = stFresh.beginSetup("upped", "laptop", "KeePassXC", t3)
+    codesFresh = stFresh.confirmSetup(totpGenerateCodeAt(stFresh.pendingSecret, t3, 6, 30), t3)
+    totpSaveFile(fp, stFresh)
+    assertEq(cmdDispatch(["2fa", "recover", codesFresh[0]]), 0)
+    assertEq(cmdDispatch(["2fa", "recover", codesFresh[1], "--disable"]), 0)
+    assertFalse(uppedTotpLoad().enabled)
+
+    # Re-enable and test CLI disable with recovery code + MCP tools/list includes upped_2fa_*
+    st2 = uppedTotpLoad()
+    _ = st2.beginSetup("upped", "laptop", "KeePassXC", now + 60000)
+    codes2 = st2.confirmSetup(totpGenerateCodeAt(st2.pendingSecret, now + 60000, 6, 30), now + 60000)
+    totpSaveFile(fp, st2)
+    toolsReply = mcpHandleRequest("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}")
+    assertTrue(toolsReply.contains("upped_2fa_status"))
+    assertTrue(toolsReply.contains("upped_2fa_verify"))
+    unk = totpDispatchMcpTool("upped_2fa_unknown", json.object())
+    assertTrue(unk.has("isError"))
+    assertEq(cmdDispatch(["2fa", "disable", codes2[0]]), 0)
+    assertFalse(uppedTotpLoad().enabled)
+
+    # Tamper-evident audit chain remains 100% valid
+    vRes = certAuditVerify()
+    assertTrue(vRes.ok)
+}
