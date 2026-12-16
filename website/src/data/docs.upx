@@ -87,7 +87,7 @@ export const DOC_CHAPTERS = [
             },
             {
                 id: "two-stage-protection",
-                heading: "Two-Stage Secret & Privacy Protection",
+                heading: "2 Stage Secret & Privacy Protection",
                 body: "Every public publish passes a mandatory two-stage safety guard. Stage 1 (upped audit --public) deterministically scans mcp/*.json (env, headers, args, url), skills/*/SKILL.md, memory.json, upped.json, and router.json for raw tokens, API keys, auth headers, PEM blocks, database URIs, private or raw IP endpoints, credential paths, confidential markers, emails, and local home paths. Running upped audit --public --fix automatically parameterizes MCP secrets into ${VAR}, redacts raw tokens in skills and memory, and normalizes home paths to ~/. Stage 2 emits a full publicInventory with memoryPreviews for LLM semantic inspection (real names, employer or client names, internal project IDs, codenames, personal rules) and requires explicit user Autofix or Cancel confirmation before upped_sync accepts acceptPublic=true and llmReviewed=true.",
                 codeTitle: "shell",
                 codeLang: "bash",
@@ -103,7 +103,7 @@ export const DOC_CHAPTERS = [
         sections: [
             {
                 id: "private-first-sync",
-                heading: "Private-First Sync & 2-Stage Public Audit Guard",
+                heading: "Private-First Sync & 2 Stage Public Audit Guard",
                 body: "Running upped sync commits ~/.upped and creates a private GitHub repository by default. Before any public publish, upped enforces a 2-stage safety guard: Stage 1 (upped audit --public) deterministically scans MCP env/headers, skills, memory, manifest, and router files for tokens, keys, private IPs, credential paths, confidential markers, emails, and machine-specific home paths; Stage 2 emits a structured public inventory for LLM semantic review so the user explicitly chooses Autofix or Cancel before upped_sync proceeds with acceptPublic=true and llmReviewed=true.",
                 codeTitle: "shell",
                 codeLang: "bash",
@@ -324,7 +324,7 @@ export const DOC_CHAPTERS = [
             {
                 id: "cert-mcp-tools",
                 heading: "Certificate & Security Control MCP Tools",
-                body: "Five local MCP tools let AI coding agents inspect certificate health, manage IP rules and approve/deny lists, trigger emergency revocations or lockdowns, transfer bundles, and verify audit logs.",
+                body: "5 local MCP tools let AI coding agents inspect certificate health, manage IP rules and approve/deny lists, trigger emergency revocations or lockdowns, transfer bundles, and verify audit logs.",
                 table: {
                     headers: ["MCP Tool", "Capabilities"],
                     rows: [

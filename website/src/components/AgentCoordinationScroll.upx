@@ -186,7 +186,7 @@ export func AgentCoordinationScroll() {
                                     </div>
                                     <div className="coord-target-file">
                                         <i className="ri-error-warning-line" aria-hidden="true" />
-                                        <span>src/auth.up — overwritten by parallel edits</span>
+                                        <span>src/auth.up (overwritten by parallel edits)</span>
                                     </div>
                                     <div className="coord-lane">
                                         <span className="coord-peer">agent-b</span>
@@ -280,7 +280,7 @@ export func AgentCoordinationScroll() {
                                 <span className="coord-mono">$ upped_comm_status(checkPath="src/auth.up")</span>
                                 <span className="coord-mono">
                                     {showConflictCheck
-                                        ? "-> hasConflict: true (owned by claude-1 on feat/oauth) — pick another worktree"
+                                        ? "-> hasConflict: true (owned by claude-1 on feat/oauth) -> pick another worktree"
                                         : "-> checking active worktrees and claimed files..."}
                                 </span>
                             </div>

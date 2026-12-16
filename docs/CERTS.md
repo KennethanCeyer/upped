@@ -1,6 +1,6 @@
 # Certificate Transfer & Zero-Trust Security Guide (`upped cert`)
 
-When working across multiple computers, servers, and AI coding environments, syncing skills and MCP configs through GitHub is easy — but **private certificates and credentials** (`.pem`, `.crt`, `.key`, `.p12`, `.pfx`, SSH keys, mTLS client certificates, and managed device credentials) must **never** be pushed to a Git repository.
+When working across multiple computers, servers, and AI coding environments, syncing skills and MCP configs through GitHub is easy, but **private certificates and credentials** (`.pem`, `.crt`, `.key`, `.p12`, `.pfx`, SSH keys, mTLS client certificates, and managed device credentials) must **never** be pushed to a Git repository.
 
 `upped cert` solves this by combining the built-in [`upcom`](https://github.com/KennethanCeyer/upcom) end-to-end encrypted (E2EE) peer-to-peer engine with a local zero-trust security vault (`~/.upped/certs/`), rapid incident-response revocation, IPv4/IPv6 CIDR rules, approve/deny access lists, and a tamper-evident SHA-256 hash-chained audit log.
 

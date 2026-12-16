@@ -37,7 +37,7 @@ const UPPED_FAQ = [
     },
     {
         id: "upped-agents",
-        title: "Which coding agents are supported out of the box?",
+        title: "Which coding agents are supported by default?",
         body: "Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot, and OpenCode. One canonical `~/.upped` store maps skills, MCP servers, memory, and safety flags across all six.",
         docHref: "/docs",
         docLabel: "Show more in Docs"
@@ -61,7 +61,7 @@ const WORKFLOWS = [
     },
     {
         icon: "ri-shield-keyhole-line",
-        title: "Two-Stage Secret & Privacy Guard",
+        title: "2 Stage Secret & Privacy Guard",
         text: "Parameterize MCP env and headers into ${VAR}, block public auto-sync, and enforce Stage 1 rule scanning (upped audit --public) plus Stage 2 LLM review with Autofix or Cancel."
     },
     {
