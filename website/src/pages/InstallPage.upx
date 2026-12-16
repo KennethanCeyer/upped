@@ -65,7 +65,7 @@ export func InstallPage({ navigate }) {
                     <h2 className="install-step-title">One-line curl / wget & upped init</h2>
                 </div>
                 <p style={{ color: "var(--text-secondary)" }}>
-                    The installer fetches <code className="inline-code">KennethanCeyer/upped</code>, compiles an optimized binary with <code className="inline-code">up</code>, and installs it to <code className="inline-code">~/.local/bin/upped</code>. Pass <code className="inline-code">UPPED_INSTALL_DIR</code> or <code className="inline-code">UPPED_REF</code> to customize the target path or pin a tag.
+                    Downloads the SHA-256 verified prebuilt release binary into <code className="inline-code">~/.local/bin/upped</code> (and falls back to building from source with <code className="inline-code">up</code> on platforms without a prebuilt archive). Pass <code className="inline-code">UPPED_INSTALL_DIR</code> or <code className="inline-code">UPPED_REF</code> to customize the target path or pin a tag.
                 </p>
 
                 <div style={{ margin: "20px 0" }}>
