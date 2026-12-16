@@ -1,0 +1,474 @@
+# Tamper-evident SHA-256 hash-chained audit log manager for certificate & access control events
+
+import file
+import path
+import json
+import crypto
+import time
+import uppedCertAuditFile, uppedCertAuditArchiveDir, uppedEnsureCertDirs, setPrivateFilePerms from paths
+
+func certAuditGenesisHash() -> str {
+    return "0000000000000000000000000000000000000000000000000000000000000000"
+}
+
+class CertAuditEntry {
+    seq: int
+    ts: int
+    event: str
+    severity: str
+    actor: str
+    peer: str
+    ip: str
+    certId: str
+    fingerprint: str
+    decision: str
+    reason: str
+    detail: str
+    prevHash: str
+    hash: str
+
+    func init() {
+        this.seq = 0
+        this.ts = 0
+        this.event = ""
+        this.severity = "info"
+        this.actor = ""
+        this.peer = ""
+        this.ip = ""
+        this.certId = ""
+        this.fingerprint = ""
+        this.decision = "info"
+        this.reason = ""
+        this.detail = ""
+        this.prevHash = certAuditGenesisHash()
+        this.hash = ""
+    }
+
+    func computeHash() -> str {
+        payload = str(this.seq) + "|" + str(this.ts) + "|" + this.event + "|" +
+            this.severity + "|" + this.actor + "|" + this.peer + "|" +
+            this.ip + "|" + this.certId + "|" + this.fingerprint + "|" +
+            this.decision + "|" + this.reason + "|" + this.detail + "|" +
+            this.prevHash
+        return crypto.sha256(payload)
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setInt("seq", this.seq)
+        o.setInt("ts", this.ts)
+        o.setStr("event", this.event)
+        o.setStr("severity", this.severity)
+        o.setStr("actor", this.actor)
+        if this.peer != "" { o.setStr("peer", this.peer) }
+        if this.ip != "" { o.setStr("ip", this.ip) }
+        if this.certId != "" { o.setStr("certId", this.certId) }
+        if this.fingerprint != "" { o.setStr("fingerprint", this.fingerprint) }
+        o.setStr("decision", this.decision)
+        if this.reason != "" { o.setStr("reason", this.reason) }
+        if this.detail != "" { o.setStr("detail", this.detail) }
+        o.setStr("prevHash", this.prevHash)
+        o.setStr("hash", this.hash)
+        return o
+    }
+}
+
+class CertAuditVerifyResult {
+    ok: bool
+    entriesChecked: int
+    brokenLine: int
+    brokenSeq: int
+    tipHash: str
+    message: str
+
+    func init() {
+        this.ok = true
+        this.entriesChecked = 0
+        this.brokenLine = 0
+        this.brokenSeq = 0
+        this.tipHash = certAuditGenesisHash()
+        this.message = "audit chain valid (0 entries)"
+    }
+}
+
+class CertAuditStats {
+    total: int
+    chainValid: bool
+    byDecision: Map<str, int>
+    bySeverity: Map<str, int>
+    byEvent: Map<str, int>
+    uniquePeers: int
+    uniqueIps: int
+
+    func init() {
+        this.total = 0
+        this.chainValid = true
+        this.byDecision = Map<str, int>()
+        this.bySeverity = Map<str, int>()
+        this.byEvent = Map<str, int>()
+        this.uniquePeers = 0
+        this.uniqueIps = 0
+    }
+}
+
+class CertAuditRotateResult {
+    ok: bool
+    archivedPath: str
+    archivedEntries: int
+    archivedTipHash: str
+    prunedArchives: int
+    message: str
+
+    func init() {
+        this.ok = false
+        this.archivedPath = ""
+        this.archivedEntries = 0
+        this.archivedTipHash = certAuditGenesisHash()
+        this.prunedArchives = 0
+        this.message = ""
+    }
+}
+
+func certAuditEntryFromJson(o: Json) -> CertAuditEntry {
+    e = CertAuditEntry()
+    if o.has("seq") { e.seq = o.get("seq").asInt() }
+    if o.has("ts") { e.ts = o.get("ts").asInt() }
+    if o.has("event") { e.event = o.get("event").asStr() }
+    if o.has("severity") { e.severity = o.get("severity").asStr() }
+    if o.has("actor") { e.actor = o.get("actor").asStr() }
+    if o.has("peer") { e.peer = o.get("peer").asStr() }
+    if o.has("ip") { e.ip = o.get("ip").asStr() }
+    if o.has("certId") { e.certId = o.get("certId").asStr() }
+    if o.has("fingerprint") { e.fingerprint = o.get("fingerprint").asStr() }
+    if o.has("decision") { e.decision = o.get("decision").asStr() }
+    if o.has("reason") { e.reason = o.get("reason").asStr() }
+    if o.has("detail") { e.detail = o.get("detail").asStr() }
+    if o.has("prevHash") { e.prevHash = o.get("prevHash").asStr() }
+    if o.has("hash") { e.hash = o.get("hash").asStr() }
+    return e
+}
+
+func certAuditReadAll() -> List<CertAuditEntry> {
+    out = List<CertAuditEntry>()
+    fp = uppedCertAuditFile()
+    if !file.exists(fp) { return out }
+    raw = file.readAll(fp)
+    if raw.trim() == "" { return out }
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" { continue }
+        doc = json.parse(ln)
+        if !doc.isValid() || doc.kind() != "object" { continue }
+        out.push(certAuditEntryFromJson(doc))
+    }
+    return out
+}
+
+func certAuditAppend(event: str, severity: str, actor: str, peer: str, ip: str, certId: str, fingerprint: str, decision: str, reason: str, detail: str) -> CertAuditEntry {
+    uppedEnsureCertDirs()
+    fp = uppedCertAuditFile()
+    prevRaw = ""
+    lastSeq = 0
+    lastHash = certAuditGenesisHash()
+    if file.exists(fp) {
+        prevRaw = file.readAll(fp)
+        lines = prevRaw.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln == "" { continue }
+            doc = json.parse(ln)
+            if doc.isValid() && doc.kind() == "object" {
+                if doc.has("seq") { lastSeq = doc.get("seq").asInt() }
+                if doc.has("hash") { lastHash = doc.get("hash").asStr() }
+            }
+        }
+    }
+
+    e = CertAuditEntry()
+    e.seq = lastSeq + 1
+    e.ts = time.nowMs()
+    e.event = event
+    e.severity = severity
+    if e.severity == "" { e.severity = "info" }
+    e.actor = actor
+    e.peer = peer
+    e.ip = ip
+    e.certId = certId
+    e.fingerprint = fingerprint
+    e.decision = decision
+    if e.decision == "" { e.decision = "info" }
+    e.reason = reason
+    e.detail = detail
+    e.prevHash = lastHash
+    e.hash = e.computeHash()
+
+    if prevRaw != "" && !prevRaw.endsWith("\n") {
+        prevRaw = prevRaw + "\n"
+    }
+    file.writeAll(fp, prevRaw + e.toJson().stringify() + "\n")
+    setPrivateFilePerms(fp)
+    return e
+}
+
+func certAuditVerify() -> CertAuditVerifyResult {
+    res = CertAuditVerifyResult()
+    fp = uppedCertAuditFile()
+    if !file.exists(fp) {
+        return res
+    }
+    raw = file.readAll(fp)
+    if raw.trim() == "" {
+        return res
+    }
+    lines = raw.split("\n")
+    expectedPrev = certAuditGenesisHash()
+    prevSeq = 0
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" { continue }
+        lineNo = i + 1
+        doc = json.parse(ln)
+        if !doc.isValid() || doc.kind() != "object" {
+            res.ok = false
+            res.brokenLine = lineNo
+            res.message = "corrupt JSON at audit line " + str(lineNo)
+            return res
+        }
+        e = certAuditEntryFromJson(doc)
+        if e.seq <= prevSeq {
+            res.ok = false
+            res.brokenLine = lineNo
+            res.brokenSeq = e.seq
+            res.message = "non-monotonic seq at line " + str(lineNo) + " (seq=" + str(e.seq) + ")"
+            return res
+        }
+        if e.prevHash != expectedPrev {
+            res.ok = false
+            res.brokenLine = lineNo
+            res.brokenSeq = e.seq
+            res.message = "broken hash chain at line " + str(lineNo) + " (seq=" + str(e.seq) + ": prevHash mismatch)"
+            return res
+        }
+        calc = e.computeHash()
+        if e.hash != calc {
+            res.ok = false
+            res.brokenLine = lineNo
+            res.brokenSeq = e.seq
+            res.message = "tampered entry hash at line " + str(lineNo) + " (seq=" + str(e.seq) + ")"
+            return res
+        }
+        expectedPrev = e.hash
+        prevSeq = e.seq
+        res.entriesChecked += 1
+    }
+    res.tipHash = expectedPrev
+    res.message = "audit chain valid (" + str(res.entriesChecked) + " entries, tip=" + expectedPrev.slice(0, 12) + ")"
+    return res
+}
+
+func certAuditQuery(limit: int, eventFilter: str, severityFilter: str, peerFilter: str, ipFilter: str, certIdFilter: str, decisionFilter: str, sinceMs: int) -> List<CertAuditEntry> {
+    all = certAuditReadAll()
+    matched = List<CertAuditEntry>()
+    ef = eventFilter.trim().toLower()
+    sf = severityFilter.trim().toLower()
+    pf = peerFilter.trim().toLower()
+    ipf = ipFilter.trim().toLower()
+    cf = certIdFilter.trim().toLower()
+    df = decisionFilter.trim().toLower()
+
+    for i in range(len(all)) {
+        e = all[i]
+        if ef != "" && !e.event.toLower().contains(ef) { continue }
+        if sf != "" && e.severity.toLower() != sf { continue }
+        if pf != "" && !e.peer.toLower().contains(pf) { continue }
+        if ipf != "" && !e.ip.toLower().contains(ipf) { continue }
+        if cf != "" && !e.certId.toLower().contains(cf) && !e.fingerprint.toLower().contains(cf) { continue }
+        if df != "" && e.decision.toLower() != df { continue }
+        if sinceMs > 0 && e.ts < sinceMs { continue }
+        matched.push(e)
+    }
+
+    if limit > 0 && len(matched) > limit {
+        start = len(matched) - limit
+        tail = List<CertAuditEntry>()
+        for i in range(start, len(matched)) {
+            tail.push(matched[i])
+        }
+        return tail
+    }
+    return matched
+}
+
+func certAuditStats() -> CertAuditStats {
+    st = CertAuditStats()
+    vr = certAuditVerify()
+    st.chainValid = vr.ok
+    all = certAuditReadAll()
+    st.total = len(all)
+    peersSeen = Map<str, int>()
+    ipsSeen = Map<str, int>()
+    for i in range(len(all)) {
+        e = all[i]
+        d = e.decision
+        if d == "" { d = "info" }
+        prevD = 0
+        if st.byDecision.has(d) { prevD = st.byDecision[d] }
+        st.byDecision[d] = prevD + 1
+
+        sv = e.severity
+        if sv == "" { sv = "info" }
+        prevS = 0
+        if st.bySeverity.has(sv) { prevS = st.bySeverity[sv] }
+        st.bySeverity[sv] = prevS + 1
+
+        ev = e.event
+        prevE = 0
+        if st.byEvent.has(ev) { prevE = st.byEvent[ev] }
+        st.byEvent[ev] = prevE + 1
+
+        if e.peer != "" { peersSeen[e.peer] = 1 }
+        if e.ip != "" { ipsSeen[e.ip] = 1 }
+    }
+    st.uniquePeers = len(peersSeen.keys())
+    st.uniqueIps = len(ipsSeen.keys())
+    return st
+}
+
+func certAuditCsvEscape(val: str) -> str {
+    if val.contains(",") || val.contains("\"") || val.contains("\n") || val.contains("\r") {
+        return "\"" + val.replace("\"", "\"\"") + "\""
+    }
+    return val
+}
+
+func certAuditExport(outPath: str, fmt: str, entries: List<CertAuditEntry>) -> bool {
+    if outPath.trim() == "" { return false }
+    f = fmt.trim().toLower()
+    if f == "" { f = "jsonl" }
+    sb = StrBuf()
+    if f == "json" {
+        arr = json.array()
+        for i in range(len(entries)) {
+            arr.push(entries[i].toJson())
+        }
+        sb.append(arr.stringify() + "\n")
+    } else if f == "csv" {
+        sb.append("seq,ts,event,severity,actor,peer,ip,certId,fingerprint,decision,reason,detail,prevHash,hash\n")
+        for i in range(len(entries)) {
+            e = entries[i]
+            sb.append(str(e.seq) + "," + str(e.ts) + "," +
+                certAuditCsvEscape(e.event) + "," + certAuditCsvEscape(e.severity) + "," +
+                certAuditCsvEscape(e.actor) + "," + certAuditCsvEscape(e.peer) + "," +
+                certAuditCsvEscape(e.ip) + "," + certAuditCsvEscape(e.certId) + "," +
+                certAuditCsvEscape(e.fingerprint) + "," + certAuditCsvEscape(e.decision) + "," +
+                certAuditCsvEscape(e.reason) + "," + certAuditCsvEscape(e.detail) + "," +
+                e.prevHash + "," + e.hash + "\n")
+        }
+    } else {
+        for i in range(len(entries)) {
+            sb.append(entries[i].toJson().stringify() + "\n")
+        }
+    }
+    parentDir = path.dir(outPath)
+    if parentDir != "" && parentDir != "." {
+        file.mkdirAll(parentDir)
+    }
+    return file.writeAll(outPath, sb.str()) >= 0
+}
+
+func certAuditRotate(keepCount: int, actor: str) -> CertAuditRotateResult {
+    res = CertAuditRotateResult()
+    uppedEnsureCertDirs()
+    fp = uppedCertAuditFile()
+    vr = certAuditVerify()
+    if !file.exists(fp) || vr.entriesChecked == 0 {
+        res.ok = true
+        res.message = "audit log empty; nothing to rotate"
+        return res
+    }
+    raw = file.readAll(fp)
+    stamp = str(time.nowMs()) + "-" + crypto.randomHex(3)
+    archName = "audit-" + stamp + ".jsonl"
+    archPath = path.join(uppedCertAuditArchiveDir(), archName)
+    if file.writeAll(archPath, raw) < 0 {
+        res.message = "failed writing archive " + archPath
+        return res
+    }
+    setPrivateFilePerms(archPath)
+    file.writeAll(fp, "")
+    setPrivateFilePerms(fp)
+
+    # Record genesis rotation entry linking to archived tip hash
+    certAuditAppend("audit.rotate", "info", actor, "", "", "", "", "info", "rotated audit log", "archived=" + archName + " tip=" + vr.tipHash)
+
+    pruned = 0
+    if keepCount > 0 {
+        archDir = uppedCertAuditArchiveDir()
+        files = file.listDir(archDir)
+        archFiles = List<str>()
+        for i in range(len(files)) {
+            if files[i].startsWith("audit-") && files[i].endsWith(".jsonl") {
+                archFiles.push(files[i])
+            }
+        }
+        archFiles.sort()
+        excess = len(archFiles) - keepCount
+        for i in range(excess) {
+            p = path.join(archDir, archFiles[i])
+            file.remove(p)
+            pruned += 1
+        }
+    }
+
+    res.ok = true
+    res.archivedPath = archPath
+    res.archivedEntries = vr.entriesChecked
+    res.archivedTipHash = vr.tipHash
+    res.prunedArchives = pruned
+    res.message = "rotated " + str(vr.entriesChecked) + " entry(s) -> " + archName
+    return res
+}
+
+func certAuditPrune(maxEntries: int, keepArchives: int, actor: str) -> int {
+    uppedEnsureCertDirs()
+    removed = 0
+    if keepArchives >= 0 {
+        archDir = uppedCertAuditArchiveDir()
+        files = file.listDir(archDir)
+        archFiles = List<str>()
+        for i in range(len(files)) {
+            if files[i].startsWith("audit-") && files[i].endsWith(".jsonl") {
+                archFiles.push(files[i])
+            }
+        }
+        archFiles.sort()
+        excess = len(archFiles) - keepArchives
+        for i in range(excess) {
+            file.remove(path.join(archDir, archFiles[i]))
+            removed += 1
+        }
+    }
+    if maxEntries > 0 {
+        all = certAuditReadAll()
+        if len(all) > maxEntries {
+            dropCount = len(all) - maxEntries
+            sb = StrBuf()
+            prevHash = certAuditGenesisHash()
+            for i in range(dropCount, len(all)) {
+                e = all[i]
+                e.seq = (i - dropCount) + 1
+                e.prevHash = prevHash
+                e.hash = e.computeHash()
+                prevHash = e.hash
+                sb.append(e.toJson().stringify() + "\n")
+            }
+            fp = uppedCertAuditFile()
+            file.writeAll(fp, sb.str())
+            setPrivateFilePerms(fp)
+            removed += dropCount
+            certAuditAppend("audit.prune", "warn", actor, "", "", "", "", "info", "pruned active audit entries", "dropped=" + str(dropCount) + " kept=" + str(maxEntries))
+        }
+    }
+    return removed
+}

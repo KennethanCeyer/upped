@@ -1,0 +1,815 @@
+# Comprehensive unit, integration, live E2EE upcom transfer, MCP, and compiled-binary E2E tests
+# for certificate transfer, revocation (CRL/rotate/lockdown), IP rules, approve/deny lists, and hash-chained audit logs.
+
+import os
+import file
+import path
+import json
+import time
+import crypto
+import process
+import term
+import shellQuote, isWindows, execBin, removeDirTree, uppedCertAuditFile, uppedRoot from paths
+import syncEnsureGitRepo from sync
+import doctorRun from doctor
+import cmdDispatch from commands
+import mcpHandleRequest, mcpHandleRequestWithState from mcp
+import CommSessionState from comm
+import IpRule, ipRuleFromJson, ipNormalize, ipParseIpv4, ipParseIpv6, ipIsValid, ipCidrIsValid, ipMatchesCidr, ipEvalRules from cert_net
+import certAuditAppend, certAuditReadAll, certAuditQuery, certAuditVerify, certAuditStats, certAuditExport, certAuditRotate, certAuditPrune from cert_audit
+import certRegisterFile, certIssueDevice, certList, certFind, certIsRevoked, certIsLockdown, certSetLockdown, certRevoke, certUnrevoke, certRotate, certExportCrlJson, certImportCrlJson, certAccessApprove, certAccessDeny, certAccessRemove, certAccessSetMode, certIpAddRule, certIpRemoveRule, certIpSetDefaultPolicy, certIpCheck, certEvaluateAccess, certLoadPolicy from cert_policy
+import CertShareSession, certBuildBundlePayload, certBuildRevokePayload, certApplyRevocationNotice, certInstallReceivedBundle, certReceiveFromHost, certSendToActiveGroup, certBroadcastRevocation from cert_transfer
+import GroupHub from upcom.session.hub
+
+func makeCertSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_cert_" + tag + "_" + str(os.pid()))
+    removeDirTree(root)
+    file.mkdirAll(path.join(root, "home"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPCOM_HOME", path.join(root, "upcom"))
+    term.setColor(false)
+    return root
+}
+
+test "cert_net: IPv4 and IPv6 CIDR parsing, normalization, priority, deny-override, and TTL expiry" {
+    # Normalization
+    assertEq(ipNormalize("[::1]"), "::1")
+    assertEq(ipNormalize("fe80::1%eth0"), "fe80::1")
+    assertEq(ipNormalize("::ffff:192.168.1.50"), "192.168.1.50")
+
+    # IPv4 parsing & validation
+    assertTrue(ipParseIpv4("192.168.1.1") > 0)
+    assertEq(ipParseIpv4("256.0.0.1"), -1)
+    assertEq(ipParseIpv4("1.2.3"), -1)
+    assertEq(ipParseIpv4("1.2.3.abc"), -1)
+    assertTrue(ipIsValid("10.0.0.5"))
+    assertFalse(ipIsValid("not-an-ip"))
+
+    # IPv6 parsing & validation
+    assertEq(len(ipParseIpv6("::1")), 8)
+    assertEq(len(ipParseIpv6("2001:db8:85a3::8a2e:370:7334")), 8)
+    assertEq(len(ipParseIpv6("2001:0db8:0000:0000:0000:0000:0000:0001")), 8)
+    assertEq(len(ipParseIpv6("::ffff:10.0.0.1")), 8)
+    assertEq(len(ipParseIpv6("2001::db8::1")), 0)
+    assertEq(len(ipParseIpv6("gggg::1")), 0)
+    assertEq(len(ipParseIpv6("1:2:3")), 0)
+    assertTrue(ipIsValid("fd00::abcd"))
+
+    # CIDR validation
+    assertTrue(ipCidrIsValid("*"))
+    assertTrue(ipCidrIsValid("any"))
+    assertTrue(ipCidrIsValid("10.0.0.0/8"))
+    assertTrue(ipCidrIsValid("192.168.1.10"))
+    assertTrue(ipCidrIsValid("fd00::/8"))
+    assertFalse(ipCidrIsValid(""))
+    assertFalse(ipCidrIsValid("10.0.0.0/33"))
+    assertFalse(ipCidrIsValid("fd00::/129"))
+    assertFalse(ipCidrIsValid("bad/24"))
+
+    # CIDR matching (IPv4, IPv6, IPv4-mapped IPv6, wildcard)
+    assertTrue(ipMatchesCidr("10.20.30.40", "10.0.0.0/8"))
+    assertFalse(ipMatchesCidr("11.0.0.1", "10.0.0.0/8"))
+    assertTrue(ipMatchesCidr("192.168.1.9", "192.168.1.9/32"))
+    assertTrue(ipMatchesCidr("192.168.1.9", "0.0.0.0/0"))
+    assertTrue(ipMatchesCidr("::ffff:10.1.2.3", "10.0.0.0/8"))
+    assertTrue(ipMatchesCidr("fd12:3456:789a::1", "fd00::/8"))
+    assertTrue(ipMatchesCidr("fe80::1234", "fe80::/10"))
+    assertFalse(ipMatchesCidr("2001:db8::1", "fd00::/8"))
+    assertTrue(ipMatchesCidr("1.2.3.4", "*"))
+    assertFalse(ipMatchesCidr("", "10.0.0.0/8"))
+
+    # Rule evaluation: priority order, deny-beats-allow at equal priority, expired rule skipped, default policy
+    now = 10000
+    rAllowNet = IpRule("r-allow-net", "allow", "10.0.0.0/8", 100, "corp vpn", 1000, 0)
+    rDenyHost = IpRule("r-deny-host", "deny", "10.0.0.99/32", 100, "compromised laptop", 1000, 0)
+    rHighAllow = IpRule("r-high", "allow", "10.0.0.5/32", 10, "admin jumpbox", 1000, 0)
+    rExpired = IpRule("r-exp", "deny", "10.0.0.5/32", 1, "old ban", 1000, 5000)
+    rV6Allow = IpRule("r-v6", "allow", "fd00::/8", 50, "ula", 1000, 0)
+    rules = [rAllowNet, rDenyHost, rHighAllow, rExpired, rV6Allow]
+
+    # Roundtrip JSON serialization
+    rt = ipRuleFromJson(rAllowNet.toJson())
+    assertEq(rt.id, "r-allow-net")
+    assertEq(rt.priority, 100)
+
+    ev1 = ipEvalRules(rules, "deny", "10.0.0.99", now)
+    assertFalse(ev1.allowed)
+    assertEq(ev1.matchedRuleId, "r-deny-host")
+
+    ev2 = ipEvalRules(rules, "deny", "10.0.0.5", now)
+    assertTrue(ev2.allowed)
+    assertEq(ev2.matchedRuleId, "r-high")
+
+    ev3 = ipEvalRules(rules, "deny", "fd00::99", now)
+    assertTrue(ev3.allowed)
+    assertEq(ev3.matchedRuleId, "r-v6")
+
+    ev4 = ipEvalRules(rules, "deny", "203.0.113.7", now)
+    assertFalse(ev4.allowed)
+    assertEq(ev4.matchedRuleId, "default")
+
+    ev5 = ipEvalRules(rules, "allow", "203.0.113.7", now)
+    assertTrue(ev5.allowed)
+    assertEq(ev5.matchedRuleId, "default")
+
+    # IPC/local maps to 127.0.0.1
+    ev6 = ipEvalRules([IpRule("r-lo", "allow", "127.0.0.1/32", 10, "", 1, 0)], "deny", "ipc", now)
+    assertTrue(ev6.allowed)
+}
+
+test "cert_audit: hash-chained append, tamper detection, query filters, stats, export, rotate, and prune" {
+    iso = makeCertSandbox("audit")
+
+    # Empty log verifies cleanly
+    v0 = certAuditVerify()
+    assertTrue(v0.ok)
+    assertEq(v0.entriesChecked, 0)
+
+    e1 = certAuditAppend("cert.register", "info", "admin", "macbook", "10.0.0.10", "cert-1", "fp1", "allow", "registered", "ok")
+    e2 = certAuditAppend("cert.transfer.deny", "warn", "admin", "rogue", "203.0.113.9", "cert-1", "fp1", "deny", "ip blocked, \"bad\"", "rule=r1")
+    e3 = certAuditAppend("cert.revoke", "critical", "admin", "macbook", "10.0.0.10", "cert-1", "fp1", "revoked", "laptop stolen", "cascade=true")
+    assertEq(e1.seq, 1)
+    assertEq(e2.prevHash, e1.hash)
+    assertEq(e3.prevHash, e2.hash)
+
+    v1 = certAuditVerify()
+    assertTrue(v1.ok)
+    assertEq(v1.entriesChecked, 3)
+
+    # Query filters
+    qDeny = certAuditQuery(10, "transfer", "warn", "rogue", "203.0.113", "cert-1", "deny", 1)
+    assertEq(len(qDeny), 1)
+    assertEq(qDeny[0].seq, 2)
+    qTail = certAuditQuery(2, "", "", "", "", "", "", 0)
+    assertEq(len(qTail), 2)
+    assertEq(qTail[0].seq, 2)
+
+    # Stats
+    st = certAuditStats()
+    assertEq(st.total, 3)
+    assertTrue(st.chainValid)
+    assertEq(st.uniquePeers, 2)
+    assertEq(st.uniqueIps, 2)
+    assertEq(st.byDecision["deny"], 1)
+    assertEq(st.bySeverity["critical"], 1)
+
+    # Exports: jsonl, json, csv
+    expJsonl = path.join(iso, "out/audit.jsonl")
+    expJson = path.join(iso, "out/audit.json")
+    expCsv = path.join(iso, "out/audit.csv")
+    allE = certAuditReadAll()
+    assertTrue(certAuditExport(expJsonl, "jsonl", allE))
+    assertTrue(certAuditExport(expJson, "json", allE))
+    assertTrue(certAuditExport(expCsv, "csv", allE))
+    assertTrue(json.parse(file.readAll(expJson)).len() == 3)
+    assertTrue(file.readAll(expCsv).contains("\"ip blocked, \"\"bad\"\"\""))
+
+    # Tamper detection: modify entry payload
+    auditFp = uppedCertAuditFile()
+    origRaw = file.readAll(auditFp)
+    tampered = origRaw.replace("laptop stolen", "totally fine")
+    file.writeAll(auditFp, tampered)
+    vBad = certAuditVerify()
+    assertFalse(vBad.ok)
+    assertEq(vBad.brokenLine, 3)
+
+    # Corrupt JSON detection
+    file.writeAll(auditFp, "{not-valid-json\n")
+    vCorrupt = certAuditVerify()
+    assertFalse(vCorrupt.ok)
+    assertEq(vCorrupt.brokenLine, 1)
+
+    # Restore valid log and test rotate + prune
+    file.writeAll(auditFp, origRaw)
+    rot1 = certAuditRotate(2, "admin")
+    assertTrue(rot1.ok)
+    assertEq(rot1.archivedEntries, 3)
+    assertTrue(file.exists(rot1.archivedPath))
+    assertTrue(certAuditVerify().ok)
+
+    # Add multiple entries and rotate twice more to exercise keepCount archive pruning
+    for k in range(5) {
+        certAuditAppend("cert.transfer.send", "info", "admin", "peer-" + str(k), "10.0.0.2", "cert-2", "fp2", "allow", "ok", "")
+    }
+    rot2 = certAuditRotate(1, "admin")
+    assertTrue(rot2.ok)
+    assertTrue(rot2.prunedArchives >= 1)
+
+    # Prune active log entries while maintaining valid hash chain
+    for k in range(6) {
+        certAuditAppend("cert.transfer.send", "info", "admin", "p" + str(k), "10.0.0.3", "cert-3", "fp3", "allow", "ok", "")
+    }
+    dropped = certAuditPrune(3, 1, "admin")
+    assertTrue(dropped >= 3)
+    assertTrue(certAuditVerify().ok)
+
+    removeDirTree(iso)
+}
+
+test "cert_transfer & doctor deep branches: live send/broadcast, error paths, all MCP actions, and doctor security checks" {
+    iso = makeCertSandbox("deep_cov")
+
+    # 1. Extra cert_net & cert_audit edge branches
+    assertTrue(ipMatchesCidr("2001:db8::1", "2001:db8::/32"))
+    assertFalse(ipMatchesCidr("2001:db9::1", "2001:db8::/32"))
+    assertFalse(ipMatchesCidr("10.0.0.1", "fd00::/8"))
+    assertEq(ipEvalRules([IpRule("a", "allow", "10.0.0.0/8", 10, "", 0, 0), IpRule("b", "allow", "10.0.0.0/8", 10, "", 0, 0)], "allow", "10.0.0.1", 0).matchedRuleId, "a")
+
+    # Audit rotate on empty log + broken prevHash + non-monotonic seq
+    rotEmpty = certAuditRotate(2, "admin")
+    assertTrue(rotEmpty.ok)
+    eA = certAuditAppend("ev.a", "info", "u", "p1", "10.0.0.1", "c1", "f1", "allow", "ok", "")
+    eB = certAuditAppend("ev.b", "info", "u", "p2", "10.0.0.2", "c2", "f2", "allow", "ok", "")
+    audPath = uppedCertAuditFile()
+    origAud = file.readAll(audPath)
+    # Break prevHash on line 2
+    file.writeAll(audPath, eA.toJson().stringify() + "\n" + eB.toJson().stringify().replace(eA.hash, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") + "\n")
+    vBrokenPrev = certAuditVerify()
+    assertFalse(vBrokenPrev.ok)
+    # Trigger doctor cert-audit tamper detection
+    docTamper = doctorRun(false)
+    assertTrue(docTamper.score < 100)
+    # Break monotonic seq (seq 1 repeated)
+    file.writeAll(audPath, eA.toJson().stringify() + "\n" + eA.toJson().stringify() + "\n")
+    assertFalse(certAuditVerify().ok)
+    # Restore valid audit log
+    file.writeAll(audPath, origAud)
+    assertTrue(certAuditVerify().ok)
+
+    # 2. Bundle install edge cases: malformed, expired, and valid with outDir
+    emptyDoc = json.object()
+    assertFalse(certInstallReceivedBundle(emptyDoc, "", "h", "1.2.3.4").ok)
+    expHex = "74657374657870"
+    expDoc = json.object()
+    expDoc.setStr("certId", "cert-exp")
+    expDoc.setStr("name", "exp")
+    expDoc.setStr("kind", "tls")
+    expDoc.setStr("originalName", "exp.pem")
+    expDoc.setStr("fingerprint", crypto.sha256(expHex))
+    expDoc.setInt("expiresAt", 100)
+    expDoc.setStr("dataHex", expHex)
+    assertFalse(certInstallReceivedBundle(expDoc, "", "h", "1.2.3.4").ok)
+    okHex = "76616c696463657274"
+    okDoc = json.object()
+    okDoc.setStr("certId", "cert-ok")
+    okDoc.setStr("name", "okcert")
+    okDoc.setStr("kind", "tls")
+    okDoc.setStr("originalName", "ok.pem")
+    okDoc.setStr("fingerprint", crypto.sha256(okHex))
+    okDoc.setInt("expiresAt", time.nowSec() + 3600)
+    okDoc.setStr("dataHex", okHex)
+    outDir = path.join(iso, "inst_out")
+    instRes = certInstallReceivedBundle(okDoc, outDir, "h", "127.0.0.1")
+    assertTrue(instRes.ok)
+    assertTrue(file.exists(path.join(outDir, "ok.pem")))
+
+    # 3. CertShareSession start errors (missing, revoked, lockdown) + step & TTL expiry
+    cLive = certIssueDevice("live-cert", "svc", 3600, List<str>())
+    cRev = certIssueDevice("rev-cert", "svc", 3600, List<str>())
+    certRevoke(cRev.id, "leaked", false, false, false)
+
+    sErr = CertShareSession()
+    assertFalse(sErr.start("does-not-exist", "h", "127.0.0.1", "127.0.0.1", 0, "", false, 60, 1, false))
+    assertFalse(sErr.start(cRev.id, "h", "127.0.0.1", "127.0.0.1", 0, "", false, 60, 1, false))
+    certSetLockdown(true, "drill-lock")
+    assertFalse(sErr.start(cLive.id, "h", "127.0.0.1", "127.0.0.1", 0, "", false, 60, 1, false))
+    # Doctor sees lockdown warning
+    docLock = doctorRun(false)
+    assertTrue(docLock.score < 100)
+    # certSendToActiveGroup blocked by lockdown
+    assertFalse(certSendToActiveGroup("", "peer-a", cLive.id, "sender", "", 500).ok)
+    certSetLockdown(false, "done")
+
+    # Test TTL expired branch in handleRequest & step()
+    sTtl = CertShareSession()
+    assertTrue(sTtl.start(cLive.id, "h-ttl", "127.0.0.1", "127.0.0.1", 0, "", false, 60, 2, false))
+    sTtl.expiresAt = 1
+    assertEq(sTtl.handleRequest("peer-x", "127.0.0.1"), "deny")
+    sTtl.step(5)
+    sTtl.stop()
+
+    # 4. Live certSendToActiveGroup & certBroadcastRevocation error paths + recv error paths
+    assertFalse(certSendToActiveGroup("", "peer-a", "missing-cert", "sender", "", 500).ok)
+    assertFalse(certSendToActiveGroup("", "peer-a", cRev.id, "sender", "", 500).ok)
+    assertFalse(certSendToActiveGroup("INVALID", "peer-a", cLive.id, "sender", "", 200).ok)
+    assertFalse(certReceiveFromHost("", "recv-a", "", "", 200).ok)
+    assertFalse(certReceiveFromHost("INVALID", "recv-a", "", "", 200).ok)
+    assertFalse(certBroadcastRevocation("", cLive.id, cLive.fingerprint, "r", "s", "", 200))
+    assertFalse(certBroadcastRevocation("INVALID", cLive.id, cLive.fingerprint, "r", "s", "", 200))
+    assertFalse(certApplyRevocationNotice("not-a-cert-msg", "p"))
+
+    # 5. CLI usage & error paths across every subcommand + extra flag branches
+    assertEq(cmdDispatch(["cert", "issue"]), 1)
+    assertEq(cmdDispatch(["cert", "issue", "host-scoped-cert", "--hosts", "mac-*,linux-*", "--ttl", "3600"]), 0)
+    assertEq(cmdDispatch(["cert", "info", "host-scoped-cert"]), 0)
+    repPem = path.join(iso, "replacement.pem")
+    file.writeAll(repPem, "-----BEGIN CERTIFICATE-----\nREPLACEMENT-CERT\n-----END CERTIFICATE-----\n")
+    assertEq(cmdDispatch(["cert", "add", repPem, "--name", "rep-added", "--hosts", "mac-*"]), 0)
+    assertEq(cmdDispatch(["cert", "rotate", "rep-added", "--file", repPem, "--ttl", "3600", "--reason", "file-rot"]), 0)
+    assertEq(cmdDispatch(["cert", "info"]), 1)
+    assertEq(cmdDispatch(["cert", "share"]), 1)
+    assertEq(cmdDispatch(["cert", "share", "missing-id"]), 1)
+    assertEq(cmdDispatch(["cert", "share", cLive.id, "--name", "sh-a", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "pw", "--ttl", "120", "--max-uses", "2", "--require-approval", "--serve-ms", "25"]), 0)
+    if !isWindows() {
+        assertEq(cmdDispatch(["cert", "share", cLive.id, "--local", "--serve-ms", "20"]), 0)
+    }
+    assertEq(cmdDispatch(["cert", "recv", "INVALID", "--name", "r1", "--pass", "pw", "--out", outDir, "--timeout", "150"]), 1)
+    assertEq(cmdDispatch(["cert", "send"]), 1)
+    assertEq(cmdDispatch(["cert", "send", "peer-a", "missing-id", "--name", "s1", "--pass", "pw", "--code", "INVALID"]), 1)
+    assertEq(cmdDispatch(["cert", "revoke"]), 1)
+    assertEq(cmdDispatch(["cert", "revoke", "missing-x"]), 1)
+    assertEq(cmdDispatch(["cert", "revoke", cLive.id, "--cascade", "--wipe", "--broadcast", "--code", "INVALID", "--pass", "pw", "--reason", "drill"]), 0)
+    assertEq(cmdDispatch(["cert", "unrevoke"]), 1)
+    assertEq(cmdDispatch(["cert", "unrevoke", "missing-x"]), 1)
+    assertEq(cmdDispatch(["cert", "unrevoke", cLive.id, "--reason", "ok"]), 0)
+    assertEq(cmdDispatch(["cert", "rotate"]), 1)
+    assertEq(cmdDispatch(["cert", "rotate", "missing-x"]), 1)
+    assertEq(cmdDispatch(["cert", "crl", "check"]), 1)
+    assertEq(cmdDispatch(["cert", "crl", "check", cRev.id]), 1)
+    assertEq(cmdDispatch(["cert", "crl", "export"]), 0)
+    assertEq(cmdDispatch(["cert", "crl", "import"]), 1)
+    badCrlF = path.join(iso, "bad_crl.json")
+    file.writeAll(badCrlF, "{invalid")
+    assertEq(cmdDispatch(["cert", "crl", "import", badCrlF]), 1)
+    assertEq(cmdDispatch(["cert", "crl", "badsub"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "allow"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "allow", "not-a-cidr"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "allow", "10.99.0.0/16", "-p", "15", "--note", "temp", "--ttl", "60"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "rm"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "rm", "no-such-rule"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "policy"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "policy", "bogus"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "check"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "badsub"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "mode"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "mode", "bogus"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "mode", "strict"]), 0)
+    # Trigger pending request via check + inspect pending & access ls
+    assertEq(cmdDispatch(["cert", "check", "new-unapproved-peer", "10.99.1.1"]), 1)
+    assertEq(cmdDispatch(["cert", "pending"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "approve", "new-unapproved-peer", "--ttl", "120", "--note", "ok"]), 0)
+    assertEq(cmdDispatch(["cert", "deny", "temp-ban-peer", "--ttl", "120", "--reason", "ban"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "mode", "open"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "rm"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "rm", "nobody"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "badsub"]), 1)
+    assertEq(cmdDispatch(["cert", "approve"]), 1)
+    assertEq(cmdDispatch(["cert", "deny"]), 1)
+    assertEq(cmdDispatch(["cert", "check"]), 1)
+    assertEq(cmdDispatch(["cert", "audit", "ls", "-n", "5", "--event", "cert", "--severity", "info", "--peer", "new", "--ip", "10", "--cert", "cert", "--decision", "allow", "--since", "1"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "export"]), 1)
+    assertEq(cmdDispatch(["cert", "audit", "export", path.join(iso, "aud_lim.jsonl"), "-f", "jsonl", "--limit", "3"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "badsub"]), 1)
+
+    # 6. All remaining MCP tool actions
+    pemF = path.join(iso, "mcp_add.pem")
+    file.writeAll(pemF, "-----BEGIN CERTIFICATE-----\nMCP-ADD\n-----END CERTIFICATE-----\n")
+    reqAdd = json.object()
+    reqAdd.setStr("jsonrpc", "2.0")
+    reqAdd.setInt("id", 20)
+    reqAdd.setStr("method", "tools/call")
+    pAdd = json.object()
+    pAdd.setStr("name", "upped_cert_manage")
+    aAdd = json.object()
+    aAdd.setStr("action", "add")
+    aAdd.setStr("target", pemF)
+    aAdd.setStr("name", "mcp-added")
+    pAdd.set("arguments", aAdd)
+    reqAdd.set("params", pAdd)
+    assertFalse(json.parse(mcpHandleRequest(reqAdd.stringify())).get("result").get("isError").asBool())
+
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"info","target":"mcp-added"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"rotate","target":"mcp-added","reason":"rot"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"revoke","target":"mcp-added","reason":"rev","autoDeny":true}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"unrevoke","target":"mcp-added"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"lockdown_on","reason":"test"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"lockdown_off"}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"bogus"}}}""")).get("result").get("isError").asBool())
+
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_list"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_deny","target":"198.51.100.0/24","priority":5}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_rm","target":"198.51.100.0/24"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_policy","target":"allow"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"approve","target":"mcp-peer"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"deny","target":"mcp-bad"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"access_rm","target":"mcp-bad"}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"access_mode","target":"open"}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"bogus"}}}""")).get("result").get("isError").asBool())
+
+    expFile = path.join(iso, "mcp_audit.json")
+    reqExp = json.object()
+    reqExp.setStr("jsonrpc", "2.0")
+    reqExp.setInt("id", 37)
+    reqExp.setStr("method", "tools/call")
+    pExp = json.object()
+    pExp.setStr("name", "upped_cert_audit")
+    aExp = json.object()
+    aExp.setStr("action", "export")
+    aExp.setStr("path", expFile)
+    aExp.setStr("format", "json")
+    pExp.set("arguments", aExp)
+    reqExp.set("params", pExp)
+    assertFalse(json.parse(mcpHandleRequest(reqExp.stringify())).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":38,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"rotate","keep":2}}}""")).get("result").get("isError").asBool())
+    assertFalse(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":39,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"prune","maxEntries":10,"keep":2}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"bogus"}}}""")).get("result").get("isError").asBool())
+
+    crlFile = path.join(iso, "mcp_crl.json")
+    file.writeAll(crlFile, certExportCrlJson())
+    reqImp = json.object()
+    reqImp.setStr("jsonrpc", "2.0")
+    reqImp.setInt("id", 41)
+    reqImp.setStr("method", "tools/call")
+    pImp = json.object()
+    pImp.setStr("name", "upped_cert_transfer")
+    aImp = json.object()
+    aImp.setStr("action", "crl_import")
+    aImp.setStr("target", crlFile)
+    pImp.set("arguments", aImp)
+    reqImp.set("params", pImp)
+    assertFalse(json.parse(mcpHandleRequest(reqImp.stringify())).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"upped_cert_transfer","arguments":{"action":"send","code":"INVALID","peer":"p","target":"mcp-added"}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"upped_cert_transfer","arguments":{"action":"recv","code":"INVALID","peer":"p","timeoutMs":150}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"upped_cert_transfer","arguments":{"action":"broadcast_revoke","code":"INVALID","target":"mcp-added"}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"upped_cert_transfer","arguments":{"action":"bogus"}}}""")).get("result").get("isError").asBool())
+    assertTrue(json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"upped_cert_unknown","arguments":{}}}""")).get("result").get("isError").asBool())
+
+    removeDirTree(iso)
+}
+
+test "cert_policy: register, issue, revoke/cascade/deny/wipe, unrevoke, rotate, CRL sync, lockdown, and zero-trust evaluation" {
+    iso = makeCertSandbox("policy")
+
+    # Verify syncEnsureGitRepo isolates certs/ in .gitignore
+    assertTrue(syncEnsureGitRepo())
+    gi = file.readAll(path.join(uppedRoot(), ".gitignore"))
+    assertTrue(gi.contains("certs/"))
+
+    # Register PEM file + SSH key + P12 bundle
+    pemFile = path.join(iso, "client.pem")
+    file.writeAll(pemFile, "-----BEGIN CERTIFICATE-----\nMIID-SAMPLE-CERT-DATA\n-----END CERTIFICATE-----\n")
+    sshFile = path.join(iso, "id_ed25519")
+    file.writeAll(sshFile, "-----BEGIN OPENSSH PRIVATE KEY-----\nKEYDATA\n-----END OPENSSH PRIVATE KEY-----\n")
+    p12File = path.join(iso, "device.p12")
+    file.writeHex(p12File, "3082010200ff01020304")
+
+    rPem = certRegisterFile(pemFile, "prod-tls", "", "alice-laptop", 3600, ["alice-*"])
+    assertTrue(rPem.id.startsWith("cert-"))
+    assertEq(rPem.kind, "tls")
+    rSsh = certRegisterFile(sshFile, "deploy-ssh", "", "alice-laptop", 0, List<str>())
+    assertEq(rSsh.kind, "ssh")
+    rP12 = certRegisterFile(p12File, "ios-bundle", "", "bob-phone", 0, List<str>())
+    assertEq(rP12.kind, "bundle")
+    assertEq(rP12.bytes, 10)
+
+    # Issue managed device certificate
+    rDev = certIssueDevice("workstation-dev", "dev-team", 7200, List<str>())
+    assertEq(rDev.kind, "device")
+    assertTrue(file.exists(rDev.filePath))
+    assertEq(certFind(rDev.fingerprint.slice(0, 10)).id, rDev.id)
+    assertEq(len(certList(false)), 4)
+
+    # Host-scope enforcement on rPem ("alice-*")
+    dHostOk = certEvaluateAccess("alice-mac", "10.0.0.5", rPem.id, "", false, true)
+    assertTrue(dHostOk.allowed)
+    dHostBad = certEvaluateAccess("charlie-pc", "10.0.0.5", rPem.id, "", false, true)
+    assertFalse(dHostBad.allowed)
+    assertEq(dHostBad.code, "host-scope")
+
+    # IP rules + default-deny zero trust
+    assertTrue(certIpSetDefaultPolicy("deny"))
+    ridAllow = certIpAddRule("allow", "10.0.0.0/24", 10, "office lan", 0)
+    ridDeny = certIpAddRule("deny", "10.0.0.99", 5, "blocked host", 0)
+    assertTrue(ridAllow != "" && ridDeny != "")
+    assertTrue(certIpCheck("10.0.0.12").allowed)
+    assertFalse(certIpCheck("10.0.0.99").allowed)
+    assertFalse(certIpCheck("198.51.100.7").allowed)
+
+    dIpDeny = certEvaluateAccess("alice-mac", "198.51.100.7", rPem.id, "", false, true)
+    assertFalse(dIpDeny.allowed)
+    assertEq(dIpDeny.code, "ip-rule")
+
+    # Strict approval mode + pending queue + approve + deny-overrides-approve
+    assertTrue(certAccessSetMode("strict"))
+    dPend = certEvaluateAccess("alice-mac", "10.0.0.12", rPem.id, "", false, true)
+    assertFalse(dPend.allowed)
+    assertEq(dPend.decision, "pending")
+    assertTrue(dPend.requestId.startsWith("req-"))
+    # Approve by pending request ID!
+    assertTrue(certAccessApprove(dPend.requestId, "peer", "verified via 2fa", 3600))
+    dApp = certEvaluateAccess("alice-mac", "10.0.0.12", rPem.id, "", false, true)
+    assertTrue(dApp.allowed)
+    assertEq(dApp.code, "approved")
+
+    # Deny immediately removes from approve list and blocks
+    assertTrue(certAccessDeny("alice-mac", "peer", "suspicious activity", 0))
+    dDen = certEvaluateAccess("alice-mac", "10.0.0.12", rPem.id, "", false, true)
+    assertFalse(dDen.allowed)
+    assertEq(dDen.code, "deny-list")
+    assertTrue(certAccessRemove("alice-mac"))
+    assertTrue(certAccessSetMode("open"))
+
+    # Emergency lockdown kill-switch blocks everything
+    assertTrue(certSetLockdown(true, "suspected breach"))
+    assertTrue(certIsLockdown())
+    dLock = certEvaluateAccess("alice-mac", "10.0.0.12", rPem.id, "", false, true)
+    assertFalse(dLock.allowed)
+    assertEq(dLock.code, "lockdown")
+    assertTrue(certSetLockdown(false, "breach contained"))
+    assertFalse(certIsLockdown())
+
+    # Rotate device certificate and verify lineage
+    rotRes = certRotate(rDev.id, "", 3600, "scheduled rotation")
+    assertTrue(rotRes.ok)
+    assertTrue(certIsRevoked(rDev.id))
+    assertEq(certFind(rDev.id).replacedBy, rotRes.newRecord.id)
+    assertEq(certFind(rotRes.newRecord.id).replaces, rDev.id)
+
+    # Cascade revoke + auto-deny + wipe file
+    revRes = certRevoke(rPem.id, "laptop stolen", true, true, true)
+    assertTrue(revRes.ok)
+    assertEq(len(revRes.revokedIds), 2)
+    assertEq(revRes.wipedFiles, 2)
+    assertFalse(file.exists(rPem.filePath))
+    assertTrue(certIsRevoked(rPem.id))
+    assertTrue(certIsRevoked(rSsh.id))
+    dRev = certEvaluateAccess("alice-mac", "10.0.0.12", rPem.id, "", false, true)
+    assertFalse(dRev.allowed)
+    assertEq(dRev.decision, "revoked")
+
+    # Direct unknown fingerprint revocation into CRL + unrevoke existing
+    rawFp = crypto.sha256("leaked-external-cert")
+    revExt = certRevoke(rawFp, "external leak", false, true, false)
+    assertTrue(revExt.ok)
+    assertTrue(certIsRevoked(rawFp))
+    assertTrue(certUnrevoke(rSsh.id, "false alarm"))
+    assertFalse(certIsRevoked(rSsh.id))
+
+    # CRL export & import
+    crlJson = certExportCrlJson()
+    assertTrue(crlJson.contains(rawFp))
+    imported = certImportCrlJson(crlJson)
+    assertEq(imported, 0)
+    # Import a new foreign CRL entry
+    foreignFp = crypto.sha256("foreign-leaked-cert")
+    fCrl = "{\"schema\":\"upped-crl/v1\",\"entries\":{\"" + foreignFp + "\":{\"reason\":\"leaked\"}}}"
+    assertEq(certImportCrlJson(fCrl), 1)
+    assertTrue(certIsRevoked(foreignFp))
+
+    # Remove IP rule
+    assertTrue(certIpRemoveRule(ridDeny))
+    assertTrue(certIpCheck("10.0.0.99").allowed)
+
+    # Doctor checks cert audit chain & lockdown
+    docRep = doctorRun(false)
+    assertTrue(docRep.score > 0)
+    assertTrue(certAuditVerify().ok)
+
+    removeDirTree(iso)
+}
+
+test "cert_transfer: live E2EE upcom transfer, bundle verification, revocation broadcast, CLI, and MCP tools" {
+    iso = makeCertSandbox("transfer")
+
+    # 1. Bundle verification edge cases (tampered SHA-256, already revoked)
+    goodHex = "48656c6c6f43657274"
+    goodFp = crypto.sha256(goodHex)
+    badBundle = json.object()
+    badBundle.setStr("certId", "cert-bad")
+    badBundle.setStr("name", "bad")
+    badBundle.setStr("kind", "tls")
+    badBundle.setStr("originalName", "bad.pem")
+    badBundle.setStr("fingerprint", crypto.sha256("different"))
+    badBundle.setStr("dataHex", goodHex)
+    rTamper = certInstallReceivedBundle(badBundle, "", "host-a", "10.0.0.1")
+    assertFalse(rTamper.ok)
+    assertTrue(rTamper.message.contains("SHA-256"))
+
+    # Revoke goodFp first, then verify install refuses revoked bundle
+    certRevoke(goodFp, "pre-revoked", false, false, false)
+    revBundle = json.object()
+    revBundle.setStr("certId", "cert-rev")
+    revBundle.setStr("name", "rev")
+    revBundle.setStr("kind", "tls")
+    revBundle.setStr("originalName", "rev.pem")
+    revBundle.setStr("fingerprint", goodFp)
+    revBundle.setStr("dataHex", goodHex)
+    rRevInst = certInstallReceivedBundle(revBundle, "", "host-a", "10.0.0.1")
+    assertFalse(rRevInst.ok)
+    assertEq(rRevInst.status, "revoked")
+
+    # 2. Live CertShareSession request handling: PENDING -> APPROVE -> ALLOW -> MAX-USES DENY
+    c1 = certIssueDevice("cluster-client", "ops", 3600, List<str>())
+    sess = CertShareSession()
+    assertTrue(sess.start(c1.id, "share-host", "127.0.0.1", "127.0.0.1", 0, "sec123", false, 300, 1, true))
+    # First request triggers pending (requireApproval=true)
+    assertEq(sess.handleRequest("laptop-2", "127.0.0.1"), "pending")
+    assertEq(sess.pendingCount, 1)
+    # Approve laptop-2, then request succeeds
+    assertTrue(certAccessApprove("laptop-2", "peer", "ok", 0))
+    assertEq(sess.handleRequest("laptop-2", "127.0.0.1"), "allow")
+    assertEq(sess.usesCount, 1)
+    # Second request exceeds maxUses=1 -> denied
+    assertEq(sess.handleRequest("laptop-2", "127.0.0.1"), "deny")
+    assertEq(sess.deniedCount, 1)
+    sess.stop()
+
+    # Remote revocation broadcast application
+    c2 = certIssueDevice("temp-cert", "dev", 3600, List<str>())
+    revMsg = certBuildRevokePayload(c2.id, c2.fingerprint, "emergency remote revoke")
+    assertTrue(certApplyRevocationNotice(revMsg, "sec-ops-host"))
+    assertTrue(certIsRevoked(c2.id))
+
+    # 3. Full CLI subcommands coverage
+    samplePem = path.join(iso, "cli.pem")
+    file.writeAll(samplePem, "-----BEGIN CERTIFICATE-----\nCLI-CERT\n-----END CERTIFICATE-----\n")
+    assertEq(cmdDispatch(["cert"]), 0)
+    assertEq(cmdDispatch(["cert", "help"]), 0)
+    assertEq(cmdDispatch(["cert", "unknown_sub"]), 1)
+    assertEq(cmdDispatch(["cert", "add"]), 1)
+    assertEq(cmdDispatch(["cert", "add", samplePem, "--name", "cli-cert", "--kind", "tls", "--subject", "dev", "--ttl", "3600"]), 0)
+    assertEq(cmdDispatch(["cert", "issue", "dev-node", "--subject", "dev", "--ttl", "3600"]), 0)
+    assertEq(cmdDispatch(["cert", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "ls", "--all"]), 0)
+    assertEq(cmdDispatch(["cert", "info", "cli-cert"]), 0)
+    assertEq(cmdDispatch(["cert", "info", "missing-cert"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "allow", "127.0.0.1/32", "--priority", "10", "--note", "lo"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "deny", "203.0.113.0/24", "--priority", "5", "--note", "bad"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "policy", "allow"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "check", "127.0.0.1"]), 0)
+    assertEq(cmdDispatch(["cert", "ip", "check", "203.0.113.5"]), 1)
+    assertEq(cmdDispatch(["cert", "ip", "rm", "203.0.113.0/24"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "mode", "strict"]), 0)
+    assertEq(cmdDispatch(["cert", "approve", "dev-laptop", "--kind", "peer", "--note", "trusted"]), 0)
+    assertEq(cmdDispatch(["cert", "deny", "stolen-laptop", "--kind", "peer", "--reason", "lost"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "pending"]), 0)
+    assertEq(cmdDispatch(["cert", "check", "dev-laptop", "127.0.0.1", "cli-cert"]), 0)
+    assertEq(cmdDispatch(["cert", "check", "stolen-laptop", "127.0.0.1", "cli-cert"]), 1)
+    assertEq(cmdDispatch(["cert", "access", "rm", "stolen-laptop"]), 0)
+    assertEq(cmdDispatch(["cert", "access", "mode", "open"]), 0)
+    assertEq(cmdDispatch(["cert", "rotate", "dev-node", "--reason", "routine"]), 0)
+    assertEq(cmdDispatch(["cert", "revoke", "cli-cert", "--reason", "test-revoke", "--deny"]), 0)
+    assertEq(cmdDispatch(["cert", "unrevoke", "cli-cert", "--reason", "restore"]), 0)
+    crlOut = path.join(iso, "exported_crl.json")
+    assertEq(cmdDispatch(["cert", "crl", "ls"]), 0)
+    assertEq(cmdDispatch(["cert", "crl", "export", crlOut]), 0)
+    assertEq(cmdDispatch(["cert", "crl", "import", crlOut]), 0)
+    assertEq(cmdDispatch(["cert", "crl", "check", "cli-cert"]), 0)
+    assertEq(cmdDispatch(["cert", "lockdown", "on", "--reason", "drill"]), 0)
+    assertEq(cmdDispatch(["cert", "lockdown"]), 1)
+    assertEq(cmdDispatch(["cert", "lockdown", "off"]), 0)
+    assertEq(cmdDispatch(["cert", "lockdown"]), 0)
+    assertEq(cmdDispatch(["cert", "share", "cli-cert", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "40"]), 0)
+
+    # Audit CLI subcommands
+    audCsv = path.join(iso, "cli_audit.csv")
+    assertEq(cmdDispatch(["cert", "audit", "ls", "--limit", "10"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "verify"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "stats"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "export", audCsv, "--format", "csv"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "rotate", "--keep", "3"]), 0)
+    assertEq(cmdDispatch(["cert", "audit", "prune", "--max-entries", "50", "--keep-archives", "3"]), 0)
+
+    # 4. MCP tools (`upped_cert_*`)
+    rTools = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""))
+    assertTrue(rTools.stringify().contains("upped_cert_list"))
+    assertTrue(rTools.stringify().contains("upped_cert_manage"))
+    assertTrue(rTools.stringify().contains("upped_cert_policy"))
+    assertTrue(rTools.stringify().contains("upped_cert_audit"))
+    assertTrue(rTools.stringify().contains("upped_cert_transfer"))
+
+    rList = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"upped_cert_list","arguments":{"includeRevoked":true}}}"""))
+    assertFalse(rList.get("result").get("isError").asBool())
+
+    rIss = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upped_cert_manage","arguments":{"action":"issue","name":"mcp-cert","subject":"mcp-agent"}}}"""))
+    assertFalse(rIss.get("result").get("isError").asBool())
+    assertTrue(rIss.get("result").get("content").at(0).get("text").asStr().contains("mcp-cert"))
+
+    rPol1 = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_allow","target":"10.10.0.0/16","priority":20}}}"""))
+    assertFalse(rPol1.get("result").get("isError").asBool())
+    rPol2 = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"ip_check","ip":"10.10.5.5"}}}"""))
+    assertTrue(rPol2.get("result").get("content").at(0).get("text").asStr().contains("\"allowed\":true"))
+    rPol3 = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"upped_cert_policy","arguments":{"action":"check","target":"mcp-agent","ip":"10.10.5.5"}}}"""))
+    assertTrue(rPol3.get("result").get("content").at(0).get("text").asStr().contains("\"allowed\":true"))
+
+    rAudVer = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"verify"}}}"""))
+    assertFalse(rAudVer.get("result").get("isError").asBool())
+    assertTrue(rAudVer.get("result").get("content").at(0).get("text").asStr().contains("\"ok\":true"))
+    rAudSt = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"stats"}}}"""))
+    assertFalse(rAudSt.get("result").get("isError").asBool())
+    rAudLs = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"upped_cert_audit","arguments":{"action":"list","limit":5}}}"""))
+    assertFalse(rAudLs.get("result").get("isError").asBool())
+    rCrlExp = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"upped_cert_transfer","arguments":{"action":"crl_export"}}}"""))
+    assertTrue(rCrlExp.get("result").get("content").at(0).get("text").asStr().contains("upped-crl/v1"))
+
+    removeDirTree(iso)
+}
+
+test "compiled binary E2E: live E2EE upped cert share + recv across two isolated upped stores with policy enforcement and audit verify" {
+    iso = makeCertSandbox("bin_e2e")
+    bin = "./upped"
+    if isWindows() { bin = path.join(os.cwd(), "upped.exe") }
+    assertTrue(file.exists(bin))
+
+    hostHome = path.join(iso, "host_upped")
+    recvHome = path.join(iso, "recv_upped")
+    recvOut = path.join(iso, "recv_out")
+    file.mkdirAll(hostHome)
+    file.mkdirAll(recvHome)
+    file.mkdirAll(recvOut)
+    sampleCert = path.join(iso, "prod_mtls.pem")
+    file.writeAll(sampleCert, "-----BEGIN CERTIFICATE-----\nE2EE-LIVE-CERT-PAYLOAD-12345\n-----END CERTIFICATE-----\n")
+
+    hostLog = path.join(iso, "cert_host.log")
+    pyBin = "python3"
+    if isWindows() { pyBin = "python" }
+    drv = path.join(iso, "drive_cert.py")
+    pyCode = """import os, re, subprocess, sys, time
+bin_path, host_home, recv_home, recv_out, sample_cert, host_log = sys.argv[1:7]
+env_h = os.environ.copy()
+env_h["UPPED_HOME"] = host_home
+env_h["UPCOM_HOME"] = os.path.join(host_home, "upcom")
+env_r = os.environ.copy()
+env_r["UPPED_HOME"] = recv_home
+env_r["UPCOM_HOME"] = os.path.join(recv_home, "upcom")
+
+# Register cert + configure strict approve list + IP allow on host
+subprocess.run([bin_path, "cert", "add", sample_cert, "--name", "prod-mtls", "--no-color"], env=env_h, check=True)
+subprocess.run([bin_path, "cert", "ip", "policy", "deny", "--no-color"], env=env_h, check=True)
+subprocess.run([bin_path, "cert", "ip", "allow", "127.0.0.1/32", "--priority", "10", "--no-color"], env=env_h, check=True)
+subprocess.run([bin_path, "cert", "access", "mode", "strict", "--no-color"], env=env_h, check=True)
+subprocess.run([bin_path, "cert", "approve", "workstation-b", "--no-color"], env=env_h, check=True)
+subprocess.run([bin_path, "cert", "deny", "rogue-pc", "--reason", "compromised", "--no-color"], env=env_h, check=True)
+
+out = []
+with open(host_log, "w", encoding="utf-8") as lf:
+    hp = subprocess.Popen([bin_path, "cert", "share", "prod-mtls", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--pass", "s3cr3t", "--max-uses", "1", "--serve-ms", "4000", "--no-color"], stdout=lf, stderr=subprocess.STDOUT, env=env_h)
+    code = ""
+    for _ in range(60):
+        if os.path.exists(host_log):
+            txt = open(host_log, encoding="utf-8", errors="ignore").read()
+            m = re.search(r"upped cert recv ([A-Za-z0-9_=-]+)", txt)
+            if m:
+                code = m.group(1)
+                break
+        time.sleep(0.05)
+    if code:
+        # 1. Denied peer is rejected
+        r_deny = subprocess.run([bin_path, "cert", "recv", code, "--name", "rogue-pc", "--pass", "s3cr3t", "--timeout", "1500", "--no-color"], capture_output=True, text=True, env=env_r)
+        out.append("ROGUE_RC=" + str(r_deny.returncode) + " " + r_deny.stdout + r_deny.stderr)
+        # 2. Approved peer receives & verifies SHA-256
+        r_ok = subprocess.run([bin_path, "cert", "recv", code, "--name", "workstation-b", "--pass", "s3cr3t", "--out", recv_out, "--timeout", "2500", "--no-color"], capture_output=True, text=True, env=env_r)
+        out.append("OK_RC=" + str(r_ok.returncode) + " " + r_ok.stdout + r_ok.stderr)
+    hp.wait(timeout=10)
+
+# 3. Also test direct `cert send` + `cert revoke --broadcast` against a live upcom host
+grp_log = host_log + ".grp"
+with open(grp_log, "w", encoding="utf-8") as glf:
+    gp = subprocess.Popen([bin_path, "comm", "host", "--name", "cert-hub", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "3000", "--no-color"], stdout=glf, stderr=subprocess.STDOUT, env=env_h)
+    gcode = ""
+    for _ in range(60):
+        if os.path.exists(grp_log):
+            gtxt = open(grp_log, encoding="utf-8", errors="ignore").read()
+            gm = re.search(r"upped comm join ([A-Za-z0-9_=-]+)", gtxt)
+            if gm:
+                gcode = gm.group(1)
+                break
+        time.sleep(0.05)
+    if gcode:
+        subprocess.run([bin_path, "cert", "approve", "cert-hub", "--no-color"], env=env_h, check=True)
+        r_snd = subprocess.run([bin_path, "cert", "send", "cert-hub", "prod-mtls", "--code", gcode, "--name", "ops-box", "--no-color"], capture_output=True, text=True, env=env_h)
+        out.append("SEND_RC=" + str(r_snd.returncode) + " " + r_snd.stdout + r_snd.stderr)
+        r_bcast = subprocess.run([bin_path, "cert", "revoke", "prod-mtls", "--reason", "drill-leak", "--broadcast", "--code", gcode, "--no-color"], capture_output=True, text=True, env=env_h)
+        out.append("BCAST_RC=" + str(r_bcast.returncode) + " " + r_bcast.stdout + r_bcast.stderr)
+    gp.wait(timeout=10)
+
+# Verify hash-chained audit logs on both host and receiver
+r_vh = subprocess.run([bin_path, "cert", "audit", "verify", "--no-color"], capture_output=True, text=True, env=env_h)
+r_vr = subprocess.run([bin_path, "cert", "audit", "verify", "--no-color"], capture_output=True, text=True, env=env_r)
+out.append("VERIFY_H=" + str(r_vh.returncode) + " " + r_vh.stdout)
+out.append("VERIFY_R=" + str(r_vr.returncode) + " " + r_vr.stdout)
+print("\\n".join(out))
+"""
+    file.writeAll(drv, pyCode)
+    liveOut = process.capture(pyBin + " " + shellQuote(drv) + " " + shellQuote(bin) + " " + shellQuote(hostHome) + " " + shellQuote(recvHome) + " " + shellQuote(recvOut) + " " + shellQuote(sampleCert) + " " + shellQuote(hostLog))
+    assertTrue(liveOut.contains("ROGUE_RC=1"))
+    assertTrue(liveOut.contains("deny"))
+    assertTrue(liveOut.contains("OK_RC=0"))
+    assertTrue(liveOut.contains("received certificate"))
+    assertTrue(liveOut.contains("SEND_RC=0"))
+    assertTrue(liveOut.contains("BCAST_RC=0"))
+    assertTrue(liveOut.contains("broadcasted revocation notice"))
+    assertTrue(liveOut.contains("VERIFY_H=0"))
+    assertTrue(liveOut.contains("VERIFY_R=0"))
+    recvFile = path.join(recvOut, "prod_mtls.pem")
+    assertTrue(file.exists(recvFile))
+    assertEq(file.readAll(recvFile), file.readAll(sampleCert))
+
+    removeDirTree(iso)
+}

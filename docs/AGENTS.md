@@ -21,7 +21,7 @@ upped plug
 
 Existing MCP servers and unrelated keys inside each config file are preserved. To attach to one specific agent, pass its id, such as `upped plug claude`.
 
-Once attached, agents can call twenty-six local MCP tools over stdio without installing any separate communication tool:
+Once attached, agents can call thirty-one local MCP tools over stdio without installing any separate communication tool:
 
 - `upped_scan`: Scan local agents and generalize skills and MCP servers (redacting raw `env` and `headers` secrets)
 - `upped_learn`: Call once after the user teaches a new rule or skill; runs one lookup, reports added or updated items, and auto-syncs only to a private kit repository (`dryRun`, `noSync`, and `autoSync` toggle)
@@ -49,6 +49,11 @@ Once attached, agents can call twenty-six local MCP tools over stdio without ins
 - `upped_comm_clipboard`: Push text or the local system clipboard directly to a remote peer
 - `upped_comm_doctor`: Diagnose local sockets, clipboard backend, reachability, and firewall fallbacks
 - `upped_comm_leave`: Leave or shut down the active communication session
+- `upped_cert_list`: List managed certificates, CRL count, emergency lockdown state, IP rules, and approve/deny/pending counts
+- `upped_cert_manage`: Register (`add`), `issue`, inspect (`info`), `revoke` (with `cascade`/`autoDeny`/`wipe`), `unrevoke`, `rotate` certificates, or toggle `lockdown_on`/`lockdown_off`
+- `upped_cert_policy`: Manage IPv4/IPv6 CIDR rules (`ip_allow`, `ip_deny`, `ip_rm`, `ip_policy`, `ip_check`), approve/deny lists (`approve`, `deny`, `access_rm`, `access_mode`, `pending`), and dry-run zero-trust `check`
+- `upped_cert_audit`: Query filtered audit logs (`list`), verify SHA-256 hash-chain integrity (`verify`), summarize (`stats`), `export` (`jsonl`/`json`/`csv`), `rotate`, or `prune`
+- `upped_cert_transfer`: Transfer certificates over built-in `upcom` E2EE channels (`send`, `recv`), `broadcast_revoke`, or `crl_export`/`crl_import`
 
 ## Portable Execution Mode Translation
 

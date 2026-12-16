@@ -68,6 +68,43 @@ func uppedRouterFile() -> str {
     return path.join(uppedRoot(), "router.json")
 }
 
+func uppedCertsDir() -> str {
+    return path.join(uppedRoot(), "certs")
+}
+
+func uppedCertFilesDir() -> str {
+    return path.join(uppedCertsDir(), "files")
+}
+
+func uppedCertRegistryFile() -> str {
+    return path.join(uppedCertsDir(), "registry.json")
+}
+
+func uppedCertPolicyFile() -> str {
+    return path.join(uppedCertsDir(), "policy.json")
+}
+
+func uppedCertAuditFile() -> str {
+    return path.join(uppedCertsDir(), "audit.jsonl")
+}
+
+func uppedCertAuditArchiveDir() -> str {
+    return path.join(uppedCertsDir(), "audit_archive")
+}
+
+func uppedEnsureCertDirs() -> bool {
+    ok1 = file.mkdirAll(uppedCertsDir())
+    ok2 = file.mkdirAll(uppedCertFilesDir())
+    ok3 = file.mkdirAll(uppedCertAuditArchiveDir())
+    return ok1 && ok2 && ok3
+}
+
+func setPrivateFilePerms(filePath: str) {
+    if !isWindows() && file.exists(filePath) {
+        process.exec("chmod 600 " + shellQuote(filePath) + " >/dev/null 2>&1")
+    }
+}
+
 func uppedEnsureDirs() -> bool {
     root = uppedRoot()
     ok1 = file.mkdirAll(root)

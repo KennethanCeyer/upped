@@ -155,6 +155,7 @@ jobs:
           ./upped help --no-color
           ./upped comm help --no-color
           ./upped comm doctor --no-color
+          ./upped cert help --no-color
 
       - name: Build binary and smoke test (Windows)
         if: runner.os == 'Windows'
@@ -171,6 +172,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "upped.exe comm help failed" }
           .\upped.exe comm doctor --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe comm doctor failed" }
+          .\upped.exe cert help --no-color
+          if ($LASTEXITCODE -ne 0) { throw "upped.exe cert help failed" }
 
       - name: Run test suite with >=95% coverage gate (Unix)
         if: runner.os != 'Windows'

@@ -29,6 +29,13 @@ const UPPED_FAQ = [
         docLabel: "Show more in Docs"
     },
     {
+        id: "upped-certs",
+        title: "How do I safely transfer certificates across computers without pushing them to GitHub?",
+        body: "Use `upped cert share` and `upped cert recv` powered by built-in `upcom` E2EE channels. Certificates stay strictly local in `~/.upped/certs/` (auto-gitignored, `0600` perms), verify SHA-256 integrity, and enforce 6-stage zero-trust checks: emergency lockdown, CRL revocation, deny-always-wins access lists, IPv4/IPv6 CIDR rules, strict approval queues, and SHA-256 hash-chained audit logs.",
+        docHref: "/docs/cert-security",
+        docLabel: "Show more in Cert Security Docs"
+    },
+    {
         id: "upped-agents",
         title: "Which coding agents are supported out of the box?",
         body: "Claude Code, Gemini CLI, Codex, Cursor, GitHub Copilot, and OpenCode. One canonical `~/.upped` store maps skills, MCP servers, memory, and safety flags across all six.",
@@ -69,8 +76,8 @@ const WORKFLOWS = [
     },
     {
         icon: "ri-links-line",
-        title: "Built-In upcom Local IPC & P2P",
-        text: "Zero-port AF_UNIX (0600) IPC for same-machine sessions and E2EE TCP across machines. Out-of-band presence lets agents check worktrees, plans, and file locks without polluting context."
+        title: "Built-In upcom IPC & E2EE Cert Transfer",
+        text: "Zero-port AF_UNIX (0600) IPC, E2EE TCP P2P, and one-line certificate sharing (`upped cert share/recv`) with instant revocation, IPv4/IPv6 CIDR rules, approve/deny lists, and hash-chained audit logs."
     },
     {
         icon: "ri-stethoscope-line",
@@ -131,6 +138,19 @@ const PREVIEW_TABS = [
         ],
         title: "shell",
         code: "# Session A (same-machine zero-port IPC)\nupped comm host --local --name claude-auth\n\n# Session B (auto-joins active local session via IPC)\nupped comm join --name gemini-web\n# MCP: upped_comm_status(checkPath=\"src/auth.up\") -> conflict check"
+    },
+    {
+        id: "cert",
+        label: "Cert Transfer & Security",
+        eyebrow: "Built-in upcom E2EE vault & incident response",
+        heading: "Share certificates across machines with revocation, IP rules & audit logs",
+        bullets: [
+            "Transfers .pem/.p12/SSH/device certs over built-in upcom E2EE with SHA-256 & 0600 isolation",
+            "Instant containment: cascade revoke + deny + wipe + broadcast, rotate, CRL & lockdown",
+            "IPv4/IPv6 CIDR rules, approve/deny pending queue, and tamper-evident hash-chained audit logs"
+        ],
+        title: "shell",
+        code: "# Zero-trust IP rules & strict peer approval\nupped cert ip policy deny && upped cert ip allow 10.20.0.0/16 --priority 10\nupped cert access mode strict && upped cert approve dev-laptop\n\n# One-line E2EE certificate transfer via built-in upcom\nupped cert share prod-client.p12 --pass \"one-time\" --max-uses 1 --require-approval\nupped cert recv <CODE> --name dev-laptop --pass \"one-time\" --out ~/.certs/\n\n# Rapid incident response & cryptographic audit verification\nupped cert revoke prod-client --reason \"lost-laptop\" --cascade --deny --wipe --broadcast\nupped cert audit verify"
     },
     {
         id: "tune",
@@ -227,8 +247,8 @@ export func HomePage({ navigate, theme }) {
                     <span className="metric-label">Claude, Gemini, Codex, Cursor, Copilot, OpenCode</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">25 Tools</span>
-                    <span className="metric-label">Stdio MCP server with learn, audit, IPC & presence</span>
+                    <span className="metric-value tnum">31 Tools</span>
+                    <span className="metric-label">Stdio MCP server with learn, audit, IPC, certs & policy</span>
                 </div>
                 <div className="metric-item">
                     <span className="metric-value tnum">0 Ports</span>
@@ -323,10 +343,15 @@ export func HomePage({ navigate, theme }) {
                         <h3 className="feature-title">Routing & Mode Translation</h3>
                         <p className="feature-text">Inspect rolling token budgets, automatic failover chains, native CLI flags, and token spend dashboards.</p>
                     </a>
+                    <a href="/docs/cert-security" className="feature-item" onClick={(e) => go(e, "/docs/cert-security")}>
+                        <i className="ri-key-2-line feature-icon" aria-hidden="true" />
+                        <h3 className="feature-title">Cert Transfer & Zero-Trust Security</h3>
+                        <p className="feature-text">Transfer certificates across computers over built-in upcom E2EE with instant revocation, IPv4/IPv6 CIDR rules, approve/deny lists, and hash-chained audit logs.</p>
+                    </a>
                     <a href="/docs/agent-comm" className="feature-item" onClick={(e) => go(e, "/docs/agent-comm")}>
                         <i className="ri-share-forward-line feature-icon" aria-hidden="true" />
                         <h3 className="feature-title">Local IPC, Presence & MCP</h3>
-                        <p className="feature-text">Review all twenty-five local MCP tools including zero-port AF_UNIX IPC, context-safe worktree presence, learn auto-sync, and publish audits.</p>
+                        <p className="feature-text">Review all thirty-one local MCP tools including zero-port AF_UNIX IPC, context-safe worktree presence, E2EE cert controls, learn auto-sync, and publish audits.</p>
                     </a>
                 </div>
             </div>

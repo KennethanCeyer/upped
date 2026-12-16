@@ -5,8 +5,10 @@ import path
 import json
 import process
 import term
-import uppedRoot, uppedManifestPath, uppedMcpDir, shellQuote, hasCommand from paths
+import uppedRoot, uppedManifestPath, uppedMcpDir, uppedCertAuditFile, shellQuote, hasCommand from paths
 import parameterizeEnv, scanTextForSecrets from secrets
+import certIsLockdown, certLockdownReason, certList from cert_policy
+import certAuditVerify from cert_audit
 import storeInit, storeLoadManifest, storeSaveManifest, storeReadSkill from store
 import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
 import scannerAllAgents, scannerAgentPresent from scanner
@@ -212,7 +214,28 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
         rep.add("ok", "memory", "prompt memory footprint ~" + str(memTok) + " tokens")
     }
 
-    # 6. Git & GitHub sync readiness
+    # 6. Certificate security & audit log integrity check
+    if certIsLockdown() {
+        rep.add("warn", "cert-lockdown", "certificate emergency lockdown is ACTIVE (" + certLockdownReason() + ")")
+    }
+    if file.exists(uppedCertAuditFile()) {
+        avr = certAuditVerify()
+        if !avr.ok {
+            rep.add("err", "cert-audit", "certificate audit log tampering detected: " + avr.message)
+        } else {
+            rep.add("ok", "cert-audit", "certificate " + avr.message)
+        }
+    }
+    allCerts = certList(false)
+    expiredCerts = 0
+    for i in range(len(allCerts)) {
+        if allCerts[i].status == "expired" { expiredCerts += 1 }
+    }
+    if expiredCerts > 0 {
+        rep.add("warn", "cert-expired", str(expiredCerts) + " expired certificate(s) in ~/.upped/certs; run `upped cert rotate`")
+    }
+
+    # 7. Git & GitHub sync readiness
     git = syncGitBin()
     if !doctorCommandAvailable(git) {
         rep.add("err", "git", "git binary not available")

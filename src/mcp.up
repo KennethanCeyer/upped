@@ -18,6 +18,7 @@ import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import routeLoadConfig, routeFormatTable, routeExecute from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
+import certAppendMcpTools, certIsMcpTool, certDispatchMcpTool from cert_transfer
 import learnRun, learnFormat, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 
 func mcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
@@ -118,6 +119,7 @@ func mcpBuildToolsList() -> Json {
     tools.push(mcpMakeTool("upped_run", "Route and execute a prompt across configured agents by priority and token quota", pRun, ["prompt"]))
 
     commAppendMcpTools(tools)
+    certAppendMcpTools(tools)
     return tools
 }
 
@@ -137,6 +139,9 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
     term.setColor(false)
     if commIsMcpTool(name) {
         return commDispatchMcpTool(state, name, args)
+    }
+    if certIsMcpTool(name) {
+        return certDispatchMcpTool(name, args)
     }
     if name == "upped_scan" {
         ag = ""

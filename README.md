@@ -83,7 +83,7 @@ upped plug copilot
 upped plug opencode
 ```
 
-To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the twenty-five MCP tools exposed to agents.
+To detach `upped` later without touching other servers, run `upped unplug` or `upped unplug <agent>`. See the [Agent Integration Guide](./docs/AGENTS.md) for the exact config paths and the thirty-one MCP tools exposed to agents.
 
 ### 3. Manual Installation and Direct Control
 
@@ -254,7 +254,42 @@ upped comm peers
 upped comm doctor
 ```
 
-When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server exposes twenty-five tools in total, including eleven built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_status`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`). Same-machine sessions automatically upgrade to owner-only (`0600`) Unix Domain Socket IPC with epoll wakeup. To keep every agent's reasoning quality intact without transcript pollution, sessions publish compact out-of-band worktree, branch, 1-line plan, and touched-file presence via `upped_comm_status` and check `checkPath` for edit conflicts before touching shared files.
+When you attach `upped` to your agents with `upped plug`, the single `upped mcp` server exposes thirty-one tools in total, including eleven built-in communication tools (`upped_comm_host`, `upped_comm_join`, `upped_comm_status`, `upped_comm_peers`, `upped_comm_send`, `upped_comm_wait`, `upped_comm_inbox`, `upped_comm_send_file`, `upped_comm_clipboard`, `upped_comm_doctor`, and `upped_comm_leave`) and five certificate transfer & security control tools (`upped_cert_list`, `upped_cert_manage`, `upped_cert_policy`, `upped_cert_audit`, and `upped_cert_transfer`). Same-machine sessions automatically upgrade to owner-only (`0600`) Unix Domain Socket IPC with epoll wakeup. To keep every agent's reasoning quality intact without transcript pollution, sessions publish compact out-of-band worktree, branch, 1-line plan, and touched-file presence via `upped_comm_status` and check `checkPath` for edit conflicts before touching shared files.
+
+## E2EE Certificate Transfer & Zero-Trust Security (`upped cert`)
+
+Private certificates and keys (`.pem`, `.crt`, `.key`, `.p12`, `.pfx`, SSH keys, and mTLS bundles) must never be committed to GitHub. `upped cert` uses the embedded `upcom` E2EE transport to transfer certificates directly between computers with SHA-256 verification, owner-only `0600` local isolation (`~/.upped/certs/` is automatically added to `.gitignore`), rapid incident response, and tamper-evident audit logging.
+
+```bash
+# Register an existing cert/key or issue a managed device certificate
+upped cert add ./prod-client.p12 --name prod-client --ttl 86400 --hosts "mac-*,linux-*"
+upped cert issue workstation-cert --subject dev-laptop --ttl 604800
+
+# Zero-trust network & peer access controls (IPv4/IPv6 CIDR + approve/deny lists)
+upped cert ip policy deny
+upped cert ip allow 10.20.0.0/16 --priority 20 --note "office vpn"
+upped cert ip deny  10.20.4.99/32 --priority 5 --note "blocked host"
+upped cert access mode strict
+upped cert approve dev-laptop --kind peer --note "verified workstation"
+
+# Transfer over built-in upcom E2EE channel (single-use, passphrase + TTL + approval gated)
+upped cert share prod-client --pass "one-time-secret" --ttl 300 --max-uses 1 --require-approval
+upped cert recv <JOIN_CODE> --name dev-laptop --pass "one-time-secret" --out ~/.certs/
+
+# Fast incident response on leak: cascade revoke + deny + wipe + broadcast, rotate, or emergency lockdown
+upped cert revoke prod-client --reason "laptop-stolen" --cascade --deny --wipe --broadcast
+upped cert rotate workstation-cert --reason "scheduled-rotation"
+upped cert lockdown on --reason "suspected-breach"
+
+# Tamper-evident SHA-256 hash-chained audit log management
+upped cert audit ls --decision deny --limit 25
+upped cert audit verify
+upped cert audit stats
+upped cert audit export ./cert-audit.csv --format csv
+upped cert audit rotate --keep 10
+```
+
+See the full [Certificate Transfer & Security Guide](./docs/CERTS.md) for the 6-stage zero-trust policy evaluation pipeline, CRL import/export, pending approval queues, and MCP automation.
 
 ## Managing Prompt Memory and Token Usage
 
@@ -338,7 +373,7 @@ Keep the following operational boundaries in mind when running `upped`:
 
 ## Further Reading
 
-Browse the full command list in the [Command Reference](./docs/COMMANDS.md), check supported agent paths and MCP tools in the [Agent Integration Guide](./docs/AGENTS.md), or learn how to package a shareable pack in the [Extension Guide](./docs/EXTENSIONS.md).
+Browse the full command list in the [Command Reference](./docs/COMMANDS.md), check supported agent paths and MCP tools in the [Agent Integration Guide](./docs/AGENTS.md), review E2EE certificate distribution and zero-trust security in the [Certificate Transfer & Security Guide](./docs/CERTS.md), or learn how to package a shareable pack in the [Extension Guide](./docs/EXTENSIONS.md).
 
 ## License
 

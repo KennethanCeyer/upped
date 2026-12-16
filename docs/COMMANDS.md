@@ -66,6 +66,32 @@ Connect AI coding agents and machines directly with end-to-end encryption using 
 | `upped comm code [<code>]` | Inspect the active session code or decode any join code |
 | `upped comm doctor [<code>]` | Check local sockets, clipboard backend, reachability, and firewall steps |
 
+## E2EE Certificate Transfer, Revocation, IP Rules & Audit Log (`upped cert`)
+
+Manage local certificates in `~/.upped/certs/` (automatically gitignored and stored with `0600` permissions on Unix), transfer them across machines via built-in `upcom` E2EE channels, respond to leaks immediately, enforce IPv4/IPv6 CIDR rules and approve/deny lists, and verify hash-chained audit logs. See the [Certificate Transfer & Security Guide](./CERTS.md) for detailed workflows.
+
+| Command | Description |
+| --- | --- |
+| `upped cert add <file> [--name N] [--kind K] [--subject S] [--ttl SEC] [--hosts h1,h2]` | Register an existing certificate/key/bundle (`.pem`, `.crt`, `.key`, `.p12`, `.pfx`, SSH key) |
+| `upped cert issue <name> [--subject S] [--ttl SEC] [--hosts h1,h2]` | Issue a managed device certificate with SHA-256 fingerprint and optional expiry |
+| `upped cert ls [--all]` | List tracked certificates (`--all` includes revoked entries) |
+| `upped cert info <id\|name\|fp>` | Show full SHA-256 fingerprint, status, host scope, and rotation lineage |
+| `upped cert share <id\|file> [--pass S] [--ttl SEC] [--max-uses N] [--require-approval] [--local]` | Host an E2EE `upcom` transfer endpoint enforcing lockdown, CRL, deny list, IP rules, and approval queue |
+| `upped cert recv [code] [--name N] [--pass S] [--out DIR] [--timeout MS]` | Receive, SHA-256 verify, and securely install a certificate from a sharing host |
+| `upped cert send <peer\|all> <id\|file> [--code C] [--pass S]` | Push a certificate directly to a peer in an active `upcom` session |
+| `upped cert revoke <id\|fp> [--reason R] [--cascade] [--deny] [--wipe] [--broadcast] [--code C]` | Immediately revoke certificate(s), update CRL, optionally cascade/deny/wipe/broadcast |
+| `upped cert unrevoke <id\|fp> [--reason R]` | Restore a mistakenly revoked certificate |
+| `upped cert rotate <id> [--file PATH] [--ttl SEC] [--reason R]` | Atomically revoke and replace a certificate while recording `replaces`/`replacedBy` lineage |
+| `upped cert crl [ls\|check <id\|fp>\|export [file]\|import <file>]` | Inspect, verify, export, or import the Certificate Revocation List |
+| `upped cert lockdown [on\|off\|status] [--reason R]` | Emergency kill-switch freezing all certificate transfers immediately |
+| `upped cert ip [ls\|allow <cidr>\|deny <cidr>\|rm <id\|cidr>\|policy <allow\|deny>\|check <ip>]` | Manage IPv4/IPv6 CIDR rules with priority ordering, optional `--ttl`, and default allow/deny policy |
+| `upped cert access [ls\|mode <strict\|open>\|rm <target>]` | Inspect approve/deny/pending lists, toggle strict approval mode, or remove entries |
+| `upped cert approve <target\|reqId> [--kind peer\|host\|fingerprint] [--note T] [--ttl SEC]` | Approve a peer, host glob, fingerprint, or pending request ID |
+| `upped cert deny <target> [--kind peer\|host\|fingerprint] [--reason R] [--ttl SEC]` | Block a target immediately (deny always overrides approve and clears pending requests) |
+| `upped cert pending` | List pending certificate transfer approval requests |
+| `upped cert check <peer> <ip> [certId]` | Dry-run evaluate the 6-stage zero-trust access policy |
+| `upped cert audit [ls\|verify\|stats\|export <file>\|rotate\|prune]` | Filter, cryptographically verify SHA-256 hash chain, summarize, export (`jsonl`/`json`/`csv`), rotate, or prune audit logs |
+
 ## Agent Integration, Memory, Usage, and Optimization
 
 Attach `upped` to AI agents and keep prompt memory, token spend, and configuration health under control.

@@ -16,6 +16,7 @@ import plugAttach, plugDetach from plug
 import mcpServeStdio from mcp
 import routeLoadConfig, routeSaveConfig, routeDefaultConfig, routeUpsertRule, routeSetEnabled, routeSetWindow, routeExecute, routeFormatTable from router
 import cmdComm from comm
+import cmdCert from cert_transfer
 import learnRun, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
 
@@ -41,6 +42,7 @@ func cmdPrintHelp() {
     print(uiRow("run <prompt>", "", "route prompt by priority and token quota"))
     print(uiRow("route [ls|set|...]", "", "manage agent priorities, budgets, and modes"))
     print(uiRow("comm <host|join|...>", "", "built-in upcom encrypted agent & peer comms"))
+    print(uiRow("cert <share|recv|...>", "", "E2EE cert transfer (upcom), revoke, IP rules, approve/deny & audit log"))
     print(uiSection("memory, usage & optimization"))
     print(uiRow("mem <add|ls|find|rm>", "", "manage synced personal prompt memory"))
     print(uiRow("usage [days]", "", "unified token usage dashboard"))
@@ -765,6 +767,9 @@ func cmdDispatch(args: List<str>) -> int {
     }
     if cmd == "comm" || cmd == "com" {
         return cmdComm(args)
+    }
+    if cmd == "cert" || cmd == "certs" {
+        return cmdCert(args)
     }
     if cmd == "mcp" {
         return mcpServeStdio()

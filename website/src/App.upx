@@ -44,12 +44,12 @@ export func getRouteMeta(route) {
         }
         return {
             title: "Documentation | upped",
-            description: "Reference documentation for ~/.upped canonical store, private-first GitHub sync, community extensions, model routing, built-in upcom P2P, and doctor & tune."
+            description: "Reference documentation for ~/.upped canonical store, private-first GitHub sync, E2EE certificate transfer & zero-trust controls, model routing, built-in upcom P2P, and doctor & tune."
         }
     }
     return {
         title: "upped | Portable AI Dev Extension Kit & Multi-Agent Router",
-        description: "Collect skills, MCP server definitions, personal prompt memory, quota-aware multi-agent routing, and built-in upcom P2P agent communication in one canonical store."
+        description: "Collect skills, MCP server definitions, personal prompt memory, quota-aware multi-agent routing, built-in upcom P2P, and zero-trust E2EE certificate transfer in one canonical store."
     }
 }
 

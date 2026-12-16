@@ -26,6 +26,9 @@ Use the local `upped` MCP tools (or run the `upped` CLI directly) to manage skil
     - For sessions on the **same machine**, use `upped_comm_host(local=true)` to open a zero-port `0600` Unix Domain Socket IPC hub (near-zero-cost local framing, zero CPU wait via `asyncio` epoll/kqueue). Even in normal network mode, same-machine sessions automatically upgrade to local Unix IPC while remote machines use E2EE TCP/UDP.
     - Another session on the same machine can call `upped_comm_join()` without passing `code` to auto-join the active local session over IPC.
     - **Context-Preserving Presence Coordination**: NEVER dump full chat transcripts or verbose reasoning logs into peer messages. Instead, publish only compact structured state via `upped_comm_status(state="working", worktree=..., branch=..., task=..., plan=..., files=...)` and call `upped_comm_status(checkPath=...)` before editing shared files so concurrent sessions see active worktrees, plans, and file ownership without degrading anyone's context window.
+13. Transfer certificates securely across machines and manage zero-trust security controls using built-in `upcom`: `upped_cert_list`, `upped_cert_manage`, `upped_cert_policy`, `upped_cert_audit`, and `upped_cert_transfer` (CLI: `upped cert add|issue|ls|info|share|recv|send|revoke|unrevoke|rotate|crl|lockdown|ip|access|approve|deny|pending|check|audit`).
+    - Private certs live under `~/.upped/certs/` (automatically gitignored with `0600` permissions) so they never touch GitHub.
+    - On suspected certificate compromise, immediately call `upped_cert_manage(action="revoke", target=..., cascade=true, autoDeny=true, wipe=true)` or `lockdown_on`, broadcast revocation via `upped_cert_transfer(action="broadcast_revoke", ...)`, and verify hash-chained audit logs with `upped_cert_audit(action="verify")`.
 
 ## Learn & MCP Auto-Sync
 
