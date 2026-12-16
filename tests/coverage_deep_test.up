@@ -451,8 +451,10 @@ test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and in
     assertEq(commShellExecClientLine(cli, "/clip plain"), 0)
     assertEq(commShellExecClientLine(cli, "after-disconnect"), -1)
 
-    # Live join (exits on EOF), doctor (reachable + unreachable), send, file (ok + fail), clip, peers
-    assertEq(cmdDispatch(["comm", "join", liveCode, "--name", "cli-join", "--timeout", "2000"]), 0)
+    # Live join (exits on Unix EOF; Windows skips interactive commShellRunClient because stdinReady returns false on NUL)
+    if !isWindows() {
+        assertEq(cmdDispatch(["comm", "join", liveCode, "--name", "cli-join", "--timeout", "2000"]), 0)
+    }
     assertEq(cmdDispatch(["comm", "doctor", liveCode]), 0)
     assertEq(cmdDispatch(["comm", "send", "cli-srv", "hello", "one-shot", "--code", liveCode, "--name", "one", "--pass", ""]), 0)
     assertEq(cmdDispatch(["comm", "file", "cli-srv", sampleF, "--code", liveCode, "--name", "two", "--pass", ""]), 0)
