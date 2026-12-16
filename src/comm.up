@@ -486,6 +486,13 @@ func commResolveCode(explicitCode: str) -> str {
     return storeResolveCode(explicitCode)
 }
 
+func commResolvePassphrase(explicitPass: str) -> str {
+    if explicitPass != "" { return explicitPass }
+    v = os.env("UPPED_COMM_PASS")
+    if v != "" { return v }
+    return os.env("UPPED_FED_PASS")
+}
+
 func commHost(args: List<str>) -> int {
     name = os.hostname()
     bindHost = "0.0.0.0"
@@ -528,6 +535,7 @@ func commHost(args: List<str>) -> int {
         bindHost = "::"
     }
 
+    passphrase = commResolvePassphrase(passphrase)
     hub = GroupHub(name, bindHost, advIp, port, passphrase, webOn, webPort)
     if localOnly { hub.setLocalOnly(true) }
     if !hub.start() {
@@ -623,7 +631,7 @@ func commJoin(args: List<str>) -> int {
         print(uiErr("usage: upped comm join [code] [--name N] [--pass S] [--listen]"))
         return 1
     }
-    passphrase = storeResolvePassphrase(rawCode, passphrase)
+    passphrase = storeResolvePassphrase(rawCode, commResolvePassphrase(passphrase))
 
     cli = GroupClient()
     if !cli.connect(codeStr, name, passphrase, toMs) {
@@ -703,7 +711,7 @@ func commSend(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
-    passphrase = storeResolvePassphrase(codeStr, passphrase)
+    passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -745,7 +753,7 @@ func commFile(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
-    passphrase = storeResolvePassphrase(codeStr, passphrase)
+    passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -794,7 +802,7 @@ func commClip(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
-    passphrase = storeResolvePassphrase(codeStr, passphrase)
+    passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -896,7 +904,7 @@ func commPeers(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
-    passphrase = storeResolvePassphrase(codeStr, passphrase)
+    passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, "probe", passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -1127,7 +1135,7 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
         }
         passphrase = ""
         if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
-        passphrase = storeResolvePassphrase(rawCode, passphrase)
+        passphrase = storeResolvePassphrase(rawCode, commResolvePassphrase(passphrase))
         toMs = 2500
         if args.has("timeoutMs") && args.get("timeoutMs").asInt() > 0 {
             toMs = args.get("timeoutMs").asInt()
