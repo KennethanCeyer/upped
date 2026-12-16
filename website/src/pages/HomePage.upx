@@ -230,7 +230,7 @@ export func HomePage({ navigate, theme }) {
                             title="upped workflow"
                             autoplay={true}
                             loop={true}
-                            fontSize={12}
+                            fontSize={11}
                         />
                         <p className="termrec-caption">
                             Powered by <a href="https://github.com/KennethanCeyer/termrec" target="_blank" rel="noopener noreferrer">termrec</a> (.cast)

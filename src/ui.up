@@ -50,7 +50,7 @@ func uiPadRight(s: str, width: int) -> str {
 }
 
 func uiKv(label: str, val: str) -> str {
-    return "  " + term.dim(uiPadRight(label, 14)) + val
+    return "  " + term.dim(uiPadRight(label, 14)) + " " + val
 }
 
 func uiRow(col1: str, col2: str, col3: str) -> str {
