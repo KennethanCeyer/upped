@@ -388,8 +388,26 @@ Keep the following operational boundaries in mind when running `upped`:
 - **Third-party extension packs:** Running `upped get owner/repo` imports skills and MCP server definitions from an external repository that may run arbitrary local commands once applied. Inspect any community repository before installing it.
 - **Environment responsibility and liability:** Security depends on your local machine permissions, GitHub visibility settings, and underlying agent versions. `upped` is built on the experimental `up` toolchain and is provided as-is without warranty or liability for unintended agent actions, data loss, or credential exposure.
 
+## Upgrading & Auto-Update
+
+`upped` includes a built-in `upped upgrade` command (works in both CLI and `upped shell`) plus a non-intrusive, 24-hour cached background update notice on `stderr` (automatically suppressed for `upped mcp`, `--json`, non-TTY pipes, and CI).
+
+<p align="center">
+  <img src="./docs/assets/upgrade-demo.svg" width="800" alt="upped auto-update notice and upgrade demo" />
+</p>
+
+```bash
+upped upgrade --check         # check latest release without modifying binaries
+upped upgrade                 # upgrade in place with SHA256 verification
+upped upgrade --from-source   # build from source via `up build`
+UPPED_NO_UPDATE_CHECK=1 upped doctor   # disable auto-update notice
+```
+
+See [`docs/UPGRADING.md`](./docs/UPGRADING.md) for full details.
+
 ## Further Reading
 
+- [`docs/UPGRADING.md`](./docs/UPGRADING.md) — self-upgrade command, SHA256 verification, and auto-update controls
 Browse the full command list in the [Command Reference](./docs/COMMANDS.md), check supported agent paths and MCP tools in the [Agent Integration Guide](./docs/AGENTS.md), review E2EE certificate distribution and zero-trust security in the [Certificate Transfer & Security Guide](./docs/CERTS.md), or learn how to package a shareable pack in the [Extension Guide](./docs/EXTENSIONS.md).
 
 ## License

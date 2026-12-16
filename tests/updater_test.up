@@ -1,0 +1,282 @@
+import os
+import file
+import path
+import time
+import process
+import UppedReleaseInfo, UppedCacheState, uppedUpdShellQuote, uppedUpdIsDigits, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdParseSemverParts, uppedUpdCompareSemver, uppedUpdNormalizeOs, uppedUpdNormalizeArch, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdAssetName, uppedUpdBinName, uppedUpdHomeDir, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdIsCliTag, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache, uppedUpdShouldSkipAutoCheck, uppedUpdFormatNotice, uppedUpdFetchText, uppedUpdDownloadFile, uppedUpdRefreshCacheSync, uppedUpdMaybeNotify, uppedUpdRemoveTree, uppedUpdExtractArchive, uppedUpdLocateExtractedBin, uppedUpdAtomicInstallBin, uppedUpdPrintHelp, uppedUpdFormatJsonReport, uppedUpdCmdUpgrade from updater
+import cmdDispatch from commands
+
+func uppedTestTmpDir(tag: str) -> str {
+    d = path.join(file.tempDir().replace("\\", "/"), "upped-upd-test-" + tag + "-" + str(os.pid()) + "-" + str(time.nowMs()))
+    _ = file.mkdirAll(d)
+    return d.replace("\\", "/")
+}
+
+func uppedClearUpdEnv() -> nil {
+    _ = os.setEnv("UPPED_NO_UPDATE_CHECK", "")
+    _ = os.setEnv("UP_NO_UPDATE_CHECK", "")
+    _ = os.setEnv("UPPED_FORCE_UPDATE_NOTICE", "")
+    _ = os.setEnv("UPPED_UPDATE_CHECK_SYNC", "")
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "")
+    _ = os.setEnv("UPPED_UPDATE_CACHE_FILE", "")
+    _ = os.setEnv("UPPED_UPDATE_CHECK_TTL_SECS", "")
+    _ = os.setEnv("UPPED_INSTALL_DIR", "")
+    _ = os.setEnv("UPPED_RELEASES_API_URL", "")
+    _ = os.setEnv("UPPED_RELEASE_BASE_URL", "")
+    _ = os.setEnv("UPPED_REPO", "")
+    _ = os.setEnv("UPPED_TEST_OS", "")
+    _ = os.setEnv("UPPED_TEST_ARCH", "")
+    _ = os.setEnv("UPPED_REPO_URL", "")
+}
+
+test "upped updater: semver, platform, release parsing, cache, and guardrails" {
+    uppedClearUpdEnv()
+    savedCi = os.env("CI")
+    savedGha = os.env("GITHUB_ACTIONS")
+    _ = os.setEnv("CI", "")
+    _ = os.setEnv("GITHUB_ACTIONS", "")
+
+    assert(uppedUpdIsDigits("99"))
+    assert(!uppedUpdIsDigits(""))
+    assert(!uppedUpdIsDigits("9x"))
+    assertEq(uppedUpdNormalizeVersion("v0.2.0"), "0.2.0")
+    assertEq(uppedUpdNormalizeVersion("V1.2.3"), "1.2.3")
+    assert(uppedUpdIsValidSemver("0.1.0"))
+    assert(uppedUpdIsValidSemver("v0.2.0-rc1"))
+    assert(!uppedUpdIsValidSemver(""))
+    assert(!uppedUpdIsValidSemver("1.2"))
+    assert(!uppedUpdIsValidSemver("1.2.3-"))
+    assert(uppedUpdIsCliTag("v0.1.0"))
+    assert(!uppedUpdIsCliTag("0.1.0"))
+    assertEq(uppedUpdParseSemverParts("bad")[0], 0)
+    assertEq(uppedUpdCompareSemver("0.1.0", "0.2.0"), -1)
+    assertEq(uppedUpdCompareSemver("0.2.0", "0.1.0"), 1)
+    assertEq(uppedUpdCompareSemver("0.2.0", "v0.2.0"), 0)
+    assertEq(uppedUpdCompareSemver("0.2.0-rc1", "0.2.0"), -1)
+    assertEq(uppedUpdCompareSemver("0.2.0", "0.2.0-rc1"), 1)
+
+    assertEq(uppedUpdNormalizeOs("macos"), "darwin")
+    assertEq(uppedUpdNormalizeOs("windows"), "windows")
+    assertEq(uppedUpdNormalizeOs("linux"), "linux")
+    assertEq(uppedUpdNormalizeArch("darwin", "arm64"), "arm64")
+    assertEq(uppedUpdNormalizeArch("linux", "aarch64"), "aarch64")
+    assertEq(uppedUpdNormalizeArch("linux", "amd64"), "x86_64")
+    assertEq(uppedUpdAssetName("v0.2.0", "linux", "x86_64"), "upped-v0.2.0-linux-x86_64.tar.gz")
+    assertEq(uppedUpdBinName("windows"), "upped.exe")
+    assertEq(uppedUpdBinName("linux"), "upped")
+    assert(uppedUpdIsTruthy("1"))
+    assert(!uppedUpdIsTruthy("0"))
+    assert(uppedUpdHomeDir() != "")
+
+    sample = """[
+        {"tag_name":"v0.9.0","draft":true,"prerelease":false,"assets":[]},
+        {"tag_name":"v0.3.0-rc1","draft":false,"prerelease":true,"assets":[]},
+        {"tag_name":"v0.2.0","draft":false,"prerelease":false,"html_url":"https://example.com/v0.2.0","assets":[{"name":"upped-v0.2.0-linux-x86_64.tar.gz","browser_download_url":"https://example.com/upped.tar.gz"},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.com/SHA256SUMS.txt"}]}
+    ]"""
+    r = uppedUpdParseReleasesJson(sample, "latest", "linux", "x86_64", false)
+    assert(r.ok)
+    assertEq(r.version, "0.2.0")
+    assertEq(uppedUpdParseReleasesJson(sample, "latest", "linux", "x86_64", true).version, "0.3.0-rc1")
+    assert(uppedUpdParseReleasesJson(sample, "0.2.0", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson(sample, "9.9.9", "linux", "x86_64", false).ok)
+    assertEq(uppedUpdParseReleasesJson("""{"tag_name":"v0.4.0","draft":false,"prerelease":false,"assets":[{"name":"upped-v0.4.0-windows-x86_64.zip","browser_download_url":"https://example.com/w.zip"}]}""", "latest", "windows", "x86_64", false).assetName, "upped-v0.4.0-windows-x86_64.zip")
+    assert(!uppedUpdParseReleasesJson("""{"tag_name":"v0.4.0","draft":true,"prerelease":false}""", "latest", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("""{"tag_name":"v0.4.0-rc1","draft":false,"prerelease":true}""", "latest", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("""{"tag_name":"v0.4.0","draft":false,"prerelease":false}""", "0.1.0", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("""{"tag_name":"bad","draft":false,"prerelease":false}""", "latest", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("", "latest", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("123", "latest", "linux", "x86_64", false).ok)
+    assert(!uppedUpdParseReleasesJson("[]", "latest", "linux", "x86_64", false).ok)
+
+    assert(!uppedUpdShouldSkipAutoCheck(["ls"], true))
+    assert(uppedUpdShouldSkipAutoCheck(["ls"], false))
+    assert(uppedUpdShouldSkipAutoCheck(["mcp"], true))
+    assert(uppedUpdShouldSkipAutoCheck(["upgrade"], true))
+    assert(uppedUpdShouldSkipAutoCheck(["version"], true))
+    assert(uppedUpdShouldSkipAutoCheck(["help"], true))
+    assert(uppedUpdShouldSkipAutoCheck(["audit", "--json"], true))
+    _ = os.setEnv("UPPED_NO_UPDATE_CHECK", "1")
+    assert(uppedUpdShouldSkipAutoCheck(["ls"], true))
+    _ = os.setEnv("UPPED_NO_UPDATE_CHECK", "")
+    _ = os.setEnv("UP_NO_UPDATE_CHECK", "1")
+    assert(uppedUpdShouldSkipAutoCheck(["ls"], true))
+    _ = os.setEnv("UP_NO_UPDATE_CHECK", "")
+    _ = os.setEnv("UPPED_FORCE_UPDATE_NOTICE", "1")
+    assert(!uppedUpdShouldSkipAutoCheck(["ls"], false))
+
+    tmp = uppedTestTmpDir("cache")
+    cp = path.join(tmp, "sub/update-check.json")
+    assert(!uppedUpdLoadCache(cp).valid)
+    st = UppedCacheState()
+    st.valid = true
+    st.checkedAt = time.nowSec()
+    st.latest = "0.2.5"
+    st.tag = "v0.2.5"
+    st.releaseUrl = "https://example.com/v0.2.5"
+    assert(uppedUpdSaveCache(cp, st))
+    assertEq(uppedUpdLoadCache(cp).latest, "0.2.5")
+    assert(uppedUpdFormatNotice("0.1.0", "0.2.5").contains("upped upgrade"))
+
+    _ = os.setEnv("UPPED_UPDATE_CACHE_FILE", cp)
+    _ = os.setEnv("UPPED_UPDATE_CHECK_TTL_SECS", "86400")
+    assert(uppedUpdMaybeNotify(["ls"]))
+    st.latest = "0.1.0"
+    _ = uppedUpdSaveCache(cp, st)
+    assert(!uppedUpdMaybeNotify(["ls"]))
+
+    st.checkedAt = 10
+    _ = uppedUpdSaveCache(cp, st)
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", """[{"tag_name":"v0.3.0","draft":false,"prerelease":false,"assets":[]}]""")
+    assert(uppedUpdMaybeNotify(["doctor"]))
+    assertEq(uppedUpdLoadCache(cp).latest, "0.3.0")
+
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[]")
+    _ = os.setEnv("UPPED_UPDATE_CACHE_FILE", path.join(tmp, "stale.json"))
+    assert(!uppedUpdMaybeNotify(["ls"]))
+
+    uppedUpdRemoveTree(tmp)
+    uppedClearUpdEnv()
+    _ = os.setEnv("CI", savedCi)
+    _ = os.setEnv("GITHUB_ACTIONS", savedGha)
+}
+
+test "upped updater: end-to-end upgrade flow, sha256 verification, layouts, and source errors" {
+    uppedClearUpdEnv()
+    tmp = uppedTestTmpDir("e2e")
+    installDir = path.join(tmp, "bin")
+    cachePath = path.join(tmp, "cache.json")
+    pkgDir = path.join(tmp, "pkg")
+    _ = file.mkdirAll(installDir)
+    _ = file.mkdirAll(pkgDir)
+
+    osName = uppedUpdDetectOs()
+    archName = uppedUpdDetectArch(osName)
+    binName = uppedUpdBinName(osName)
+    archiveName = uppedUpdAssetName("v0.5.0", osName, archName)
+
+    fakeBin = path.join(pkgDir, binName)
+    _ = file.writeAll(fakeBin, "#!/bin/sh\necho 'upped 0.5.0'\n")
+    archivePath = path.join(tmp, archiveName)
+    tarCmd = "tar -czf " + uppedUpdShellQuote(archivePath) + " -C " + uppedUpdShellQuote(pkgDir) + " " + uppedUpdShellQuote(binName)
+    if os.platform() == "windows" {
+        tarCmd = "C:\\Windows\\System32\\tar.exe -czf \"" + archivePath.replace("/", "\\") + "\" -C \"" + pkgDir.replace("/", "\\") + "\" \"" + binName + "\""
+    }
+    assertEq(process.exec(tarCmd), 0)
+
+    digest = uppedUpdComputeFileSha256(archivePath)
+    assertEq(len(digest), 64)
+    sumsPath = path.join(tmp, "SHA256SUMS.txt")
+    _ = file.writeAll(sumsPath, digest + "  " + archiveName + "\n9988 *sub/other.tar.gz\n")
+    assertEq(uppedUpdParseSha256Sums(file.readAll(sumsPath), archiveName), digest)
+    assertEq(uppedUpdParseSha256Sums(file.readAll(sumsPath), "other.tar.gz"), "9988")
+    assertEq(uppedUpdParseSha256Sums(file.readAll(sumsPath), "none.tar.gz"), "")
+
+    mockJson = "[{\"tag_name\":\"v0.5.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://example.com/v0.5.0\",\"assets\":[{\"name\":\"" + archiveName + "\",\"browser_download_url\":\"file://" + archivePath + "\"},{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"file://" + sumsPath + "\"}]}]"
+    _ = os.setEnv("UPPED_INSTALL_DIR", installDir)
+    _ = os.setEnv("UPPED_UPDATE_CACHE_FILE", cachePath)
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", mockJson)
+
+    assertEq(cmdDispatch(["upgrade", "--help"]), 0)
+    assertEq(cmdDispatch(["update", "--bad-flag"]), 1)
+    assertEq(cmdDispatch(["upgrade", "--version", "nope"]), 1)
+    assertEq(cmdDispatch(["upgrade", "--check"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--check", "--json"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--dry-run"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--dry-run", "--json"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--from-source", "--dry-run"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--from-source", "--dry-run", "--json"]), 0)
+
+    assertEq(cmdDispatch(["upgrade"]), 0)
+    installedBin = path.join(installDir, binName)
+    assert(file.exists(installedBin))
+    assert(file.readAll(installedBin).contains("0.5.0"))
+    assertEq(cmdDispatch(["upgrade", "--force", "--json"]), 0)
+
+    _ = file.writeAll(sumsPath, "0000000000000000000000000000000000000000000000000000000000000000  " + archiveName + "\n")
+    assertEq(cmdDispatch(["upgrade", "--force"]), 1)
+
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", """[{"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":[]}]""")
+    assertEq(cmdDispatch(["upgrade", "--check"]), 0)
+    assertEq(cmdDispatch(["upgrade"]), 0)
+    assertEq(cmdDispatch(["upgrade", "--json"]), 0)
+    assertEq(cmdDispatch(["upgrade", "-v", "0.1.0"]), 0)
+    assertEq(cmdDispatch(["upgrade", "-v", "0.1.0", "--json"]), 0)
+
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[{\"tag_name\":\"v0.5.1\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"upped-v0.5.1-" + osName + "-" + archName + ".tar.gz\",\"browser_download_url\":\"file://" + path.join(tmp, "missing.tar.gz") + "\"}]}]")
+    assertEq(cmdDispatch(["upgrade"]), 1)
+
+    badTar = path.join(tmp, "bad.tar.gz")
+    _ = file.writeAll(badTar, "corrupt")
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[{\"tag_name\":\"v0.5.2\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"upped-v0.5.2-" + osName + "-" + archName + ".tar.gz\",\"browser_download_url\":\"" + badTar + "\"}]}]")
+    assertEq(cmdDispatch(["upgrade"]), 1)
+
+    emptyDir = path.join(tmp, "empty-pkg")
+    _ = file.mkdirAll(emptyDir)
+    _ = file.writeAll(path.join(emptyDir, "README.txt"), "hi")
+    emptyTar = path.join(tmp, "upped-v0.5.3-" + osName + "-" + archName + ".tar.gz")
+    tarEmpty = "tar -czf " + uppedUpdShellQuote(emptyTar) + " -C " + uppedUpdShellQuote(emptyDir) + " README.txt"
+    if os.platform() == "windows" {
+        tarEmpty = "C:\\Windows\\System32\\tar.exe -czf \"" + emptyTar.replace("/", "\\") + "\" -C \"" + emptyDir.replace("/", "\\") + "\" README.txt"
+    }
+    assertEq(process.exec(tarEmpty), 0)
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[{\"tag_name\":\"v0.5.3\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"upped-v0.5.3-" + osName + "-" + archName + ".tar.gz\",\"browser_download_url\":\"" + emptyTar + "\"}]}]")
+    assertEq(cmdDispatch(["upgrade", "--pre"]), 1)
+
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[]")
+    assertEq(cmdDispatch(["upgrade", "--check"]), 1)
+
+    _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "")
+    _ = os.setEnv("UPPED_TEST_OS", "darwin")
+    _ = os.setEnv("UPPED_TEST_ARCH", "arm64")
+    assertEq(uppedUpdDetectOs(), "darwin")
+    assertEq(uppedUpdDetectArch("darwin"), "arm64")
+    _ = os.setEnv("UPPED_TEST_OS", "")
+    _ = os.setEnv("UPPED_TEST_ARCH", "")
+
+    _ = os.setEnv("UPPED_RELEASE_BASE_URL", "https://mirror.example.com")
+    assert(uppedUpdParseReleasesJson("""[{"tag_name":"v0.6.0","draft":false,"prerelease":false,"assets":[]}]""", "latest", "linux", "x86_64", false).checksumsUrl.contains("SHA256SUMS.txt"))
+    _ = os.setEnv("UPPED_RELEASE_BASE_URL", "")
+
+    savedXdg = os.env("XDG_CONFIG_HOME")
+    _ = os.setEnv("UPPED_UPDATE_CACHE_FILE", "")
+    _ = os.setEnv("XDG_CONFIG_HOME", tmp)
+    assert(uppedUpdCacheFilePath().contains("upped"))
+    _ = os.setEnv("XDG_CONFIG_HOME", "")
+    assert(uppedUpdCacheFilePath().contains(".config"))
+    _ = os.setEnv("UPPED_INSTALL_DIR", "")
+    assert(uppedUpdInstallDir().contains("bin"))
+    assert(uppedUpdReleasesApiUrl().contains("api.github.com"))
+    _ = os.setEnv("XDG_CONFIG_HOME", savedXdg)
+
+    ext1 = path.join(tmp, "ext1")
+    _ = file.mkdirAll(path.join(ext1, "bin"))
+    _ = file.writeAll(path.join(path.join(ext1, "bin"), "upped"), "x")
+    assert(uppedUpdLocateExtractedBin(ext1, "linux").endsWith("upped"))
+    ext2 = path.join(tmp, "ext2")
+    _ = file.mkdirAll(path.join(path.join(ext2, "pkg"), "bin"))
+    _ = file.writeAll(path.join(path.join(path.join(ext2, "pkg"), "bin"), "upped"), "x")
+    assert(uppedUpdLocateExtractedBin(ext2, "linux").endsWith("upped"))
+    ext3 = path.join(tmp, "ext3")
+    _ = file.mkdirAll(path.join(ext3, "pkg"))
+    _ = file.writeAll(path.join(path.join(ext3, "pkg"), "upped"), "x")
+    assert(uppedUpdLocateExtractedBin(ext3, "linux").endsWith("upped"))
+    assertEq(uppedUpdLocateExtractedBin(emptyDir, "linux"), "")
+
+    assertEq(uppedUpdFetchText("file://" + path.join(tmp, "none")), "")
+    assert(uppedUpdFetchText(path.join(emptyDir, "README.txt")).contains("hi"))
+    assert(!uppedUpdDownloadFile("", ""))
+    assert(uppedUpdDownloadFile(path.join(emptyDir, "README.txt"), path.join(tmp, "cp.txt")))
+    assert(!uppedUpdSaveCache("", UppedCacheState()))
+    assertEq(uppedUpdAtomicInstallBin(path.join(tmp, "nope"), installDir, osName), "")
+    assert(uppedUpdTtlSecs() > 0)
+    assertEq(uppedUpdRepoSlug(), "KennethanCeyer/upped")
+
+    _ = os.setEnv("UPPED_INSTALL_DIR", installDir)
+    _ = os.setEnv("UPPED_REPO_URL", path.join(tmp, "no-such-repo"))
+    assertEq(cmdDispatch(["upgrade", "--from-source", "--version", "0.2.0"]), 1)
+    _ = os.setEnv("UPPED_REPO_URL", emptyDir)
+    assertEq(cmdDispatch(["upgrade", "--from-source"]), 1)
+
+    uppedUpdRemoveTree(tmp)
+    uppedClearUpdEnv()
+}
