@@ -163,19 +163,19 @@ When you sync one kit across multiple machines (for example a laptop, a Windows/
 upped host
 
 # Restrict a skill, MCP server, plugin, or pack to specific host(s)
-upped host set skill milo-self-improve antigravity-agent-daemon
-upped host set mcp milo workstation-mac
-upped host set plugin upped antigravity-agent-daemon
+upped host set skill gpu-profiler build-vm
+upped host set mcp local-db workstation-mac
+upped host set plugin upped build-vm
 
 # Supports short hostnames, FQDNs, * wildcards, and ! exclusions
-upped host set mcp desktop-chrome "!antigravity-agent-daemon"
-upped host check "milo-*"
+upped host set mcp desktop-chrome "!build-vm"
+upped host check "workstation-*"
 
 # Remove host restriction (make active on every host again)
-upped host clear skill milo-self-improve
+upped host clear skill gpu-profiler
 ```
 
-You can also declare `hosts: [antigravity-agent-daemon]` (or YAML list syntax) directly inside a `SKILL.md` frontmatter block, or `"hosts": [...]` inside `mcp/*.json` and `upped.json`. During `upped apply` and `upped pull`, any skill, MCP server, or plugin whose `hosts` rule does not match the current machine is skipped and automatically pruned from local agent configs if previously installed. Set `UPPED_HOST` to override the detected hostname when needed.
+You can also declare `hosts: [build-vm]` (or YAML list syntax) directly inside a `SKILL.md` frontmatter block, or `"hosts": [...]` inside `mcp/*.json` and `upped.json`. During `upped apply` and `upped pull`, any skill, MCP server, or plugin whose `hosts` rule does not match the current machine is skipped and automatically pruned from local agent configs if previously installed. Set `UPPED_HOST` to override the detected hostname when needed.
 
 ### Bundled Skill: Default Language Preference (Up-First)
 
