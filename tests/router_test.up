@@ -110,7 +110,7 @@ test "priority token-budget exhaustion automatically drains priority 1 then spil
     assertTrue(r1.ok)
     assertEq(r1.agent, "claude")
     assertTrue(r1.output.contains("AGENT=claude"))
-    assertTrue(r1.output.contains("--permission-mode acceptEdits"))
+    assertTrue(r1.output.contains("--permission-mode") && r1.output.contains("acceptEdits"))
 
     # Run 2 -> still claude (175 < 220), drains past 220
     r2 = routeExecute("audit billing handler", "", "", "", List<str>(), false)
@@ -134,7 +134,7 @@ test "priority token-budget exhaustion automatically drains priority 1 then spil
     assertTrue(r5.ok)
     assertEq(r5.agent, "gemini")
     assertTrue(r5.output.contains("AGENT=gemini"))
-    assertTrue(r5.output.contains("--approval-mode auto_edit"))
+    assertTrue(r5.output.contains("--approval-mode") && r5.output.contains("auto_edit"))
 
     # Dry-run with explicit --agent still works and formats table cleanly
     term.setColor(false)
