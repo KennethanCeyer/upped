@@ -1,9 +1,10 @@
 import { SiteHeader } from 'wrapup'
 import { DOC_CHAPTERS } from '../data/docs.upx'
+import { UppedMark } from './UppedMark.upx'
 
 export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
     return <SiteHeader
-        brand={{ name: "upped", badge: "v0.1", href: "/", ariaLabel: "upped home", logoNode: <span>up</span> }}
+        brand={{ name: "upped", badge: "v0.1", href: "/", ariaLabel: "upped home", logoNode: <UppedMark /> }}
         navItems={[
             { label: "Install", href: "/install" },
             { label: "Docs", href: "/docs", isDocs: true },

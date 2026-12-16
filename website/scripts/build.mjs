@@ -231,12 +231,36 @@ function injectSeo(templateHtml, route, ssrHtml, meta, routeSet) {
     `<meta property="og:url" content="${escapeAttr(canonical)}" />`
   );
   html = html.replace(
+    /<meta property="og:image" content="[^"]*"\s*\/>/,
+    `<meta property="og:image" content="${SITE_URL}/og-image.png" />`
+  );
+  html = html.replace(
+    /<meta property="og:image:secure_url" content="[^"]*"\s*\/>/,
+    `<meta property="og:image:secure_url" content="${SITE_URL}/og-image.png" />`
+  );
+  html = html.replace(
+    /<meta property="og:image:width" content="[^"]*"\s*\/>/,
+    `<meta property="og:image:width" content="1200" />`
+  );
+  html = html.replace(
+    /<meta property="og:image:height" content="[^"]*"\s*\/>/,
+    `<meta property="og:image:height" content="630" />`
+  );
+  html = html.replace(
+    /<meta name="twitter:card" content="[^"]*"\s*\/>/,
+    `<meta name="twitter:card" content="summary_large_image" />`
+  );
+  html = html.replace(
     /<meta name="twitter:title" content="[^"]*"\s*\/>/,
     `<meta name="twitter:title" content="${escapeAttr(meta.title)}" />`
   );
   html = html.replace(
     /<meta name="twitter:description" content="[^"]*"\s*\/>/,
     `<meta name="twitter:description" content="${escapeAttr(meta.description)}" />`
+  );
+  html = html.replace(
+    /<meta name="twitter:image" content="[^"]*"\s*\/>/,
+    `<meta name="twitter:image" content="${SITE_URL}/og-image.png" />`
   );
   html = html.replace(
     "<!--SEO_EXTRA-->",
