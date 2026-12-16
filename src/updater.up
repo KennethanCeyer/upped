@@ -1,0 +1,941 @@
+# Self-upgrade command (`upped upgrade`) and non-intrusive cached update notifications.
+
+import os
+import io
+import file
+import path
+import time
+import json
+import process
+import term
+
+const UPPED_CURRENT_VERSION = "0.1.0"
+const UPPED_DEFAULT_REPO = "KennethanCeyer/upped"
+const UPPED_DEFAULT_TTL_SECS = 86400
+
+class UppedReleaseInfo {
+    ok: bool
+    tag: str
+    version: str
+    releaseUrl: str
+    assetName: str
+    assetUrl: str
+    checksumsUrl: str
+    err: str
+
+    func init() {
+        this.ok = false
+        this.tag = ""
+        this.version = ""
+        this.releaseUrl = ""
+        this.assetName = ""
+        this.assetUrl = ""
+        this.checksumsUrl = ""
+        this.err = ""
+    }
+}
+
+class UppedCacheState {
+    valid: bool
+    checkedAt: int
+    latest: str
+    tag: str
+    releaseUrl: str
+
+    func init() {
+        this.valid = false
+        this.checkedAt = 0
+        this.latest = ""
+        this.tag = ""
+        this.releaseUrl = ""
+    }
+}
+
+func uppedUpdShellQuote(s: str) -> str {
+    if os.platform() == "windows" {
+        return "\"" + s.replace("\"", "\\\"") + "\""
+    }
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+func uppedUpdIsDigits(s: str) -> bool {
+    if len(s) == 0 { return false }
+    for i in range(len(s)) {
+        ch = s.byteAt(i)
+        if ch < 48 || ch > 57 { return false }
+    }
+    return true
+}
+
+func uppedUpdNormalizeVersion(raw: str) -> str {
+    t = raw.trim()
+    if t.startsWith("v") || t.startsWith("V") {
+        t = t.slice(1, len(t))
+    }
+    return t
+}
+
+func uppedUpdIsValidSemver(raw: str) -> bool {
+    v = uppedUpdNormalizeVersion(raw)
+    if v == "" { return false }
+    core = v
+    dashIdx = v.indexOf("-")
+    if dashIdx >= 0 {
+        pre = v.slice(dashIdx + 1, len(v))
+        if pre == "" { return false }
+        core = v.slice(0, dashIdx)
+    }
+    parts = core.split(".")
+    if len(parts) != 3 { return false }
+    return uppedUpdIsDigits(parts[0]) && uppedUpdIsDigits(parts[1]) && uppedUpdIsDigits(parts[2])
+}
+
+func uppedUpdParseSemverParts(raw: str) -> List<int> {
+    out = [0, 0, 0, 0]
+    if !uppedUpdIsValidSemver(raw) { return out }
+    v = uppedUpdNormalizeVersion(raw)
+    core = v
+    isPre = 0
+    dashIdx = v.indexOf("-")
+    if dashIdx >= 0 {
+        isPre = 1
+        core = v.slice(0, dashIdx)
+    }
+    parts = core.split(".")
+    out[0] = parts[0].toInt()
+    out[1] = parts[1].toInt()
+    out[2] = parts[2].toInt()
+    out[3] = isPre
+    return out
+}
+
+func uppedUpdCompareSemver(a: str, b: str) -> int {
+    pa = uppedUpdParseSemverParts(a)
+    pb = uppedUpdParseSemverParts(b)
+    for i in range(3) {
+        if pa[i] < pb[i] { return -1 }
+        if pa[i] > pb[i] { return 1 }
+    }
+    if pa[3] != pb[3] {
+        if pa[3] == 1 { return -1 }
+        return 1
+    }
+    return 0
+}
+
+func uppedUpdNormalizeOs(raw: str) -> str {
+    lo = raw.toLower().trim()
+    if lo == "darwin" || lo == "macos" { return "darwin" }
+    if lo == "windows" || lo == "win32" || lo == "win" { return "windows" }
+    return "linux"
+}
+
+func uppedUpdNormalizeArch(osName: str, raw: str) -> str {
+    lo = raw.toLower().trim()
+    if lo == "arm64" || lo == "aarch64" {
+        if osName == "darwin" { return "arm64" }
+        return "aarch64"
+    }
+    return "x86_64"
+}
+
+func uppedUpdDetectOs() -> str {
+    ov = os.env("UPPED_TEST_OS")
+    if ov != "" { return uppedUpdNormalizeOs(ov) }
+    return uppedUpdNormalizeOs(os.platform())
+}
+
+func uppedUpdDetectArch(osName: str) -> str {
+    ov = os.env("UPPED_TEST_ARCH")
+    if ov != "" { return uppedUpdNormalizeArch(osName, ov) }
+    if osName == "windows" {
+        pa = os.env("PROCESSOR_ARCHITECTURE")
+        if pa != "" { return uppedUpdNormalizeArch(osName, pa) }
+        return "x86_64"
+    }
+    raw = process.capture("uname -m 2>/dev/null").trim()
+    if raw == "" { return "x86_64" }
+    return uppedUpdNormalizeArch(osName, raw)
+}
+
+func uppedUpdAssetName(tag: str, osName: str, archName: str) -> str {
+    return "upped-" + tag + "-" + osName + "-" + archName + ".tar.gz"
+}
+
+func uppedUpdBinName(osName: str) -> str {
+    if osName == "windows" { return "upped.exe" }
+    return "upped"
+}
+
+func uppedUpdHomeDir() -> str {
+    h = os.env("HOME")
+    if h != "" { return h }
+    u = os.env("USERPROFILE")
+    if u != "" { return u }
+    return os.cwd()
+}
+
+func uppedUpdCacheFilePath() -> str {
+    ov = os.env("UPPED_UPDATE_CACHE_FILE")
+    if ov != "" { return ov }
+    xdg = os.env("XDG_CONFIG_HOME")
+    if xdg != "" {
+        return path.join(path.join(xdg, "upped"), "update-check.json")
+    }
+    return path.join(path.join(path.join(uppedUpdHomeDir(), ".config"), "upped"), "update-check.json")
+}
+
+func uppedUpdInstallDir() -> str {
+    ov = os.env("UPPED_INSTALL_DIR")
+    if ov != "" { return ov }
+    return path.join(path.join(uppedUpdHomeDir(), ".local"), "bin")
+}
+
+func uppedUpdRepoSlug() -> str {
+    ov = os.env("UPPED_REPO")
+    if ov != "" { return ov }
+    return UPPED_DEFAULT_REPO
+}
+
+func uppedUpdReleasesApiUrl() -> str {
+    ov = os.env("UPPED_RELEASES_API_URL")
+    if ov != "" { return ov }
+    return "https://api.github.com/repos/" + uppedUpdRepoSlug() + "/releases?per_page=30"
+}
+
+func uppedUpdTtlSecs() -> int {
+    raw = os.env("UPPED_UPDATE_CHECK_TTL_SECS")
+    if raw != "" && uppedUpdIsDigits(raw.trim()) {
+        v = raw.trim().toInt()
+        if v >= 0 { return v }
+    }
+    return UPPED_DEFAULT_TTL_SECS
+}
+
+func uppedUpdIsTruthy(val: str) -> bool {
+    lo = val.trim().toLower()
+    return lo == "1" || lo == "true" || lo == "yes" || lo == "on"
+}
+
+func uppedUpdIsCliTag(tag: str) -> bool {
+    if !tag.startsWith("v") { return false }
+    return uppedUpdIsValidSemver(tag)
+}
+
+func uppedUpdJsonStr(obj: Json, key: str) -> str {
+    if obj.kind() == "object" && obj.has(key) {
+        return obj.get(key).asStr()
+    }
+    return ""
+}
+
+func uppedUpdJsonBool(obj: Json, key: str) -> bool {
+    if obj.kind() == "object" && obj.has(key) {
+        return obj.get(key).asBool()
+    }
+    return false
+}
+
+func uppedUpdJsonInt(obj: Json, key: str) -> int {
+    if obj.kind() == "object" && obj.has(key) {
+        return obj.get(key).asInt()
+    }
+    return 0
+}
+
+func uppedUpdExtractReleaseFromObj(obj: Json, osName: str, archName: str) -> UppedReleaseInfo {
+    info = UppedReleaseInfo()
+    tag = uppedUpdJsonStr(obj, "tag_name")
+    if !uppedUpdIsCliTag(tag) {
+        info.err = "release tag is not a CLI version: " + tag
+        return info
+    }
+    info.ok = true
+    info.tag = tag
+    info.version = uppedUpdNormalizeVersion(tag)
+    info.releaseUrl = uppedUpdJsonStr(obj, "html_url")
+    if info.releaseUrl == "" {
+        info.releaseUrl = "https://github.com/" + uppedUpdRepoSlug() + "/releases/tag/" + tag
+    }
+
+    wantTar = uppedUpdAssetName(tag, osName, archName)
+    wantZip = "upped-" + tag + "-" + osName + "-" + archName + ".zip"
+    info.assetName = wantTar
+
+    if obj.has("assets") && obj.get("assets").kind() == "array" {
+        assets = obj.get("assets")
+        for i in range(assets.len()) {
+            it = assets.at(i)
+            nm = uppedUpdJsonStr(it, "name")
+            dl = uppedUpdJsonStr(it, "browser_download_url")
+            if nm == wantTar || (osName == "windows" && nm == wantZip) {
+                info.assetName = nm
+                info.assetUrl = dl
+            } else if nm == "SHA256SUMS.txt" {
+                info.checksumsUrl = dl
+            }
+        }
+    }
+
+    baseUrl = os.env("UPPED_RELEASE_BASE_URL")
+    if info.assetUrl == "" {
+        if baseUrl != "" {
+            info.assetUrl = baseUrl + "/" + info.assetName
+        } else {
+            info.assetUrl = "https://github.com/" + uppedUpdRepoSlug() + "/releases/download/" + tag + "/" + info.assetName
+        }
+    }
+    if info.checksumsUrl == "" && baseUrl != "" {
+        info.checksumsUrl = baseUrl + "/SHA256SUMS.txt"
+    }
+    return info
+}
+
+func uppedUpdParseReleasesJson(rawJson: str, targetVersion: str, osName: str, archName: str, includePre: bool) -> UppedReleaseInfo {
+    res = UppedReleaseInfo()
+    if rawJson.trim() == "" {
+        res.err = "empty release metadata response"
+        return res
+    }
+    doc = json.parse(rawJson)
+    wantVer = ""
+    if targetVersion != "" && targetVersion != "latest" {
+        wantVer = uppedUpdNormalizeVersion(targetVersion)
+    }
+
+    if doc.kind() == "object" {
+        if uppedUpdJsonBool(doc, "draft") {
+            res.err = "release is marked as draft"
+            return res
+        }
+        if uppedUpdJsonBool(doc, "prerelease") && !includePre && wantVer == "" {
+            res.err = "release is a prerelease (pass --pre to allow)"
+            return res
+        }
+        cand = uppedUpdExtractReleaseFromObj(doc, osName, archName)
+        if !cand.ok { return cand }
+        if wantVer != "" && cand.version != wantVer {
+            res.err = "requested version " + wantVer + " not found"
+            return res
+        }
+        return cand
+    }
+
+    if doc.kind() != "array" {
+        res.err = "unexpected release metadata JSON format"
+        return res
+    }
+
+    best = UppedReleaseInfo()
+    for i in range(doc.len()) {
+        item = doc.at(i)
+        if item.kind() != "object" { continue }
+        if uppedUpdJsonBool(item, "draft") { continue }
+        tag = uppedUpdJsonStr(item, "tag_name")
+        if !uppedUpdIsCliTag(tag) { continue }
+        ver = uppedUpdNormalizeVersion(tag)
+        if wantVer != "" {
+            if ver == wantVer {
+                return uppedUpdExtractReleaseFromObj(item, osName, archName)
+            }
+            continue
+        }
+        if uppedUpdJsonBool(item, "prerelease") && !includePre { continue }
+        cand = uppedUpdExtractReleaseFromObj(item, osName, archName)
+        if !cand.ok { continue }
+        if !best.ok || uppedUpdCompareSemver(cand.version, best.version) > 0 {
+            best = cand
+        }
+    }
+
+    if !best.ok {
+        if wantVer != "" {
+            res.err = "release version v" + wantVer + " not found in " + uppedUpdRepoSlug()
+        } else {
+            res.err = "no matching CLI release found in " + uppedUpdRepoSlug()
+        }
+        return res
+    }
+    return best
+}
+
+func uppedUpdParseSha256Line(rawLine: str, filename: str) -> str {
+    line = rawLine.trim()
+    if line == "" { return "" }
+    sp = line.indexOf(" ")
+    if sp <= 0 { return "" }
+    digest = line.slice(0, sp).trim().toLower()
+    rest = line.slice(sp + 1, len(line)).trim()
+    if rest.startsWith("*") {
+        rest = rest.slice(1, len(rest))
+    }
+    if rest == filename || path.base(rest) == filename {
+        return digest
+    }
+    return ""
+}
+
+func uppedUpdParseSha256Sums(text: str, filename: str) -> str {
+    lines = text.split("\n")
+    for i in range(len(lines)) {
+        hit = uppedUpdParseSha256Line(lines[i], filename)
+        if hit != "" { return hit }
+    }
+    return ""
+}
+
+func uppedUpdExtractHex64(raw: str) -> str {
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        cand = lines[i].trim().replace(" ", "").replace("\r", "").toLower()
+        if len(cand) == 64 {
+            ok = true
+            for j in range(64) {
+                b = cand.byteAt(j)
+                if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { ok = false; break }
+            }
+            if ok { return cand }
+        }
+        sp = lines[i].trim().indexOf(" ")
+        if sp == 64 {
+            head = lines[i].trim().readN(0, 64).toStr().toLower()
+            return head
+        }
+    }
+    return ""
+}
+
+func uppedUpdComputeFileSha256(filePath: str) -> str {
+    if os.platform() == "windows" {
+        wp = filePath.replace("/", "\\")
+        out = process.capture("certutil -hashfile \"" + wp + "\" SHA256 2>NUL")
+        h = uppedUpdExtractHex64(out)
+        if h != "" { return h }
+        out2 = process.capture("sha256sum \"" + filePath.replace("\\", "/") + "\" 2>NUL")
+        return uppedUpdExtractHex64(out2)
+    }
+    q = uppedUpdShellQuote(filePath)
+    out = process.capture("sha256sum " + q + " 2>/dev/null")
+    if out.trim() == "" { out = process.capture("shasum -a 256 " + q + " 2>/dev/null") }
+    return uppedUpdExtractHex64(out)
+}
+
+func uppedUpdLoadCache(cachePath: str) -> UppedCacheState {
+    st = UppedCacheState()
+    if cachePath == "" || !file.exists(cachePath) || file.isDir(cachePath) {
+        return st
+    }
+    raw = file.readAll(cachePath)
+    if raw.trim() == "" { return st }
+    doc = json.parse(raw)
+    if doc.kind() != "object" { return st }
+    latest = uppedUpdJsonStr(doc, "latest")
+    if !uppedUpdIsValidSemver(latest) { return st }
+    st.valid = true
+    st.checkedAt = uppedUpdJsonInt(doc, "checkedAt")
+    st.latest = uppedUpdNormalizeVersion(latest)
+    st.tag = uppedUpdJsonStr(doc, "tag")
+    if st.tag == "" { st.tag = "v" + st.latest }
+    st.releaseUrl = uppedUpdJsonStr(doc, "releaseUrl")
+    return st
+}
+
+func uppedUpdSaveCache(cachePath: str, st: UppedCacheState) -> bool {
+    if cachePath == "" { return false }
+    parent = path.dir(cachePath)
+    if parent != "" && parent != "." {
+        _ = file.mkdirAll(parent)
+    }
+    obj = json.object()
+    obj.setInt("checkedAt", st.checkedAt)
+    obj.setStr("latest", st.latest)
+    obj.setStr("tag", st.tag)
+    obj.setStr("releaseUrl", st.releaseUrl)
+    return file.writeAll(cachePath, obj.stringify() + "\n") >= 0
+}
+
+func uppedUpdShouldSkipAutoCheck(args: List<str>, isTty: bool) -> bool {
+    if uppedUpdIsTruthy(os.env("UPPED_NO_UPDATE_CHECK")) { return true }
+    if uppedUpdIsTruthy(os.env("UP_NO_UPDATE_CHECK")) { return true }
+    if os.env("CI") != "" || os.env("GITHUB_ACTIONS") != "" { return true }
+    forceNotice = uppedUpdIsTruthy(os.env("UPPED_FORCE_UPDATE_NOTICE"))
+    if !isTty && !forceNotice { return true }
+    if len(args) > 0 {
+        cmd = args[0]
+        if cmd == "upgrade" || cmd == "update" || cmd == "version" || cmd == "-v" || cmd == "--version" || cmd == "help" || cmd == "-h" || cmd == "--help" || cmd == "mcp" {
+            return true
+        }
+    }
+    for i in range(len(args)) {
+        if args[i] == "--json" { return true }
+    }
+    return false
+}
+
+func uppedUpdFormatNotice(currentVer: str, latestVer: str) -> str {
+    return term.yellow("note") + " a new version of upped is available: " + term.dim(currentVer) + " -> " + term.bold(term.green(latestVer)) + "\n     run " + term.cyan("upped upgrade") + " to update (disable: UPPED_NO_UPDATE_CHECK=1)"
+}
+
+func uppedUpdFetchText(url: str) -> str {
+    mock = os.env("UPPED_UPDATE_MOCK_JSON")
+    if mock != "" { return mock }
+    if url.startsWith("file://") {
+        fp = url.slice(7, len(url))
+        if file.exists(fp) && !file.isDir(fp) { return file.readAll(fp) }
+        return ""
+    }
+    if file.exists(url) && !file.isDir(url) {
+        return file.readAll(url)
+    }
+    if os.platform() == "windows" {
+        return process.capture("curl.exe -fsSL --connect-timeout 3 --max-time 8 -H \"Accept: application/vnd.github+json\" -H \"User-Agent: upped\" \"" + url.replace("'", "''") + "\" 2>NUL")
+    }
+    q = uppedUpdShellQuote(url)
+    out = process.capture("curl -fsSL --connect-timeout 3 --max-time 8 -H 'Accept: application/vnd.github+json' -H 'User-Agent: upped' " + q + " 2>/dev/null")
+    if out != "" { return out }
+    return process.capture("wget -qO- --timeout=5 --header='Accept: application/vnd.github+json' --header='User-Agent: upped' " + q + " 2>/dev/null")
+}
+
+func uppedUpdCopyFile(srcPath: str, destPath: str) -> bool {
+    if srcPath == "" || destPath == "" || !file.exists(srcPath) || file.isDir(srcPath) {
+        return false
+    }
+    if os.platform() == "windows" {
+        rc = process.exec("copy /Y \"" + srcPath.replace("/", "\\") + "\" \"" + destPath.replace("/", "\\") + "\" >NUL 2>&1")
+        return rc == 0 && file.exists(destPath)
+    }
+    rc = process.exec("cp -f " + uppedUpdShellQuote(srcPath) + " " + uppedUpdShellQuote(destPath) + " >/dev/null 2>&1")
+    return rc == 0 && file.exists(destPath)
+}
+
+func uppedUpdDownloadFile(url: str, destPath: str) -> bool {
+    if url == "" || destPath == "" { return false }
+    if url.startsWith("file://") {
+        return uppedUpdCopyFile(url.slice(7, len(url)), destPath)
+    }
+    if file.exists(url) && !file.isDir(url) {
+        return uppedUpdCopyFile(url, destPath)
+    }
+    if os.platform() == "windows" {
+        rc = process.exec("curl.exe -fsSL --connect-timeout 5 --max-time 60 -o \"" + destPath.replace("/", "\\") + "\" \"" + url + "\" >NUL 2>&1")
+        return rc == 0 && file.exists(destPath)
+    }
+    rc = process.exec("curl -fsSL --connect-timeout 5 --max-time 60 -o " + uppedUpdShellQuote(destPath) + " " + uppedUpdShellQuote(url) + " >/dev/null 2>&1")
+    if rc == 0 && file.exists(destPath) { return true }
+    return process.exec("wget -qO " + uppedUpdShellQuote(destPath) + " " + uppedUpdShellQuote(url) + " >/dev/null 2>&1") == 0 && file.exists(destPath)
+}
+
+func uppedUpdRefreshCacheSync(cachePath: str, nowSec: int) -> UppedCacheState {
+    osName = uppedUpdDetectOs()
+    archName = uppedUpdDetectArch(osName)
+    raw = uppedUpdFetchText(uppedUpdReleasesApiUrl())
+    rel = uppedUpdParseReleasesJson(raw, "latest", osName, archName, false)
+    st = UppedCacheState()
+    if !rel.ok { return st }
+    st.valid = true
+    st.checkedAt = nowSec
+    st.latest = rel.version
+    st.tag = rel.tag
+    st.releaseUrl = rel.releaseUrl
+    _ = uppedUpdSaveCache(cachePath, st)
+    return st
+}
+
+func uppedUpdSpawnBackgroundCheck() -> nil {
+    if os.platform() == "windows" { return }
+    argv = os.args()
+    if len(argv) == 0 || !file.exists(argv[0]) { return }
+    _ = process.exec("UPPED_NO_UPDATE_CHECK=1 " + uppedUpdShellQuote(argv[0]) + " upgrade --check >/dev/null 2>&1 &")
+}
+
+func uppedUpdMaybeNotify(args: List<str>) -> bool {
+    if uppedUpdShouldSkipAutoCheck(args, term.isTty()) { return false }
+    cachePath = uppedUpdCacheFilePath()
+    nowSec = time.nowSec()
+    ttl = uppedUpdTtlSecs()
+    st = uppedUpdLoadCache(cachePath)
+
+    isFresh = st.valid && (nowSec - st.checkedAt) >= 0 && (nowSec - st.checkedAt) < ttl
+    if isFresh {
+        if uppedUpdCompareSemver(st.latest, UPPED_CURRENT_VERSION) > 0 {
+            io.eprintln(uppedUpdFormatNotice(UPPED_CURRENT_VERSION, st.latest))
+            return true
+        }
+        return false
+    }
+
+    syncMode = os.env("UPPED_UPDATE_MOCK_JSON") != "" || uppedUpdIsTruthy(os.env("UPPED_UPDATE_CHECK_SYNC")) || uppedUpdReleasesApiUrl().startsWith("file://")
+    if syncMode {
+        fresh = uppedUpdRefreshCacheSync(cachePath, nowSec)
+        if fresh.valid && uppedUpdCompareSemver(fresh.latest, UPPED_CURRENT_VERSION) > 0 {
+            io.eprintln(uppedUpdFormatNotice(UPPED_CURRENT_VERSION, fresh.latest))
+            return true
+        }
+        return false
+    }
+
+    notified = false
+    if st.valid && uppedUpdCompareSemver(st.latest, UPPED_CURRENT_VERSION) > 0 {
+        io.eprintln(uppedUpdFormatNotice(UPPED_CURRENT_VERSION, st.latest))
+        notified = true
+    }
+    uppedUpdSpawnBackgroundCheck()
+    return notified
+}
+
+func uppedUpdRemoveTree(dirPath: str) -> nil {
+    if dirPath == "" || !file.exists(dirPath) { return }
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf " + uppedUpdShellQuote(dirPath))
+    }
+}
+
+func uppedUpdExtractArchive(archivePath: str, destDir: str) -> bool {
+    _ = file.mkdirAll(destDir)
+    if archivePath.toLower().endsWith(".zip") {
+        if os.platform() == "windows" {
+            return process.exec("powershell -NoProfile -Command \"Expand-Archive -Force -LiteralPath '" + archivePath.replace("/", "\\").replace("'", "''") + "' -DestinationPath '" + destDir.replace("/", "\\").replace("'", "''") + "'\" >NUL 2>&1") == 0
+        }
+        return process.exec("unzip -oq " + uppedUpdShellQuote(archivePath) + " -d " + uppedUpdShellQuote(destDir) + " >/dev/null 2>&1") == 0
+    }
+    if os.platform() == "windows" {
+        aDir = path.dir(archivePath).replace("/", "\\")
+        aBase = path.base(archivePath)
+        dWin = destDir.replace("/", "\\")
+        return process.exec("cd /d \"" + aDir + "\" && C:\\Windows\\System32\\tar.exe -xzf \"" + aBase + "\" -C \"" + dWin + "\" >NUL 2>&1") == 0
+    }
+    return process.exec("tar -xzf " + uppedUpdShellQuote(archivePath) + " -C " + uppedUpdShellQuote(destDir) + " >/dev/null 2>&1") == 0
+}
+
+func uppedUpdLocateExtractedBin(extractDir: str, osName: str) -> str {
+    bn = uppedUpdBinName(osName)
+    cands = [path.join(extractDir, bn), path.join(path.join(extractDir, "bin"), bn)]
+    for i in range(len(cands)) {
+        if file.exists(cands[i]) && !file.isDir(cands[i]) { return cands[i] }
+    }
+    entries = file.listDir(extractDir)
+    for i in range(len(entries)) {
+        sub = path.join(extractDir, entries[i])
+        if file.isDir(sub) {
+            p1 = path.join(sub, bn)
+            if file.exists(p1) && !file.isDir(p1) { return p1 }
+            p2 = path.join(path.join(sub, "bin"), bn)
+            if file.exists(p2) && !file.isDir(p2) { return p2 }
+        }
+    }
+    return ""
+}
+
+func uppedUpdAtomicInstallBin(srcBin: str, installDir: str, osName: str) -> str {
+    _ = file.mkdirAll(installDir)
+    dest = path.join(installDir, uppedUpdBinName(osName))
+    staged = dest + ".new." + str(os.pid())
+    if !uppedUpdCopyFile(srcBin, staged) { return "" }
+    if osName != "windows" {
+        _ = process.exec("chmod +x " + uppedUpdShellQuote(staged))
+        if !file.rename(staged, dest) {
+            _ = file.remove(staged)
+            return ""
+        }
+        return dest
+    }
+    backup = dest + ".old"
+    if file.exists(backup) { _ = file.remove(backup) }
+    if file.exists(dest) { _ = file.rename(dest, backup) }
+    if !file.rename(staged, dest) {
+        if file.exists(backup) { _ = file.rename(backup, dest) }
+        _ = file.remove(staged)
+        return ""
+    }
+    return dest
+}
+
+func uppedUpdBuildFromSource(targetTag: str, installDir: str, osName: str) -> str {
+    ref = targetTag
+    if ref == "" || ref == "latest" { ref = "main" }
+    repoUrl = os.env("UPPED_REPO_URL")
+    if repoUrl == "" { repoUrl = "https://github.com/" + uppedUpdRepoSlug() + ".git" }
+    upcomUrl = os.env("UPCOM_REPO_URL")
+    if upcomUrl == "" { upcomUrl = "https://github.com/KennethanCeyer/upcom.git" }
+    upliftUrl = os.env("UPLIFT_REPO_URL")
+    if upliftUrl == "" { upliftUrl = "https://github.com/KennethanCeyer/uplift.git" }
+    tmpDir = path.join(file.tempDir(), "upped-src-upgrade-" + str(os.pid()) + "-" + str(time.nowMs()))
+    _ = file.mkdirAll(tmpDir)
+    srcDir = path.join(tmpDir, "upped")
+    cloneOk = false
+    if file.exists(repoUrl) && file.isDir(repoUrl) {
+        if osName == "windows" {
+            cloneOk = process.exec("xcopy /E /I /Q /Y \"" + repoUrl.replace("/", "\\") + "\" \"" + srcDir.replace("/", "\\") + "\" >NUL 2>&1") == 0
+        } else {
+            cloneOk = process.exec("cp -R " + uppedUpdShellQuote(repoUrl) + " " + uppedUpdShellQuote(srcDir)) == 0
+        }
+    } else {
+        cloneOk = process.exec("git clone -q --depth 1 --branch " + uppedUpdShellQuote(ref) + " " + uppedUpdShellQuote(repoUrl) + " " + uppedUpdShellQuote(srcDir) + " >/dev/null 2>&1") == 0
+    }
+    if !cloneOk {
+        uppedUpdRemoveTree(tmpDir)
+        return ""
+    }
+    if file.exists(path.join(srcDir, "src/main.up")) {
+        if !file.exists(path.join(path.join(tmpDir, "upcom"), "src")) {
+            _ = process.exec("git clone -q --depth 1 --branch main " + uppedUpdShellQuote(upcomUrl) + " " + uppedUpdShellQuote(path.join(tmpDir, "upcom")) + " >/dev/null 2>&1")
+        }
+        if !file.exists(path.join(path.join(tmpDir, "uplift"), "src")) {
+            _ = process.exec("git clone -q --depth 1 --branch v0.1.0 " + uppedUpdShellQuote(upliftUrl) + " " + uppedUpdShellQuote(path.join(tmpDir, "uplift")) + " >/dev/null 2>&1")
+        }
+    }
+    outBin = path.join(tmpDir, uppedUpdBinName(osName))
+    buildCmd = "cd " + uppedUpdShellQuote(srcDir) + " && up build -O2 -o " + uppedUpdShellQuote(outBin) + " src/main.up >/dev/null 2>&1"
+    if osName == "windows" {
+        buildCmd = "cd /d \"" + srcDir.replace("/", "\\") + "\" && up build -O2 -o \"" + outBin.replace("/", "\\") + "\" src/main.up >NUL 2>&1"
+    }
+    if process.exec(buildCmd) != 0 || !file.exists(outBin) {
+        uppedUpdRemoveTree(tmpDir)
+        return ""
+    }
+    installed = uppedUpdAtomicInstallBin(outBin, installDir, osName)
+    uppedUpdRemoveTree(tmpDir)
+    return installed
+}
+
+func uppedUpdPrintHelp() -> nil {
+    print(term.bold(term.cyan("upped upgrade")) + "  " + term.dim("check for updates or upgrade upped in place"))
+    print(term.gray(term.hr(56)))
+    print("")
+    print(term.bold(term.cyan("usage")))
+    print("  " + term.bold("upped upgrade") + " " + term.dim("[options]"))
+    print("")
+    print(term.bold(term.cyan("options")))
+    print("  " + term.yellow("--check") + "                 check latest release without modifying binaries")
+    print("  " + term.yellow("-v, --version <ver>") + "     install a specific release version (e.g. 0.2.0 or v0.2.0)")
+    print("  " + term.yellow("--force") + "                 reinstall even if already on target version")
+    print("  " + term.yellow("--from-source") + "           build from source with `up build` instead of prebuilt binary")
+    print("  " + term.yellow("--dry-run") + "               show planned download URL and install path without writing")
+    print("  " + term.yellow("--pre") + "                   include prerelease tags when resolving latest")
+    print("  " + term.yellow("--json") + "                  output machine-readable JSON")
+    print("")
+    print(term.bold(term.cyan("environment")))
+    print("  " + term.dim("UPPED_NO_UPDATE_CHECK=1") + "  disable background update notifications")
+    print("  " + term.dim("UP_NO_UPDATE_CHECK=1") + "     disable update notifications across all UP CLI tools")
+    print("  " + term.dim("UPPED_INSTALL_DIR=<dir>") + "  override binary install directory (default: ~/.local/bin)")
+}
+
+func uppedUpdFormatJsonReport(currentVer: str, rel: UppedReleaseInfo, updateAvail: bool, action: str, destPath: str) -> str {
+    obj = json.object()
+    obj.setStr("tool", "upped")
+    obj.setStr("current", currentVer)
+    obj.setStr("latest", rel.version)
+    obj.setStr("tag", rel.tag)
+    obj.setBool("updateAvailable", updateAvail)
+    obj.setStr("action", action)
+    obj.setStr("asset", rel.assetName)
+    obj.setStr("url", rel.assetUrl)
+    obj.setStr("releaseUrl", rel.releaseUrl)
+    obj.setStr("installPath", destPath)
+    return obj.stringify()
+}
+
+func uppedUpdCmdUpgrade(args: List<str>) -> int {
+    checkOnly = false
+    forceReinstall = false
+    fromSource = false
+    dryRun = false
+    asJson = false
+    includePre = false
+    targetVer = "latest"
+
+    i = 1
+    while i < len(args) {
+        a = args[i]
+        if a == "-h" || a == "--help" {
+            uppedUpdPrintHelp()
+            return 0
+        } else if a == "--check" {
+            checkOnly = true
+            i += 1
+        } else if a == "--force" || a == "-f" {
+            forceReinstall = true
+            i += 1
+        } else if a == "--from-source" {
+            fromSource = true
+            i += 1
+        } else if a == "--dry-run" {
+            dryRun = true
+            i += 1
+        } else if a == "--json" {
+            asJson = true
+            i += 1
+        } else if a == "--pre" {
+            includePre = true
+            i += 1
+        } else if (a == "--version" || a == "-v" || a == "--tag") && i + 1 < len(args) {
+            targetVer = args[i + 1]
+            i += 2
+        } else {
+            io.eprintln(term.red("err") + "  unknown upgrade option: " + a)
+            return 1
+        }
+    }
+
+    if targetVer != "latest" && !uppedUpdIsValidSemver(targetVer) {
+        io.eprintln(term.red("err") + "  invalid version specifier: " + targetVer)
+        return 1
+    }
+
+    osName = uppedUpdDetectOs()
+    archName = uppedUpdDetectArch(osName)
+    installDir = uppedUpdInstallDir()
+    destPath = path.join(installDir, uppedUpdBinName(osName))
+
+    if fromSource {
+        tag = targetVer
+        if tag != "latest" && !tag.startsWith("v") { tag = "v" + tag }
+        if dryRun {
+            rel = UppedReleaseInfo()
+            rel.ok = true
+            rel.tag = tag
+            rel.version = uppedUpdNormalizeVersion(tag)
+            if asJson {
+                print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, true, "dry-run-source", destPath))
+            } else {
+                print(term.cyan("plan") + " build upped (" + tag + ") from source -> " + destPath)
+            }
+            return 0
+        }
+        installed = uppedUpdBuildFromSource(tag, installDir, osName)
+        if installed == "" {
+            io.eprintln(term.red("err") + "  source upgrade failed (ensure `git` and `up` are on PATH)")
+            return 1
+        }
+        if asJson {
+            rel = UppedReleaseInfo()
+            rel.ok = true
+            rel.tag = tag
+            rel.version = uppedUpdNormalizeVersion(tag)
+            print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, false, "upgraded-from-source", installed))
+        } else {
+            print(term.green("ok") + "   upgraded upped from source (" + tag + ") -> " + installed)
+        }
+        return 0
+    }
+
+    raw = uppedUpdFetchText(uppedUpdReleasesApiUrl())
+    rel = uppedUpdParseReleasesJson(raw, targetVer, osName, archName, includePre)
+    if !rel.ok {
+        io.eprintln(term.red("err") + "  failed to check releases: " + rel.err)
+        return 1
+    }
+
+    st = UppedCacheState()
+    st.valid = true
+    st.checkedAt = time.nowSec()
+    st.latest = rel.version
+    st.tag = rel.tag
+    st.releaseUrl = rel.releaseUrl
+    _ = uppedUpdSaveCache(uppedUpdCacheFilePath(), st)
+
+    cmp = uppedUpdCompareSemver(rel.version, UPPED_CURRENT_VERSION)
+    updateAvail = cmp > 0
+
+    if checkOnly {
+        action = "up-to-date"
+        if updateAvail { action = "update-available" }
+        if asJson {
+            print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, updateAvail, action, destPath))
+            return 0
+        }
+        if updateAvail {
+            print(term.yellow("info") + " update available: upped " + UPPED_CURRENT_VERSION + " -> " + term.bold(term.green(rel.version)) + " (" + rel.releaseUrl + ")")
+            print("     run " + term.cyan("upped upgrade") + " to install")
+        } else {
+            print(term.green("ok") + "   upped " + UPPED_CURRENT_VERSION + " is up to date (latest: " + rel.version + ")")
+        }
+        return 0
+    }
+
+    if targetVer == "latest" && !updateAvail && !forceReinstall {
+        if asJson {
+            print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, false, "up-to-date", destPath))
+        } else {
+            print(term.green("ok") + "   upped " + UPPED_CURRENT_VERSION + " is already up to date")
+        }
+        return 0
+    }
+    if targetVer != "latest" && cmp == 0 && !forceReinstall {
+        if asJson {
+            print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, false, "up-to-date", destPath))
+        } else {
+            print(term.green("ok") + "   upped is already on " + rel.version)
+        }
+        return 0
+    }
+
+    if dryRun {
+        if asJson {
+            print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, updateAvail, "dry-run", destPath))
+        } else {
+            print(term.cyan("plan") + " upped " + UPPED_CURRENT_VERSION + " -> " + rel.version)
+            print("     asset : " + rel.assetUrl)
+            print("     dest  : " + destPath)
+        }
+        return 0
+    }
+
+    tmpDir = path.join(file.tempDir(), "upped-upgrade-" + str(os.pid()) + "-" + str(time.nowMs()))
+    _ = file.mkdirAll(tmpDir)
+    archivePath = path.join(tmpDir, rel.assetName)
+
+    if !uppedUpdDownloadFile(rel.assetUrl, archivePath) {
+        uppedUpdRemoveTree(tmpDir)
+        io.eprintln(term.red("err") + "  failed to download " + rel.assetUrl)
+        io.eprintln("     tip: retry with `upped upgrade --from-source` if no prebuilt binary exists for " + osName + "-" + archName)
+        return 1
+    }
+
+    if rel.checksumsUrl != "" {
+        sumsPath = path.join(tmpDir, "SHA256SUMS.txt")
+        if uppedUpdDownloadFile(rel.checksumsUrl, sumsPath) {
+            expected = uppedUpdParseSha256Sums(file.readAll(sumsPath), rel.assetName)
+            if expected != "" {
+                actual = uppedUpdComputeFileSha256(archivePath)
+                if actual != "" && actual != expected {
+                    uppedUpdRemoveTree(tmpDir)
+                    io.eprintln(term.red("err") + "  SHA256 checksum mismatch for " + rel.assetName)
+                    io.eprintln("     expected: " + expected)
+                    io.eprintln("     actual  : " + actual)
+                    return 1
+                }
+            }
+        }
+    }
+
+    extractDir = path.join(tmpDir, "extract")
+    if !uppedUpdExtractArchive(archivePath, extractDir) {
+        uppedUpdRemoveTree(tmpDir)
+        io.eprintln(term.red("err") + "  failed to extract " + rel.assetName)
+        return 1
+    }
+
+    binPath = uppedUpdLocateExtractedBin(extractDir, osName)
+    if binPath == "" {
+        uppedUpdRemoveTree(tmpDir)
+        io.eprintln(term.red("err") + "  archive did not contain " + uppedUpdBinName(osName))
+        return 1
+    }
+
+    installed = uppedUpdAtomicInstallBin(binPath, installDir, osName)
+    uppedUpdRemoveTree(tmpDir)
+    if installed == "" {
+        io.eprintln(term.red("err") + "  failed to install binary into " + destPath)
+        return 1
+    }
+
+    if asJson {
+        print(uppedUpdFormatJsonReport(UPPED_CURRENT_VERSION, rel, false, "upgraded", installed))
+    } else {
+        print(term.green("ok") + "   upgraded upped " + UPPED_CURRENT_VERSION + " -> " + term.bold(rel.version) + " (" + installed + ")")
+    }
+    return 0
+}

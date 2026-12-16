@@ -20,6 +20,7 @@ import cmdCert from cert_transfer
 import cmdTwoFactor, uppedRequireTwoFactor from totp
 import learnRun, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
+import uppedUpdCmdUpgrade, uppedUpdMaybeNotify from updater
 
 func cmdPrintHelp() {
     print(uiHeader("upped", "0.1.0 — ai dev extension kit"))
@@ -52,6 +53,7 @@ func cmdPrintHelp() {
     print(uiRow("audit [--public] [--fix]", "", "2-stage secret & privacy audit before publishing"))
     print(uiRow("tune [--apply]", "", "optimize context and token overhead"))
     print(uiRow("mcp", "", "run built-in local stdio MCP server"))
+    print(uiRow("upgrade [--check]", "", "check for updates or upgrade upped in place"))
 }
 
 func cmdTruncate(s: str, maxLen: int) -> str {
@@ -511,6 +513,12 @@ func cmdLearn(args: List<str>) -> int {
 }
 
 func cmdDispatch(args: List<str>) -> int {
+    rc = cmdDispatchInner(args)
+    _ = uppedUpdMaybeNotify(args)
+    return rc
+}
+
+func cmdDispatchInner(args: List<str>) -> int {
     if len(args) == 0 {
         cmdPrintHelp()
         return 0
@@ -777,6 +785,9 @@ func cmdDispatch(args: List<str>) -> int {
         rest2fa = List<str>()
         for i in range(1, len(args)) { rest2fa.push(args[i]) }
         return cmdTwoFactor(rest2fa)
+    }
+    if cmd == "upgrade" || cmd == "update" {
+        return uppedUpdCmdUpgrade(args)
     }
     if cmd == "mcp" {
         return mcpServeStdio()
