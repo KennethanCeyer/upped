@@ -12,7 +12,7 @@ import net6LocalIpv6 from upcom.transport.net6
 import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip, protoBuildPresenceJson from upcom.core.protocol
 import GroupHub from upcom.session.hub
 import GroupClient from upcom.session.client
-import storeLoadSession, storeReadInbox, storeClearInbox, storeHistoryFile from upcom.session.store
+import storeLoadSession, storeResolveCode, storeResolvePassphrase, storeReadInbox, storeClearInbox, storeHistoryFile from upcom.session.store
 import filePrepareEnvelopes from upcom.transfer.files
 import clipRead from upcom.platform.clipboard
 import fwRunDoctor, fwFallbackSteps from upcom.platform.firewall
@@ -384,6 +384,7 @@ func commFlushHostInbox(hub: GroupHub, ed: CommShellPrompt) {
         }
     }
     hub.hostInbox.clear()
+    io.flush()
 }
 
 func commFlushClientInbox(client: GroupClient, ed: CommShellPrompt) {
@@ -398,6 +399,7 @@ func commFlushClientInbox(client: GroupClient, ed: CommShellPrompt) {
         }
     }
     client.inbox.clear()
+    io.flush()
 }
 
 func commShellRunHost(hub: GroupHub) -> int {
@@ -470,20 +472,18 @@ func commPrintHelp() {
     print(uiHeader("upped comm", "built-in upcom agent & peer communication (fast local IPC + E2EE TCP)"))
     print(uiSection("commands"))
     print(uiRow("comm host [flags]", "", "start group (--local IPC, --ipv6, --name, --port, --ip, --pass, --web, --chat)"))
-    print(uiRow("comm join [code]", "", "join group (auto-upgrades to local Unix IPC on same machine; omits code to join active session)"))
+    print(uiRow("comm join [code]", "", "join group (auto local IPC or E2EE TCP; --listen for headless daemon mode)"))
     print(uiRow("comm send <p> <m>", "", "send one-shot message to peer or all (auto local IPC or E2EE TCP)"))
     print(uiRow("comm file <p> <f>", "", "transfer binary file with SHA-256 verification"))
     print(uiRow("comm clip <p> [t]", "", "push clipboard or text to remote peer"))
     print(uiRow("comm peers", "", "list distinct peer handles in active group"))
-    print(uiRow("comm inbox", "", "read buffered incoming messages and files (--clear)"))
+    print(uiRow("comm inbox", "", "read buffered incoming messages and files (--json, --clear)"))
     print(uiRow("comm code [code]", "", "inspect active session or decode a join code"))
     print(uiRow("comm doctor [code]", "", "diagnose sockets, clipboard, and reachability"))
 }
 
 func commResolveCode(explicitCode: str) -> str {
-    if explicitCode.trim() != "" { return explicitCode.trim() }
-    rec = storeLoadSession()
-    return rec.code
+    return storeResolveCode(explicitCode)
 }
 
 func commHost(args: List<str>) -> int {
@@ -510,6 +510,7 @@ func commHost(args: List<str>) -> int {
         else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
         else if a == "--local" || a == "--ipc" { localOnly = true; webOn = false }
         else if a == "--web" { webOn = true }
+        else if a == "--no-web" { webOn = false }
         else if a == "--web-port" && i + 1 < len(args) { i += 1; webOn = true; webPort = args[i].toInt() }
         else if a == "--chat" { chatMode = true }
         else if a == "--serve-ms" && i + 1 < len(args) { i += 1; onceMs = args[i].toInt() }
@@ -600,24 +601,29 @@ func commHost(args: List<str>) -> int {
 }
 
 func commJoin(args: List<str>) -> int {
-    codeStr = ""
+    rawCode = ""
     name = os.hostname()
     passphrase = ""
     toMs = 2500
+    listenMode = false
+    onceMs = 0
     i = 0
     while i < len(args) {
         a = args[i]
         if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
         else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
         else if a == "--timeout" && i + 1 < len(args) { i += 1; toMs = args[i].toInt() }
-        else if !a.startsWith("-") && codeStr == "" { codeStr = a }
+        else if a == "--listen" || a == "--daemon" { listenMode = true }
+        else if a == "--serve-ms" && i + 1 < len(args) { i += 1; listenMode = true; onceMs = args[i].toInt() }
+        else if !a.startsWith("-") && rawCode == "" { rawCode = a }
         i += 1
     }
-    codeStr = commResolveCode(codeStr)
+    codeStr = commResolveCode(rawCode)
     if codeStr == "" {
-        print(uiErr("usage: upped comm join [code] [--name N] [--pass S]"))
+        print(uiErr("usage: upped comm join [code] [--name N] [--pass S] [--listen]"))
         return 1
     }
+    passphrase = storeResolvePassphrase(rawCode, passphrase)
 
     cli = GroupClient()
     if !cli.connect(codeStr, name, passphrase, toMs) {
@@ -632,6 +638,38 @@ func commJoin(args: List<str>) -> int {
     cli.waitReactive(80)
     print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer + " via " + cli.channel.transport))
     print(uiKv("peers", cli.peers.join(", ")))
+    io.flush()
+    if listenMode {
+        signal.watch(signal.sigInt())
+        signal.watch(signal.sigTerm())
+        endMs = 0
+        if onceMs > 0 { endMs = time.nowMs() + onceMs }
+        disconnected = false
+        while cli.isConnected() {
+            if signal.received(signal.sigInt()) || signal.received(signal.sigTerm()) { break }
+            if endMs > 0 && time.nowMs() >= endMs { break }
+            cli.waitReactive(100)
+            if len(cli.inbox) > 0 {
+                for ci in range(len(cli.inbox)) {
+                    m = cli.inbox[ci]
+                    if m.kind == "file" {
+                        print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body))
+                    } else {
+                        print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+                    }
+                }
+                io.flush()
+                cli.inbox.clear()
+            }
+            if !cli.isConnected() {
+                disconnected = true
+                break
+            }
+        }
+        cli.disconnect()
+        if disconnected && onceMs == 0 { return 1 }
+        return 0
+    }
     commShellRunClient(cli)
     cli.disconnect()
     return 0
@@ -665,6 +703,7 @@ func commSend(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
+    passphrase = storeResolvePassphrase(codeStr, passphrase)
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -706,6 +745,7 @@ func commFile(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
+    passphrase = storeResolvePassphrase(codeStr, passphrase)
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -754,6 +794,7 @@ func commClip(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
+    passphrase = storeResolvePassphrase(codeStr, passphrase)
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -818,18 +859,25 @@ func commDoctor(args: List<str>) -> int {
 
 func commInbox(args: List<str>) -> int {
     doClear = false
+    jsonMode = false
     for i in range(len(args)) {
         if args[i] == "--clear" { doClear = true }
+        else if args[i] == "--json" { jsonMode = true }
     }
     items = storeReadInbox()
     if len(items) == 0 {
-        print(uiInfo("inbox empty"))
+        if !jsonMode { print(uiInfo("inbox empty")) }
         return 0
     }
     for i in range(len(items)) {
         m = items[i]
-        print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+        if jsonMode {
+            print(protoEnvelopeToJson(m))
+        } else {
+            print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body))
+        }
     }
+    io.flush()
     if doClear { storeClearInbox() }
     return 0
 }
@@ -848,6 +896,7 @@ func commPeers(args: List<str>) -> int {
         print(uiErr("no active join code; pass --code <code>"))
         return 1
     }
+    passphrase = storeResolvePassphrase(codeStr, passphrase)
     cli = GroupClient()
     if !cli.connect(rc, "probe", passphrase, 2500) {
         print(uiErr(cli.channel.err))
@@ -1069,15 +1118,16 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
 
     if name == "upped_comm_join" {
         state.reset()
-        codeStr = ""
-        if args.has("code") { codeStr = args.get("code").asStr().trim() }
-        codeStr = commResolveCode(codeStr)
+        rawCode = ""
+        if args.has("code") { rawCode = args.get("code").asStr().trim() }
+        codeStr = commResolveCode(rawCode)
         peerName = os.hostname()
         if args.has("name") && args.get("name").asStr().trim() != "" {
             peerName = args.get("name").asStr().trim()
         }
         passphrase = ""
         if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
+        passphrase = storeResolvePassphrase(rawCode, passphrase)
         toMs = 2500
         if args.has("timeoutMs") && args.get("timeoutMs").asInt() > 0 {
             toMs = args.get("timeoutMs").asInt()

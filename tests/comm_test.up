@@ -4,13 +4,18 @@ import os
 import file
 import path
 import json
+import time
+import atomic
 import process
 import term
 import shellQuote, isWindows, execBin, removeDirTree from paths
 import cmdDispatch from commands
 import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commChatLine from comm
 import mcpHandleRequestWithState from mcp
+import protoMakeMsg from upcom.core.protocol
+import GroupHub from upcom.session.hub
 import GroupClient from upcom.session.client
+import storeClearSession, storeClearInbox, storeReadInbox from upcom.session.store
 
 func makeCommSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_comm_" + tag + "_" + str(os.pid()))
@@ -228,6 +233,65 @@ print(r.stdout + r.stderr)
         assertTrue(localLogTxt.contains("local ipc only"))
         assertTrue(localLogTxt.contains("zero-port ipc hello"))
     }
+
+    removeDirTree(iso)
+}
+
+func bgUppedPassHub(stopPtr: int, readyPtr: int, secretPass: str) -> int {
+    hub = GroupHub("pass-host", "127.0.0.1", "127.0.0.1", 0, secretPass, false, 0)
+    if !hub.start() {
+        atomic.store(readyPtr, -1)
+        return 0
+    }
+    atomic.store(readyPtr, 1)
+    replied = false
+    while atomic.load(stopPtr) == 0 {
+        hub.step(20)
+        if !replied && len(hub.peers) >= 1 {
+            for pi in range(len(hub.peers)) {
+                if hub.peers[pi].name == "daemon-peer" {
+                    hub.sendFromHost(protoMakeMsg("pass-host", "daemon-peer", "ping-daemon", time.nowMs()))
+                    replied = true
+                }
+            }
+        }
+    }
+    hub.stop()
+    return 1
+}
+
+test "built-in comm auto-restores session passphrase, supports join --listen, and outputs inbox --json" {
+    iso = makeCommSandbox("pass_listen")
+    storeClearSession()
+    storeClearInbox()
+
+    assertEq(cmdDispatch(["comm", "inbox", "--json"]), 0)
+
+    stopP = atomic.new(0)
+    readyP = atomic.new(0)
+    secretPass = "e2e-pass-64-chars-0123456789abcdef0123456789abcdef0123456789abcd"
+    fHub = up bgUppedPassHub(stopP, readyP, secretPass)
+    for wi in range(100) {
+        if atomic.load(readyP) != 0 { break }
+        time.sleepMs(10)
+    }
+    assertEq(atomic.load(readyP), 1)
+
+    # Session passphrase saved by GroupHub is auto-restored without repeating --pass
+    assertEq(cmdDispatch(["comm", "peers"]), 0)
+    assertEq(cmdDispatch(["comm", "send", "pass-host", "auto-pass-ok"]), 0)
+
+    # Headless --listen mode connects without TTY, receives message into inbox, and flushes cleanly
+    assertEq(cmdDispatch(["comm", "join", "--name", "daemon-peer", "--listen", "--serve-ms", "220"]), 0)
+    assertTrue(len(storeReadInbox()) >= 1)
+    assertEq(cmdDispatch(["comm", "inbox", "--json", "--clear"]), 0)
+    assertEq(len(storeReadInbox()), 0)
+
+    atomic.store(stopP, 1)
+    done = down fHub
+    atomic.free(stopP)
+    atomic.free(readyP)
+    assertEq(done, 1)
 
     removeDirTree(iso)
 }
