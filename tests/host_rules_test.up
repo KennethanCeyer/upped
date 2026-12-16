@@ -4,14 +4,16 @@ import os
 import file
 import path
 import json
+import process
 import term
-import removeDirTree, uppedMcpDir, uppedSkillsDir from paths
+import removeDirTree, uppedMcpDir, uppedSkillsDir, uppedRoot, shellQuote from paths
 import hostCurrent, hostShort, hostMatches, hostParseList, hostExtractFrontmatterHosts, hostUpdateSkillFrontmatter, hostEntryHosts, hostEntryActive from host
 import storeInit, storeSaveSkill, storeSaveMcp, storeSavePlugin, storePluginNames, storeSetHosts, storeLoadManifest, storeReadSkill from store
 import applyToAgents from apply
 import plugAttach from plug
 import extGet from extensions
 import doctorRun, doctorFormat from doctor
+import syncEnsureGitRepo from sync
 import cmdDispatch from commands
 import mcpDispatchTool from mcp
 
@@ -273,6 +275,42 @@ test "CLI host commands, MCP upped_host tool, and host-scoped extension packs wo
     assertTrue(storeSetHosts("pack", er.packId, List<str>()))
     applyToAgents("claude", false)
     assertTrue(file.exists(path.join(iso, "home/.claude/skills/pack-sk/SKILL.md")))
+
+    os.setEnv("UPPED_HOST", "")
+    term.resetColor()
+    removeDirTree(iso)
+}
+
+test "doctor skips size warning for host-inactive skills and syncEnsureGitRepo preserves git user.email" {
+    iso = makeHostSandbox("doctor_git")
+    home = path.join(iso, "home")
+    term.setColor(false)
+    storeInit()
+
+    # Create an oversized (>12000 bytes) skill scoped only to workstation-only
+    pad = ""
+    for i in range(650) {
+        pad += "line-of-docs-padding\n"
+    }
+    storeSaveSkill("huge-ws-skill", "claude", "---\nname: huge-ws-skill\nhosts: [workstation-only]\n---\n# Huge\n" + pad)
+
+    # On milo-vm (inactive), doctor must NOT emit skill-size warning
+    os.setEnv("UPPED_HOST", "milo-vm")
+    repInactive = doctorRun(false)
+    txtInactive = doctorFormat(repInactive)
+    assertFalse(txtInactive.contains("huge-ws-skill"))
+
+    # On workstation-only (active), doctor SHOULD emit skill-size warning
+    os.setEnv("UPPED_HOST", "workstation-only")
+    repActive = doctorRun(false)
+    txtActive = doctorFormat(repActive)
+    assertTrue(txtActive.contains("huge-ws-skill"))
+
+    # Verify syncEnsureGitRepo preserves existing global git user.email instead of overwriting with upped@local
+    file.writeAll(path.join(home, ".gitconfig"), "[user]\n\tname = Jane Dev\n\temail = jane@example.com\n")
+    assertTrue(syncEnsureGitRepo())
+    gotEmail = process.capture("git -C " + shellQuote(uppedRoot()) + " config user.email").trim()
+    assertEq(gotEmail, "jane@example.com")
 
     os.setEnv("UPPED_HOST", "")
     term.resetColor()

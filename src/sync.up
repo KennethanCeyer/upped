@@ -70,13 +70,9 @@ func syncEnsureGitRepo() -> bool {
         if un == "" {
             process.exec(execBin(git) + " -C " + shellQuote(root) + " config user.name " + shellQuote("upped") + nullRedir())
         }
-        ue = process.capture(execBin(git) + " -C " + shellQuote(root) + " config user.email " + shellQuote("upped@local") + nullRedir())
-        if ue == "" {
-            # Check existing email first
-            em = process.capture(execBin(git) + " -C " + shellQuote(root) + " config user.email" + errNullRedir()).trim()
-            if em == "" {
-                process.exec(execBin(git) + " -C " + shellQuote(root) + " config user.email " + shellQuote("upped@local") + nullRedir())
-            }
+        em = process.capture(execBin(git) + " -C " + shellQuote(root) + " config user.email" + errNullRedir()).trim()
+        if em == "" {
+            process.exec(execBin(git) + " -C " + shellQuote(root) + " config user.email " + shellQuote("upped@local") + nullRedir())
         }
     }
     ig = path.join(root, ".gitignore")
