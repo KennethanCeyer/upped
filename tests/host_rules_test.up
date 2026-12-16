@@ -1,0 +1,280 @@
+# Unit & integration tests for host-scoped activation rules across skills, MCP, plugins, and packs
+
+import os
+import file
+import path
+import json
+import term
+import removeDirTree, uppedMcpDir, uppedSkillsDir from paths
+import hostCurrent, hostShort, hostMatches, hostParseList, hostExtractFrontmatterHosts, hostUpdateSkillFrontmatter, hostEntryHosts, hostEntryActive from host
+import storeInit, storeSaveSkill, storeSaveMcp, storeSavePlugin, storePluginNames, storeSetHosts, storeLoadManifest, storeReadSkill from store
+import applyToAgents from apply
+import plugAttach from plug
+import extGet from extensions
+import doctorRun, doctorFormat from doctor
+import cmdDispatch from commands
+import mcpDispatchTool from mcp
+
+func makeHostSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_host_" + tag + "_" + str(os.pid()))
+    removeDirTree(root)
+    home = path.join(root, "home")
+    file.mkdirAll(path.join(home, ".claude/skills"))
+    file.mkdirAll(path.join(home, ".gemini/config/skills"))
+    file.mkdirAll(path.join(home, ".codex/skills"))
+    os.setEnv("HOME", home)
+    os.setEnv("USERPROFILE", home)
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_HOST", "milo-vm.us-west1-b.internal")
+    return root
+}
+
+test "host pattern matching supports short names, FQDN, wildcards, exclusions, and frontmatter parsing" {
+    assertEq(hostShort("Milo-VM.us-west1-b.internal"), "milo-vm")
+    assertEq(hostShort("workstation"), "workstation")
+
+    assertTrue(hostMatches(List<str>(), "any-host"))
+    assertTrue(hostMatches(["milo-vm"], "milo-vm.us-west1-b.internal"))
+    assertFalse(hostMatches(["milo-vm"], "laptop-mac.local"))
+    assertTrue(hostMatches(["milo-*"], "milo-prod"))
+    assertTrue(hostMatches(["*-prod"], "milo-prod"))
+    assertTrue(hostMatches(["milo-*-east"], "milo-agent-east"))
+    assertFalse(hostMatches(["milo-*-east"], "milo-agent-west"))
+    assertTrue(hostMatches(["*"], "anything"))
+    assertTrue(hostMatches(["all"], "anything"))
+    assertTrue(hostMatches([""], "anything"))
+    assertFalse(hostMatches(["other-host"], "anything"))
+
+    # Exclusions always win
+    assertFalse(hostMatches(["*", "!milo-vm"], "milo-vm.internal"))
+    assertTrue(hostMatches(["!milo-vm"], "macbook-pro"))
+    assertFalse(hostMatches(["!milo-*"], "milo-vm"))
+
+    # List parser deduplicates and strips quotes/brackets
+    parsed = hostParseList("['milo-vm', \"laptop\", milo-vm, !ci-*]")
+    assertEq(len(parsed), 3)
+    assertEq(parsed[0], "milo-vm")
+    assertEq(parsed[1], "laptop")
+    assertEq(parsed[2], "!ci-*")
+
+    # Frontmatter extraction (inline, singular, block list)
+    inlineMd = "---\nname: s1\nhosts: [milo-vm, !laptop]\n---\n# Skill 1\n"
+    h1 = hostExtractFrontmatterHosts(inlineMd)
+    assertEq(len(h1), 2)
+    assertEq(h1[0], "milo-vm")
+    assertEq(h1[1], "!laptop")
+
+    blockMd = "---\nname: s2\nhosts:\n  - \"antigravity-agent-daemon\"\n  - 'worker-*'\n---\n# Skill 2\n"
+    h2 = hostExtractFrontmatterHosts(blockMd)
+    assertEq(len(h2), 2)
+    assertEq(h2[0], "antigravity-agent-daemon")
+    assertEq(h2[1], "worker-*")
+
+    singleMd = "---\nhost: solo-box\n---\n# Solo\n"
+    assertEq(hostExtractFrontmatterHosts(singleMd)[0], "solo-box")
+
+    # Frontmatter update adds, replaces, and clears hosts cleanly
+    noFm = "# Plain Skill\nBody\n"
+    withFm = hostUpdateSkillFrontmatter(noFm, ["milo-vm"])
+    assertTrue(withFm.contains("hosts: [milo-vm]"))
+    assertEq(hostUpdateSkillFrontmatter(noFm, List<str>()), noFm)
+
+    replaced = hostUpdateSkillFrontmatter(blockMd, ["only-a", "only-b"])
+    hRep = hostExtractFrontmatterHosts(replaced)
+    assertEq(len(hRep), 2)
+    assertEq(hRep[0], "only-a")
+    assertEq(hRep[1], "only-b")
+
+    cleared = hostUpdateSkillFrontmatter(replaced, List<str>())
+    assertEq(len(hostExtractFrontmatterHosts(cleared)), 0)
+    assertTrue(cleared.contains("# Skill 2"))
+
+    # Empty/invalid entry helpers
+    assertEq(len(hostEntryHosts(json.object())), 0)
+    assertTrue(hostEntryActive(json.object()))
+
+    # Current host resolution
+    prevHost = os.env("UPPED_HOST")
+    os.setEnv("UPPED_HOST", "custom-box")
+    assertEq(hostCurrent(), "custom-box")
+    os.setEnv("UPPED_HOST", "")
+    assertTrue(hostCurrent() != "")
+    os.setEnv("UPPED_HOST", prevHost)
+}
+
+test "apply enforces host rules for skills, MCP, and plugins and prunes stale items on non-matching hosts" {
+    iso = makeHostSandbox("apply")
+    home = path.join(iso, "home")
+    storeInit()
+
+    # Global skill + host-only skill (via frontmatter) + host-only MCP + global MCP
+    storeSaveSkill("global-skill", "claude", "# Global\nRuns everywhere.\n")
+    storeSaveSkill("milo-only", "claude", "---\nname: milo-only\ndescription: Milo self improve\nhosts:\n  - milo-vm\n---\n# Milo Only\n")
+    storeSaveMcp("global-mcp", "claude", "sh", List<str>(), List<str>(), List<str>(), false)
+    storeSaveMcp("milo-mcp", "claude", "nonexistent_milo_bin", List<str>(), List<str>(), List<str>(), false)
+    assertTrue(storeSetHosts("mcp", "milo-mcp", ["milo-vm"]))
+
+    # Re-saving MCP preserves its host scoping rule
+    storeSaveMcp("milo-mcp", "claude", "nonexistent_milo_bin", List<str>(), List<str>(), List<str>(), false)
+    docCheck = storeLoadManifest()
+    assertEq(hostEntryHosts(docCheck.get("mcp").get("milo-mcp"))[0], "milo-vm")
+
+    # Custom plugin scoped to milo-vm owning a skill and MCP
+    storeSaveSkill("plugin-skill", "claude", "# Plugin Skill\n")
+    storeSaveMcp("plugin-mcp", "claude", "sh", List<str>(), List<str>(), List<str>(), false)
+    assertTrue(storeSavePlugin("milo-ops", "local", ["plugin-skill"], ["plugin-mcp"], ["milo-vm"]))
+    assertEq(len(storePluginNames()), 1)
+
+    # Plant codex config.toml entry for milo-mcp so pruning is verified on non-matching host
+    file.writeAll(path.join(home, ".codex/config.toml"), "[mcp_servers.milo-mcp]\ncommand = \"x\"\n\n[mcp_servers.keep]\ncommand = \"y\"\n")
+
+    # 1. On matching host (milo-vm): everything installs
+    os.setEnv("UPPED_HOST", "milo-vm.us-west1-b.internal")
+    rMatch = applyToAgents("all", false)
+    assertEq(rMatch.skillsSkipped, 0)
+    assertEq(rMatch.mcpsSkipped, 0)
+    assertEq(rMatch.pluginsSkipped, 0)
+    assertTrue(file.exists(path.join(home, ".claude/skills/milo-only/SKILL.md")))
+    assertTrue(file.exists(path.join(home, ".claude/skills/plugin-skill/SKILL.md")))
+    clMatch = json.parse(file.readAll(path.join(home, ".claude.json")))
+    assertTrue(clMatch.get("mcpServers").has("milo-mcp"))
+    assertTrue(clMatch.get("mcpServers").has("plugin-mcp"))
+    assertTrue(clMatch.get("mcpServers").has("global-mcp"))
+
+    # Attach upped plugin restricted to milo-vm
+    assertTrue(storeSetHosts("plugin", "upped", ["milo-vm"]))
+    pMatch = plugAttach("claude")
+    assertFalse(pMatch.skippedHost)
+    assertEq(len(pMatch.agentsPlugged), 1)
+    assertTrue(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
+
+    # 2. Switch to another host (macbook-workstation): dry-run reports skips without deleting
+    os.setEnv("UPPED_HOST", "macbook-workstation.local")
+    rDry = applyToAgents("claude", true)
+    assertGe(rDry.skillsSkipped, 2)
+    assertGe(rDry.mcpsSkipped, 2)
+    assertGe(rDry.pluginsSkipped, 2)
+    assertTrue(file.exists(path.join(home, ".claude/skills/milo-only/SKILL.md")))
+
+    # Real apply on macbook-workstation skips AND prunes stale host-scoped skills, MCPs, Codex TOML, and upped plugin
+    rOther = applyToAgents("all", false)
+    assertGe(rOther.skillsSkipped, 2)
+    assertGe(rOther.mcpsSkipped, 2)
+    assertGe(rOther.pluginsSkipped, 2)
+    assertTrue(file.exists(path.join(home, ".claude/skills/global-skill/SKILL.md")))
+    assertFalse(file.exists(path.join(home, ".claude/skills/milo-only/SKILL.md")))
+    assertFalse(file.exists(path.join(home, ".claude/skills/plugin-skill/SKILL.md")))
+    assertFalse(file.exists(path.join(home, ".claude/skills/upped/SKILL.md")))
+
+    clOther = json.parse(file.readAll(path.join(home, ".claude.json")))
+    assertTrue(clOther.get("mcpServers").has("global-mcp"))
+    assertFalse(clOther.get("mcpServers").has("milo-mcp"))
+    assertFalse(clOther.get("mcpServers").has("plugin-mcp"))
+    assertFalse(clOther.get("mcpServers").has("upped"))
+
+    codexToml = file.readAll(path.join(home, ".codex/config.toml"))
+    assertFalse(codexToml.contains("[mcp_servers.milo-mcp]"))
+    assertTrue(codexToml.contains("[mcp_servers.keep]"))
+
+    # plugAttach on non-matching host is blocked by plugin host rule
+    pSkip = plugAttach("claude")
+    assertTrue(pSkip.skippedHost)
+    assertTrue(pSkip.skipReason.contains("milo-vm"))
+    assertEq(len(pSkip.agentsPlugged), 0)
+
+    # Doctor does NOT warn about missing binary for milo-mcp on macbook-workstation
+    term.setColor(false)
+    docRep = doctorRun(false)
+    docTxt = doctorFormat(docRep)
+    assertFalse(docTxt.contains("nonexistent_milo_bin"))
+    assertTrue(docTxt.contains("skipped for other host"))
+    term.resetColor()
+
+    os.setEnv("UPPED_HOST", "")
+    removeDirTree(iso)
+}
+
+test "CLI host commands, MCP upped_host tool, and host-scoped extension packs work end-to-end" {
+    iso = makeHostSandbox("cli_mcp")
+    term.setColor(false)
+    storeInit()
+    storeSaveSkill("deploy-helper", "claude", "---\nname: deploy-helper\n---\n# Deploy\n")
+    storeSaveMcp("local-bridge", "claude", "sh", List<str>(), List<str>(), List<str>(), false)
+
+    # CLI host ls (empty), set, check, ls (populated), plug --hosts, apply, clear, error paths
+    assertEq(cmdDispatch(["host"]), 0)
+    assertEq(cmdDispatch(["host", "set", "skill", "deploy-helper", "milo-vm"]), 0)
+    assertTrue(storeReadSkill("deploy-helper").contains("hosts: [milo-vm]"))
+    assertEq(cmdDispatch(["host", "set", "mcp", "local-bridge", "milo-vm,worker-*"]), 0)
+    assertEq(cmdDispatch(["host", "set", "plugin", "upped", "milo-vm"]), 0)
+    assertEq(cmdDispatch(["host", "ls"]), 0)
+    assertEq(cmdDispatch(["ls"]), 0)
+    assertEq(cmdDispatch(["host", "check", "milo-vm"]), 0)
+    assertEq(cmdDispatch(["host", "check", "other-host"]), 1)
+    assertEq(cmdDispatch(["plug", "claude", "--hosts", "other-host"]), 0)
+    assertEq(cmdDispatch(["apply", "claude"]), 0)
+    assertEq(cmdDispatch(["host", "clear", "plugin", "upped"]), 0)
+    assertEq(cmdDispatch(["host", "set", "skill", "missing-skill", "milo-vm"]), 1)
+    assertEq(cmdDispatch(["host", "clear", "invalid", "x"]), 1)
+    assertEq(cmdDispatch(["host", "set"]), 1)
+    assertEq(cmdDispatch(["host", "clear"]), 1)
+    assertEq(cmdDispatch(["host", "check"]), 1)
+    assertEq(cmdDispatch(["host", "bogus"]), 1)
+
+    # MCP upped_host tool
+    aSet = json.object()
+    aSet.setStr("action", "set")
+    aSet.setStr("kind", "skill")
+    aSet.setStr("name", "deploy-helper")
+    aSet.setStr("hosts", "milo-vm")
+    assertFalse(mcpDispatchTool("upped_host", aSet).has("isError"))
+
+    aList = json.object()
+    aList.setStr("action", "list")
+    listOut = mcpDispatchTool("upped_host", aList).get("content").at(0).get("text").asStr()
+    assertTrue(listOut.contains("skill:deploy-helper"))
+    assertTrue(listOut.contains("mcp:local-bridge"))
+
+    aChk = json.object()
+    aChk.setStr("action", "check")
+    aChk.setStr("hosts", "milo-vm")
+    assertTrue(mcpDispatchTool("upped_host", aChk).get("content").at(0).get("text").asStr().startsWith("MATCH"))
+
+    aClr = json.object()
+    aClr.setStr("action", "clear")
+    aClr.setStr("kind", "skill")
+    aClr.setStr("name", "deploy-helper")
+    assertFalse(mcpDispatchTool("upped_host", aClr).has("isError"))
+
+    # Validation error branches in MCP upped_host
+    badSet = json.object()
+    badSet.setStr("action", "set")
+    assertTrue(mcpDispatchTool("upped_host", badSet).get("isError").asBool())
+    badClr = json.object()
+    badClr.setStr("action", "clear")
+    assertTrue(mcpDispatchTool("upped_host", badClr).get("isError").asBool())
+    badChk = json.object()
+    badChk.setStr("action", "check")
+    assertTrue(mcpDispatchTool("upped_host", badChk).get("isError").asBool())
+
+    # Pack with pack-level hosts cascades to imported skill & MCP
+    packDir = path.join(iso, "host-pack")
+    file.mkdirAll(path.join(packDir, "skills/pack-sk"))
+    file.mkdirAll(path.join(packDir, "mcp"))
+    file.writeAll(path.join(packDir, "skills/pack-sk/SKILL.md"), "# Pack Skill\n")
+    file.writeAll(path.join(packDir, "mcp/pack-mcp.json"), """{"name":"pack-mcp","command":"sh","args":[],"hosts":["other-host"]}""")
+    file.writeAll(path.join(packDir, "upped.json"), """{"hosts":["other-host"],"mcp":{"inline-mcp":{"command":"sh","args":[],"hosts":["other-host"]}}}""")
+
+    er = extGet(packDir, true)
+    assertTrue(er.ok)
+    assertFalse(file.exists(path.join(iso, "home/.claude/skills/pack-sk/SKILL.md")))
+
+    # Clearing pack hosts cascades back to global
+    assertTrue(storeSetHosts("pack", er.packId, List<str>()))
+    applyToAgents("claude", false)
+    assertTrue(file.exists(path.join(iso, "home/.claude/skills/pack-sk/SKILL.md")))
+
+    os.setEnv("UPPED_HOST", "")
+    term.resetColor()
+    removeDirTree(iso)
+}

@@ -1,7 +1,8 @@
 # Shared minimal CLI & interactive shell command dispatcher
 
 import term
-import storeInit, storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames from store
+import storeInit, storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames, storePluginNames, storeSetHosts from store
+import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches from host
 import scannerScanAll, scannerDetectAgents from scanner
 import applyToAgents from apply
 import syncPush, syncPull, syncTag, syncHistory, syncRollback from sync
@@ -29,6 +30,7 @@ func cmdPrintHelp() {
     print(uiRow("pull [owner/repo]", "", "pull kit and apply to this machine"))
     print(uiRow("apply [agent]", "", "install tracked bundle into local agents"))
     print(uiRow("plug [agent]", "", "attach upped skill + local MCP in one line"))
+    print(uiRow("host [ls|set|clear]", "", "restrict skills, MCP, plugins, or packs to specific hosts"))
     print(uiSection("extensions & versions"))
     print(uiRow("get <owner/repo>", "", "pull a public upped community extension"))
     print(uiRow("rm <pack>", "", "remove an installed community pack"))
@@ -54,10 +56,19 @@ func cmdTruncate(s: str, maxLen: int) -> str {
     return s.readN(0, maxLen - 3).toStr() + "..."
 }
 
+func cmdHostBadge(entry: Json) -> str {
+    hs = hostEntryHosts(entry)
+    if len(hs) == 0 { return "" }
+    st = "active"
+    if !hostEntryActive(entry) { st = "inactive" }
+    return " [hosts: " + hs.join(",") + " · " + st + "]"
+}
+
 func cmdList() -> int {
     doc = storeLoadManifest()
     skills = storeSkillNames()
     mcps = storeMcpNames()
+    plugins = storePluginNames()
     packs = storePackNames()
     mems = memList()
     agents = scannerDetectAgents()
@@ -65,6 +76,7 @@ func cmdList() -> int {
     repo = doc.get("repo").asStr()
     if repo == "" { repo = "local only" }
     print(uiHeader("upped kit", repo))
+    print(uiKv("host", term.bold(hostShort(hostCurrent())) + " " + term.dim("(" + hostCurrent() + ")")))
     print(uiKv("agents", term.cyan(agents.join(", "))))
     print(uiKv("memory", term.bold(str(len(mems)) + " item(s)") + " " + term.dim("(~" + str(memTotalTokens()) + " tokens)")))
 
@@ -76,7 +88,7 @@ func cmdList() -> int {
         for i in range(len(skills)) {
             sn = skills[i]
             ent = skObj.get(sn)
-            print(uiRow(sn, ent.get("source").asStr(), cmdTruncate(ent.get("description").asStr(), 64)))
+            print(uiRow(sn, ent.get("source").asStr(), cmdTruncate(ent.get("description").asStr(), 64) + cmdHostBadge(ent)))
         }
     }
 
@@ -90,7 +102,22 @@ func cmdList() -> int {
             ent = mObj.get(mn)
             mode = term.green("eager")
             if ent.has("lazy") && ent.get("lazy").asBool() { mode = term.yellow("lazy") }
-            print(uiRow(mn, mode, ent.get("command").asStr()))
+            print(uiRow(mn, mode, ent.get("command").asStr() + cmdHostBadge(ent)))
+        }
+    }
+
+    if len(plugins) > 0 {
+        print(uiSection("plugins (" + str(len(plugins)) + ")"))
+        plObj = doc.get("plugins")
+        for i in range(len(plugins)) {
+            pn = plugins[i]
+            ent = plObj.get(pn)
+            st = term.green("active")
+            if !hostEntryActive(ent) { st = term.yellow("inactive") }
+            hs = hostEntryHosts(ent)
+            desc = "all hosts"
+            if len(hs) > 0 { desc = "hosts: " + hs.join(", ") }
+            print(uiRow(pn, st, desc))
         }
     }
 
@@ -99,10 +126,104 @@ func cmdList() -> int {
         pObj = doc.get("packs")
         for i in range(len(packs)) {
             pn = packs[i]
-            print(uiRow(pn, "installed", pObj.get(pn).get("url").asStr()))
+            ent = pObj.get(pn)
+            print(uiRow(pn, "installed", ent.get("url").asStr() + cmdHostBadge(ent)))
         }
     }
     return 0
+}
+
+func cmdHostListSection(label: str, obj: Json) -> int {
+    ks = obj.keys()
+    ks.sort()
+    count = 0
+    for i in range(len(ks)) {
+        nm = ks[i]
+        ent = obj.get(nm)
+        hs = hostEntryHosts(ent)
+        if len(hs) == 0 { continue }
+        st = term.green("active")
+        if !hostEntryActive(ent) { st = term.yellow("inactive") }
+        print(uiRow(label + ":" + nm, st, hs.join(", ")))
+        count += 1
+    }
+    return count
+}
+
+func cmdHost(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 2 { sub = args[1].toLower() }
+    cur = hostCurrent()
+
+    if sub == "ls" || sub == "list" || sub == "status" {
+        doc = storeLoadManifest()
+        print(uiHeader("upped host rules", hostShort(cur)))
+        print(uiKv("current", term.cyan(cur)))
+        total = 0
+        total += cmdHostListSection("skill", doc.get("skills"))
+        total += cmdHostListSection("mcp", doc.get("mcp"))
+        total += cmdHostListSection("plugin", doc.get("plugins"))
+        total += cmdHostListSection("pack", doc.get("packs"))
+        if total == 0 {
+            print("  " + term.dim("no host-specific rules configured (all items active on every host)"))
+        }
+        return 0
+    }
+
+    if sub == "set" {
+        if len(args) < 5 {
+            print(uiErr("usage: upped host set <skill|mcp|plugin|pack> <name> <host1[,host2,...]>"))
+            return 1
+        }
+        kind = args[2]
+        name = args[3]
+        rawHosts = List<str>()
+        for i in range(4, len(args)) { rawHosts.push(args[i]) }
+        hosts = hostParseList(rawHosts.join(","))
+        if len(hosts) == 0 {
+            print(uiErr("at least one host pattern is required"))
+            return 1
+        }
+        if !storeSetHosts(kind, name, hosts) {
+            print(uiErr("failed to set host rule for " + kind + " '" + name + "' (not found or invalid kind)"))
+            return 1
+        }
+        print(uiOk("scoped " + kind + " '" + name + "' to host(s): " + hosts.join(", ")))
+        return 0
+    }
+
+    if sub == "clear" || sub == "rm" || sub == "reset" {
+        if len(args) < 4 {
+            print(uiErr("usage: upped host clear <skill|mcp|plugin|pack> <name>"))
+            return 1
+        }
+        if !storeSetHosts(args[2], args[3], List<str>()) {
+            print(uiErr("failed to clear host rule for " + args[2] + " '" + args[3] + "'"))
+            return 1
+        }
+        print(uiOk("cleared host restriction for " + args[2] + " '" + args[3] + "' (now active on all hosts)"))
+        return 0
+    }
+
+    if sub == "check" {
+        if len(args) < 3 {
+            print(uiErr("usage: upped host check <pattern1[,pattern2,...]>"))
+            return 1
+        }
+        rawPats = List<str>()
+        for i in range(2, len(args)) { rawPats.push(args[i]) }
+        pats = hostParseList(rawPats.join(","))
+        ok = hostMatches(pats, cur)
+        if ok {
+            print(uiOk("host '" + cur + "' matches [" + pats.join(", ") + "]"))
+            return 0
+        }
+        print(uiWarn("host '" + cur + "' does NOT match [" + pats.join(", ") + "]"))
+        return 1
+    }
+
+    print(uiErr("unknown host subcommand: " + sub))
+    return 1
 }
 
 func cmdMem(args: List<str>) -> int {
@@ -441,8 +562,16 @@ func cmdDispatch(args: List<str>) -> int {
         rep = applyToAgents(target, dry)
         tag = "applied"
         if dry { tag = "dry-run" }
-        print(uiOk(tag + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)"))
+        skipped = rep.skillsSkipped + rep.mcpsSkipped + rep.pluginsSkipped
+        skipNote = ""
+        if skipped > 0 {
+            skipNote = " (" + str(skipped) + " skipped by host rules)"
+        }
+        print(uiOk(tag + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipNote))
         return 0
+    }
+    if cmd == "host" || cmd == "hosts" {
+        return cmdHost(args)
     }
     if cmd == "sync" || cmd == "push" {
         repo = ""
@@ -546,8 +675,27 @@ func cmdDispatch(args: List<str>) -> int {
     }
     if cmd == "plug" {
         target = "all"
-        if len(args) >= 2 { target = args[1] }
+        hostSpec = ""
+        i = 1
+        while i < len(args) {
+            if args[i] == "--hosts" && i + 1 < len(args) {
+                hostSpec = args[i + 1]
+                i += 2
+            } else if !args[i].startsWith("-") {
+                target = args[i]
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+        if hostSpec != "" {
+            storeSetHosts("plugin", "upped", hostParseList(hostSpec))
+        }
         rep = plugAttach(target)
+        if rep.skippedHost {
+            print(uiWarn("skipped plug: " + rep.skipReason))
+            return 0
+        }
         if len(rep.agentsPlugged) == 0 {
             print(uiWarn("no matching agents found; pass an explicit agent id (claude, gemini, codex, cursor, copilot, opencode)"))
             return 0

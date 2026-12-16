@@ -1,0 +1,235 @@
+# Host-scoped activation rules for skills, MCP servers, plugins, and packs
+
+import os
+import json
+import process
+import errNullRedir from paths
+
+func hostCurrent() -> str {
+    ov = os.env("UPPED_HOST").trim()
+    if ov != "" { return ov }
+    h = os.env("HOSTNAME").trim()
+    if h != "" { return h }
+    c = os.env("COMPUTERNAME").trim()
+    if c != "" { return c }
+    raw = process.capture("hostname" + errNullRedir()).trim()
+    if raw != "" { return raw }
+    return "unknown"
+}
+
+func hostShort(name: str) -> str {
+    low = name.trim().toLower()
+    dot = low.indexOf(".")
+    if dot > 0 {
+        return low.readN(0, dot).toStr()
+    }
+    return low
+}
+
+func hostStripQuotes(raw: str) -> str {
+    t = raw.trim()
+    if len(t) >= 2 && ((t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'"))) {
+        return t.readN(1, len(t) - 2).toStr().trim()
+    }
+    return t
+}
+
+func hostGlobMatch(pattern: str, text: str) -> bool {
+    parts = pattern.split("*")
+    pos = 0
+    for i in range(len(parts)) {
+        seg = parts[i]
+        if seg == "" { continue }
+        if i == 0 {
+            if !text.startsWith(seg) { return false }
+            pos = len(seg)
+            continue
+        }
+        if i == len(parts) - 1 {
+            if !text.endsWith(seg) { return false }
+            if len(text) - len(seg) < pos { return false }
+            return true
+        }
+        rest = text.readN(pos, len(text) - pos).toStr()
+        idx = rest.indexOf(seg)
+        if idx < 0 { return false }
+        pos = pos + idx + len(seg)
+    }
+    return true
+}
+
+func hostPatternMatches(pattern: str, fullLower: str, shortLower: str) -> bool {
+    p = pattern.trim().toLower()
+    if p == "" { return false }
+    if p == "*" || p == "all" { return true }
+    if p == fullLower || p == shortLower { return true }
+    if p.contains("*") {
+        return hostGlobMatch(p, fullLower) || hostGlobMatch(p, shortLower)
+    }
+    return false
+}
+
+# Evaluates host rule list against `currentHost`.
+# Empty list matches every host. Prefix `!` excludes matching hosts.
+# If positive patterns exist, at least one must match; exclusions always win.
+func hostMatches(patterns: List<str>, currentHost: str) -> bool {
+    if len(patterns) == 0 { return true }
+    fullLower = currentHost.trim().toLower()
+    shortLower = hostShort(fullLower)
+    hasPositive = false
+    matchedPositive = false
+
+    for i in range(len(patterns)) {
+        raw = patterns[i].trim()
+        if raw == "" { continue }
+        if raw.startsWith("!") {
+            neg = raw.readN(1, len(raw) - 1).toStr().trim()
+            if neg != "" && hostPatternMatches(neg, fullLower, shortLower) {
+                return false
+            }
+        } else {
+            hasPositive = true
+            if hostPatternMatches(raw, fullLower, shortLower) {
+                matchedPositive = true
+            }
+        }
+    }
+    if hasPositive { return matchedPositive }
+    return true
+}
+
+func hostParseList(raw: str) -> List<str> {
+    out = List<str>()
+    t = raw.trim()
+    if t.startsWith("[") && t.endsWith("]") {
+        t = t.readN(1, len(t) - 2).toStr().trim()
+    }
+    if t == "" { return out }
+    norm = t.replace(",", " ")
+    parts = norm.split(" ")
+    for i in range(len(parts)) {
+        item = hostStripQuotes(parts[i])
+        if item == "" { continue }
+        seen = false
+        for j in range(len(out)) {
+            if out[j].toLower() == item.toLower() { seen = true }
+        }
+        if !seen { out.push(item) }
+    }
+    return out
+}
+
+func hostListToJson(hosts: List<str>) -> Json {
+    arr = json.array()
+    for i in range(len(hosts)) {
+        h = hosts[i].trim()
+        if h != "" { arr.pushStr(h) }
+    }
+    return arr
+}
+
+func hostJsonToList(arr: Json) -> List<str> {
+    out = List<str>()
+    if !arr.isValid() || arr.kind() != "array" { return out }
+    for i in range(arr.len()) {
+        v = arr.at(i).asStr().trim()
+        if v != "" { out.push(v) }
+    }
+    return out
+}
+
+func hostEntryHosts(entry: Json) -> List<str> {
+    if !entry.isValid() || entry.kind() != "object" { return List<str>() }
+    if !entry.has("hosts") { return List<str>() }
+    return hostJsonToList(entry.get("hosts"))
+}
+
+func hostEntryActive(entry: Json) -> bool {
+    return hostMatches(hostEntryHosts(entry), hostCurrent())
+}
+
+func hostExtractFrontmatterHosts(content: str) -> List<str> {
+    out = List<str>()
+    lines = content.replace("\r\n", "\n").split("\n")
+    if len(lines) < 3 || lines[0].trim() != "---" { return out }
+
+    inHostsBlock = false
+    for i in range(1, len(lines)) {
+        raw = lines[i]
+        tr = raw.trim()
+        if tr == "---" { break }
+        if inHostsBlock {
+            if tr.startsWith("- ") {
+                item = hostStripQuotes(tr.readN(2, len(tr) - 2).toStr())
+                if item != "" { out.push(item) }
+                continue
+            }
+            if tr == "" { continue }
+            inHostsBlock = false
+        }
+        low = tr.toLower()
+        if low.startsWith("hosts:") || low.startsWith("host:") {
+            colon = tr.indexOf(":")
+            rest = tr.readN(colon + 1, len(tr) - colon - 1).toStr().trim()
+            if rest == "" {
+                inHostsBlock = true
+            } else {
+                parsed = hostParseList(rest)
+                for k in range(len(parsed)) { out.push(parsed[k]) }
+            }
+        }
+    }
+    return out
+}
+
+func hostFormatInlineList(hosts: List<str>) -> str {
+    if len(hosts) == 0 { return "" }
+    return "[" + hosts.join(", ") + "]"
+}
+
+# Updates or removes `hosts:` inside a SKILL.md YAML frontmatter block cleanly.
+func hostUpdateSkillFrontmatter(content: str, hosts: List<str>) -> str {
+    norm = content.replace("\r\n", "\n")
+    lines = norm.split("\n")
+    hasFm = len(lines) >= 2 && lines[0].trim() == "---"
+    fmEnd = -1
+    if hasFm {
+        for i in range(1, len(lines)) {
+            if lines[i].trim() == "---" {
+                fmEnd = i
+                break
+            }
+        }
+    }
+
+    if fmEnd < 0 {
+        if len(hosts) == 0 { return content }
+        return "---\nhosts: " + hostFormatInlineList(hosts) + "\n---\n" + norm
+    }
+
+    out = List<str>()
+    out.push(lines[0])
+    skipBlock = false
+    for i in range(1, fmEnd) {
+        tr = lines[i].trim()
+        low = tr.toLower()
+        if skipBlock {
+            if tr.startsWith("- ") || tr == "" { continue }
+            skipBlock = false
+        }
+        if low.startsWith("hosts:") || low.startsWith("host:") {
+            colon = tr.indexOf(":")
+            rest = tr.readN(colon + 1, len(tr) - colon - 1).toStr().trim()
+            if rest == "" { skipBlock = true }
+            continue
+        }
+        out.push(lines[i])
+    }
+    if len(hosts) > 0 {
+        out.push("hosts: " + hostFormatInlineList(hosts))
+    }
+    for i in range(fmEnd, len(lines)) {
+        out.push(lines[i])
+    }
+    return out.join("\n")
+}

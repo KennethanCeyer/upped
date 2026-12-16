@@ -5,16 +5,22 @@ import file
 import path
 import json
 import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
+import storeLoadManifest from store
+import hostCurrent, hostEntryActive, hostEntryHosts from host
 
 class PlugReport {
     agentsPlugged: List<str>
     skillFiles: List<str>
     mcpFiles: List<str>
+    skippedHost: bool
+    skipReason: str
 
     func init() {
         this.agentsPlugged = List<str>()
         this.skillFiles = List<str>()
         this.mcpFiles = List<str>()
+        this.skippedHost = false
+        this.skipReason = ""
     }
 }
 
@@ -42,6 +48,7 @@ Use the local `upped` MCP tools (or run `upped` in the shell) to manage skills, 
 - 2-stage secret & privacy audit: `upped_audit` (`upped audit [--public] [--fix]`)
 - Sync to GitHub: `upped_sync` (`upped sync`) — private by default; enforces 2-stage audit + LLM review before public publish
 - Reinstall to agents: `upped_apply` (`upped apply`)
+- Host-scoped activation rules (skills, MCPs, plugins, packs): `upped_host` (`upped host [ls|set|clear|check]`) — items restricted to other hosts are skipped and pruned on non-matching machines even after sync/pull
 - Pull public extension: `upped_get` (`upped get <owner/repo>`)
 - Personal prompt memory: `upped_memory_save`, `upped_memory_search` (`upped mem add`, `upped mem find`)
 - Token usage, health, optimization: `upped_usage`, `upped_doctor`, `upped_tune`
@@ -64,8 +71,10 @@ Before any public `upped_sync` (requested with `public=true`, pushing to a publi
 """
 }
 
-func plugStripCodexTomlSection(raw: str) -> str {
+func plugStripCodexMcpSection(raw: str, serverName: str) -> str {
     if raw.trim() == "" { return "" }
+    target = "mcp_servers." + serverName
+    targetPrefix = target + "."
     lines = raw.split("\n")
     out = List<str>()
     skipping = false
@@ -74,7 +83,7 @@ func plugStripCodexTomlSection(raw: str) -> str {
         tr = ln.trim()
         if tr.startsWith("[") && tr.endsWith("]") {
             hdr = tr.readN(1, len(tr) - 2).toStr().trim()
-            if hdr == "mcp_servers.upped" || hdr.startsWith("mcp_servers.upped.") {
+            if hdr == target || hdr.startsWith(targetPrefix) {
                 skipping = true
                 continue
             }
@@ -85,6 +94,23 @@ func plugStripCodexTomlSection(raw: str) -> str {
         }
     }
     return out.join("\n").trim()
+}
+
+func plugStripCodexTomlSection(raw: str) -> str {
+    return plugStripCodexMcpSection(raw, "upped")
+}
+
+func plugRemoveCodexMcp(tomlPath: str, serverName: str) -> bool {
+    if !file.exists(tomlPath) { return false }
+    existing = file.readAll(tomlPath)
+    if !existing.contains("[mcp_servers." + serverName + "]") { return false }
+    cleaned = plugStripCodexMcpSection(existing, serverName)
+    if cleaned == "" {
+        file.writeAll(tomlPath, "")
+    } else {
+        file.writeAll(tomlPath, cleaned + "\n")
+    }
+    return true
 }
 
 func plugCodexToml(tomlPath: str, binCmd: str) {
@@ -104,16 +130,7 @@ func plugCodexToml(tomlPath: str, binCmd: str) {
 }
 
 func unplugCodexToml(tomlPath: str) -> bool {
-    if !file.exists(tomlPath) { return false }
-    existing = file.readAll(tomlPath)
-    if !existing.contains("[mcp_servers.upped]") { return false }
-    cleaned = plugStripCodexTomlSection(existing)
-    if cleaned == "" {
-        file.writeAll(tomlPath, "")
-    } else {
-        file.writeAll(tomlPath, cleaned + "\n")
-    }
-    return true
+    return plugRemoveCodexMcp(tomlPath, "upped")
 }
 
 func plugOneAgent(spec: AgentSpec, binCmd: str, skillText: str, rep: PlugReport) {
@@ -165,8 +182,51 @@ func plugOneAgent(spec: AgentSpec, binCmd: str, skillText: str, rep: PlugReport)
     rep.agentsPlugged.push(spec.id)
 }
 
+func plugDetachOne(sp: AgentSpec) -> bool {
+    touched = false
+    sfile = path.join(path.join(sp.skillsDir, "upped"), "SKILL.md")
+    if file.exists(sfile) {
+        file.remove(sfile)
+        touched = true
+    }
+    if sp.id == "codex" {
+        if unplugCodexToml(path.join(sp.rootDir, "config.toml")) {
+            touched = true
+        }
+    }
+    if file.exists(sp.mcpFile) {
+        root = json.parse(file.readAll(sp.mcpFile))
+        if root.isValid() && root.has(sp.mcpKey) && root.get(sp.mcpKey).kind() == "object" {
+            servers = root.get(sp.mcpKey)
+            if servers.has("upped") {
+                next = json.object()
+                ks = servers.keys()
+                for k in range(len(ks)) {
+                    if ks[k] != "upped" {
+                        next.set(ks[k], servers.get(ks[k]))
+                    }
+                }
+                root.set(sp.mcpKey, next)
+                file.writeAll(sp.mcpFile, root.stringify() + "\n")
+                touched = true
+            }
+        }
+    }
+    return touched
+}
+
 func plugAttach(targetAgent: str) -> PlugReport {
     rep = PlugReport()
+    doc = storeLoadManifest()
+    plugins = doc.get("plugins")
+    if plugins.has("upped") && !hostEntryActive(plugins.get("upped")) {
+        allowed = hostEntryHosts(plugins.get("upped"))
+        rep.skippedHost = true
+        rep.skipReason = "plugin 'upped' is restricted to host(s) [" + allowed.join(", ") + "] (current: " + hostCurrent() + ")"
+        plugDetach(targetAgent)
+        return rep
+    }
+
     binCmd = plugResolveBinary()
     skillText = plugEmbeddedSkill()
     specs = scannerAllAgents()
@@ -198,37 +258,7 @@ func plugDetach(targetAgent: str) -> List<str> {
         sp = specs[i]
         if explicitTarget && sp.id != flt { continue }
         if !explicitTarget && !scannerAgentPresent(sp) { continue }
-
-        touched = false
-        sfile = path.join(path.join(sp.skillsDir, "upped"), "SKILL.md")
-        if file.exists(sfile) {
-            file.remove(sfile)
-            touched = true
-        }
-        if sp.id == "codex" {
-            if unplugCodexToml(path.join(sp.rootDir, "config.toml")) {
-                touched = true
-            }
-        }
-        if file.exists(sp.mcpFile) {
-            root = json.parse(file.readAll(sp.mcpFile))
-            if root.isValid() && root.has(sp.mcpKey) && root.get(sp.mcpKey).kind() == "object" {
-                servers = root.get(sp.mcpKey)
-                if servers.has("upped") {
-                    next = json.object()
-                    ks = servers.keys()
-                    for k in range(len(ks)) {
-                        if ks[k] != "upped" {
-                            next.set(ks[k], servers.get(ks[k]))
-                        }
-                    }
-                    root.set(sp.mcpKey, next)
-                    file.writeAll(sp.mcpFile, root.stringify() + "\n")
-                    touched = true
-                }
-            }
-        }
-        if touched { removed.push(sp.id) }
+        if plugDetachOne(sp) { removed.push(sp.id) }
     }
     return removed
 }

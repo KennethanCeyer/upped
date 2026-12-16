@@ -5,7 +5,8 @@ import io
 import json
 import os
 import term
-import storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames from store
+import storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames, storeSetHosts from store
+import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches from host
 import scannerScanAll, scannerDetectAgents from scanner
 import applyToAgents from apply
 import syncPush, syncCheckPrivateTier from sync
@@ -58,7 +59,14 @@ func mcpBuildToolsList() -> Json {
     pApply = json.object()
     pApply.set("agent", mcpProp("string", "Target agent id or all"))
     pApply.set("dryRun", mcpProp("boolean", "Preview changes without writing files"))
-    tools.push(mcpMakeTool("upped_apply", "Apply tracked skills, MCP servers, and memory to local agents", pApply, List<str>()))
+    tools.push(mcpMakeTool("upped_apply", "Apply tracked skills, MCP servers, and memory to local agents (respecting host-scoped rules)", pApply, List<str>()))
+
+    pHost = json.object()
+    pHost.set("action", mcpProp("string", "Action: list (default), set, clear, or check"))
+    pHost.set("kind", mcpProp("string", "Asset kind for set/clear: skill, mcp, plugin, or pack"))
+    pHost.set("name", mcpProp("string", "Asset name for set/clear"))
+    pHost.set("hosts", mcpProp("string", "Comma-separated host patterns (supports short hostname, FQDN, * wildcard, and !exclude prefix)"))
+    tools.push(mcpMakeTool("upped_host", "Manage host-scoped activation rules for skills, MCP servers, plugins, and packs so synced items only run on matching hosts", pHost, List<str>()))
 
     pSync = json.object()
     pSync.set("repo", mcpProp("string", "Optional GitHub repository name (default: upped-kit)"))
@@ -175,8 +183,84 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         rep = applyToAgents(ag, dry)
         mode = "Applied"
         if dry { mode = "Dry-run" }
-        out = mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)."
+        skipped = rep.skillsSkipped + rep.mcpsSkipped + rep.pluginsSkipped
+        skipSuffix = ""
+        if skipped > 0 { skipSuffix = " (" + str(skipped) + " skipped by host rules)" }
+        out = mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipSuffix + "."
         return mcpToolTextResult(out, false)
+    }
+    if name == "upped_host" {
+        act = "list"
+        if args.has("action") && args.get("action").asStr().trim() != "" {
+            act = args.get("action").asStr().trim().toLower()
+        }
+        cur = hostCurrent()
+        if act == "set" {
+            kind = ""
+            nm = ""
+            rawH = ""
+            if args.has("kind") { kind = args.get("kind").asStr() }
+            if args.has("name") { nm = args.get("name").asStr() }
+            if args.has("hosts") { rawH = args.get("hosts").asStr() }
+            pats = hostParseList(rawH)
+            if kind == "" || nm == "" || len(pats) == 0 {
+                return mcpToolTextResult("kind, name, and hosts are required for action=set", true)
+            }
+            if !storeSetHosts(kind, nm, pats) {
+                return mcpToolTextResult("failed to set host rule for " + kind + " '" + nm + "'", true)
+            }
+            return mcpToolTextResult("Scoped " + kind + " '" + nm + "' to host(s): " + pats.join(", "), false)
+        }
+        if act == "clear" {
+            kind = ""
+            nm = ""
+            if args.has("kind") { kind = args.get("kind").asStr() }
+            if args.has("name") { nm = args.get("name").asStr() }
+            if kind == "" || nm == "" {
+                return mcpToolTextResult("kind and name are required for action=clear", true)
+            }
+            if !storeSetHosts(kind, nm, List<str>()) {
+                return mcpToolTextResult("failed to clear host rule for " + kind + " '" + nm + "'", true)
+            }
+            return mcpToolTextResult("Cleared host restriction for " + kind + " '" + nm + "'", false)
+        }
+        if act == "check" {
+            rawH = ""
+            if args.has("hosts") { rawH = args.get("hosts").asStr() }
+            pats = hostParseList(rawH)
+            if len(pats) == 0 {
+                return mcpToolTextResult("hosts pattern is required for action=check", true)
+            }
+            ok = hostMatches(pats, cur)
+            verdict = "NO_MATCH"
+            if ok { verdict = "MATCH" }
+            return mcpToolTextResult(verdict + ": current host '" + cur + "' against [" + pats.join(", ") + "]", false)
+        }
+        doc = storeLoadManifest()
+        sb = StrBuf()
+        sb.append("current host: " + hostShort(cur) + " (" + cur + ")\n")
+        sections = ["skills", "mcp", "plugins", "packs"]
+        labels = ["skill", "mcp", "plugin", "pack"]
+        count = 0
+        for si in range(len(sections)) {
+            obj = doc.get(sections[si])
+            ks = obj.keys()
+            ks.sort()
+            for ki in range(len(ks)) {
+                kn = ks[ki]
+                ent = obj.get(kn)
+                hs = hostEntryHosts(ent)
+                if len(hs) == 0 { continue }
+                st = "active"
+                if !hostEntryActive(ent) { st = "inactive" }
+                sb.append("  " + labels[si] + ":" + kn + " [" + st + "] -> " + hs.join(", ") + "\n")
+                count += 1
+            }
+        }
+        if count == 0 {
+            sb.append("  no host-specific rules configured\n")
+        }
+        return mcpToolTextResult(sb.str().trim(), false)
     }
     if name == "upped_audit" {
         forPub = true

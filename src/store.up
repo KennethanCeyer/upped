@@ -7,6 +7,7 @@ import crypto
 import time
 import uppedRoot, uppedManifestPath, uppedSkillsDir, uppedMcpDir, uppedMemoryFile, uppedPacksDir, uppedEnsureDirs, sanitizeName from paths
 import parameterizeEnv from secrets
+import hostEntryHosts, hostExtractFrontmatterHosts, hostListToJson, hostUpdateSkillFrontmatter from host
 
 func storeDefaultManifest() -> Json {
     doc = json.object()
@@ -16,6 +17,7 @@ func storeDefaultManifest() -> Json {
     doc.setStr("visibility", "private")
     doc.set("skills", json.object())
     doc.set("mcp", json.object())
+    doc.set("plugins", json.object())
     doc.set("packs", json.object())
     doc.set("agents", json.array())
     return doc
@@ -53,6 +55,9 @@ func storeLoadManifest() -> Json {
     }
     if !doc.has("mcp") || doc.get("mcp").kind() != "object" {
         doc.set("mcp", json.object())
+    }
+    if !doc.has("plugins") || doc.get("plugins").kind() != "object" {
+        doc.set("plugins", json.object())
     }
     if !doc.has("packs") || doc.get("packs").kind() != "object" {
         doc.set("packs", json.object())
@@ -113,6 +118,13 @@ func storeSaveSkill(rawName: str, source: str, content: str) -> bool {
     entry.setStr("path", "skills/" + name + "/SKILL.md")
     entry.setStr("hash", crypto.sha256(content))
     entry.setInt("bytes", len(content))
+    hosts = hostExtractFrontmatterHosts(content)
+    if len(hosts) == 0 && skills.has(name) {
+        hosts = hostEntryHosts(skills.get(name))
+    }
+    if len(hosts) > 0 {
+        entry.set("hosts", hostListToJson(hosts))
+    }
     skills.set(name, entry)
     doc.set("skills", skills)
     return storeSaveManifest(doc)
@@ -133,7 +145,8 @@ func storeJsonField(entry: Json, key: str) -> str {
 # Stable fingerprint of an MCP entry, excluding volatile fields (updatedAt) and headers
 func storeMcpCoreSignature(entry: Json) -> str {
     return storeJsonField(entry, "source") + "|" + storeJsonField(entry, "command") + "|" +
-        storeJsonField(entry, "args") + "|" + storeJsonField(entry, "env") + "|" + storeJsonField(entry, "lazy")
+        storeJsonField(entry, "args") + "|" + storeJsonField(entry, "env") + "|" +
+        storeJsonField(entry, "lazy") + "|" + storeJsonField(entry, "hosts")
 }
 
 # Full fingerprint of an MCP entry including headers, used for learn change detection
@@ -167,12 +180,16 @@ func storeSaveMcp(rawName: str, source: str, cmd: str, args: List<str>, envKeys:
     entry.set("env", envJ)
     entry.setBool("lazy", lazy)
 
-    # Keep the prior timestamp when nothing changed so re-scans stay idempotent in git
+    # Preserve existing host scoping rule and prior timestamp when nothing changed
     doc = storeLoadManifest()
     mcps = doc.get("mcp")
     stamp = time.nowSec()
     if mcps.has(name) {
         prev = mcps.get(name)
+        prevHosts = hostEntryHosts(prev)
+        if len(prevHosts) > 0 {
+            entry.set("hosts", hostListToJson(prevHosts))
+        }
         if prev.has("updatedAt") && storeMcpCoreSignature(prev) == storeMcpCoreSignature(entry) {
             stamp = prev.get("updatedAt").asInt()
         }
@@ -336,4 +353,150 @@ func storePackNames() -> List<str> {
 
 func storePackDir(packId: str) -> str {
     return path.join(uppedPacksDir(), sanitizeName(packId))
+}
+
+func storePluginNames() -> List<str> {
+    doc = storeLoadManifest()
+    ks = doc.get("plugins").keys()
+    ks.sort()
+    return ks
+}
+
+func storeStripHostsField(entry: Json) -> Json {
+    next = json.object()
+    ks = entry.keys()
+    for i in range(len(ks)) {
+        if ks[i] != "hosts" {
+            next.set(ks[i], entry.get(ks[i]))
+        }
+    }
+    return next
+}
+
+func storeSavePlugin(rawName: str, source: str, skillNames: List<str>, mcpNames: List<str>, hosts: List<str>) -> bool {
+    storeInit()
+    name = sanitizeName(rawName)
+    doc = storeLoadManifest()
+    plugins = doc.get("plugins")
+    entry = json.object()
+    if plugins.has(name) && plugins.get(name).kind() == "object" {
+        entry = plugins.get(name)
+    }
+    entry.setStr("name", name)
+    if source != "" { entry.setStr("source", source) }
+    if len(skillNames) > 0 {
+        sj = json.array()
+        for i in range(len(skillNames)) { sj.pushStr(sanitizeName(skillNames[i])) }
+        entry.set("skills", sj)
+    }
+    if len(mcpNames) > 0 {
+        mj = json.array()
+        for i in range(len(mcpNames)) { mj.pushStr(sanitizeName(mcpNames[i])) }
+        entry.set("mcp", mj)
+    }
+    if len(hosts) > 0 {
+        entry.set("hosts", hostListToJson(hosts))
+    } else {
+        entry = storeStripHostsField(entry)
+    }
+    plugins.set(name, entry)
+    doc.set("plugins", plugins)
+    return storeSaveManifest(doc)
+}
+
+# Sets (or clears when `hosts` is empty) host-scoping rules for a skill, mcp, plugin, or pack.
+func storeSetHosts(kind: str, rawName: str, hosts: List<str>) -> bool {
+    storeInit()
+    k = kind.trim().toLower()
+    doc = storeLoadManifest()
+
+    if k == "skill" || k == "skills" {
+        name = sanitizeName(rawName)
+        skills = doc.get("skills")
+        if !skills.has(name) { return false }
+        entry = skills.get(name)
+        content = storeReadSkill(name)
+        if content != "" {
+            updated = hostUpdateSkillFrontmatter(content, hosts)
+            sp = path.join(path.join(uppedSkillsDir(), name), "SKILL.md")
+            file.writeAll(sp, updated)
+            entry.setStr("hash", crypto.sha256(updated))
+            entry.setInt("bytes", len(updated))
+        }
+        if len(hosts) > 0 {
+            entry.set("hosts", hostListToJson(hosts))
+        } else {
+            entry = storeStripHostsField(entry)
+        }
+        skills.set(name, entry)
+        doc.set("skills", skills)
+        return storeSaveManifest(doc)
+    }
+
+    if k == "mcp" || k == "mcps" {
+        name = sanitizeName(rawName)
+        mcps = doc.get("mcp")
+        if !mcps.has(name) { return false }
+        entry = mcps.get(name)
+        if len(hosts) > 0 {
+            entry.set("hosts", hostListToJson(hosts))
+        } else {
+            entry = storeStripHostsField(entry)
+        }
+        mcps.set(name, entry)
+        doc.set("mcp", mcps)
+        mp = path.join(uppedMcpDir(), name + ".json")
+        file.writeAll(mp, entry.stringify() + "\n")
+        return storeSaveManifest(doc)
+    }
+
+    if k == "plugin" || k == "plugins" {
+        name = sanitizeName(rawName)
+        plugins = doc.get("plugins")
+        entry = json.object()
+        if plugins.has(name) && plugins.get(name).kind() == "object" {
+            entry = plugins.get(name)
+        } else {
+            entry.setStr("name", name)
+            entry.setStr("source", "local")
+        }
+        if len(hosts) > 0 {
+            entry.set("hosts", hostListToJson(hosts))
+        } else {
+            entry = storeStripHostsField(entry)
+        }
+        plugins.set(name, entry)
+        doc.set("plugins", plugins)
+        return storeSaveManifest(doc)
+    }
+
+    if k == "pack" || k == "packs" {
+        packs = doc.get("packs")
+        packKey = rawName.trim()
+        if !packs.has(packKey) { return false }
+        p = packs.get(packKey)
+        if len(hosts) > 0 {
+            p.set("hosts", hostListToJson(hosts))
+        } else {
+            p = storeStripHostsField(p)
+        }
+        packs.set(packKey, p)
+        doc.set("packs", packs)
+        storeSaveManifest(doc)
+        if p.has("skills") && p.get("skills").kind() == "array" {
+            ps = p.get("skills")
+            for i in range(ps.len()) {
+                storeSetHosts("skill", ps.at(i).asStr(), hosts)
+            }
+        }
+        if p.has("mcp") && p.get("mcp").kind() == "array" {
+            pm = p.get("mcp")
+            for i in range(pm.len()) {
+                storeSetHosts("mcp", pm.at(i).asStr(), hosts)
+            }
+        }
+        return true
+    }
+
+    return false
 }

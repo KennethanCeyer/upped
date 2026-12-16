@@ -21,12 +21,13 @@ upped plug
 
 Existing MCP servers and unrelated keys inside each config file are preserved. To attach to one specific agent, pass its id, such as `upped plug claude`.
 
-Once attached, agents can call twenty-five local MCP tools over stdio without installing any separate communication tool:
+Once attached, agents can call twenty-six local MCP tools over stdio without installing any separate communication tool:
 
 - `upped_scan`: Scan local agents and generalize skills and MCP servers (redacting raw `env` and `headers` secrets)
 - `upped_learn`: Call once after the user teaches a new rule or skill; runs one lookup, reports added or updated items, and auto-syncs only to a private kit repository (`dryRun`, `noSync`, and `autoSync` toggle)
 - `upped_list`: List tracked skills, MCP servers, installed packs, and memory stats
-- `upped_apply`: Propagate tracked items to local agents with optional dry-run preview
+- `upped_apply`: Propagate tracked items to local agents with optional dry-run preview (automatically skipping and pruning items restricted to other hosts)
+- `upped_host`: List, set, clear, or check host-scoped activation rules across skills, MCP servers, plugins, and packs (`action`: `list|set|clear|check`)
 - `upped_audit`: Run Stage 1 rule-based secret/privacy inspection (with optional safe autofix) and emit the Stage 2 LLM review inventory before public publishing
 - `upped_sync`: Sync `~/.upped` to GitHub with private-tier safety checks and mandatory 2-stage public audit + LLM review gate (`acceptPublic=true` and `llmReviewed=true`)
 - `upped_get`: Pull and install a public community extension pack

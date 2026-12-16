@@ -72,8 +72,9 @@ Attach `upped` to AI agents and keep prompt memory, token spend, and configurati
 
 | Command | Description |
 | --- | --- |
-| `upped plug [agent]` | Attach the `upped` skill and local MCP server in one line |
+| `upped plug [agent] [--hosts h1,h2]` | Attach the `upped` skill and local MCP server in one line (optionally host-scoped) |
 | `upped unplug [agent]` | Detach `upped` from local agents |
+| `upped host [ls\|set\|clear\|check]` | Manage host-scoped activation rules for skills, MCP servers, plugins, and packs |
 | `upped mem add <text> [--tag tag]` | Save a personal prompt memory entry (auto-syncs to a private remote when learn auto-sync is on) |
 | `upped mem ls` | List stored memory entries |
 | `upped mem find <query>` | Search memory entries by text or tag |
@@ -89,6 +90,7 @@ Attach `upped` to AI agents and keep prompt memory, token spend, and configurati
 ## Environment Variables
 
 - `UPPED_HOME`: Override the default `~/.upped` store directory.
+- `UPPED_HOST`: Override the detected local hostname used when evaluating host-scoped rules (`hosts` in skills, MCPs, plugins, and packs).
 - `UPPED_AGENT_BIN_<AGENT>`: Override an agent executable path (for example `UPPED_AGENT_BIN_CLAUDE`).
 - `UPPED_NONINTERACTIVE=1`: Disable interactive confirmation prompts in scripts or CI.
 

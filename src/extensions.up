@@ -6,7 +6,8 @@ import path
 import json
 import process
 import uppedRoot, shellQuote, sanitizeName, isAbsPath, nullRedir, execBin, removeDirTree, copyDirTree from paths
-import storeInit, storeSaveSkill, storeSaveMcp, storeRecordPack, storeRemovePack, storePackDir from store
+import storeInit, storeSaveSkill, storeSaveMcp, storeSetHosts, storeRecordPack, storeRemovePack, storePackDir from store
+import hostEntryHosts from host
 import applyToAgents from apply
 import syncGitBin from sync
 
@@ -123,6 +124,10 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
             lazy = false
             if doc.has("lazy") { lazy = doc.get("lazy").asBool() }
             storeSaveMcp(nm, "pack:" + packId, cmd, args, eks, evs, lazy)
+            mHosts = hostEntryHosts(doc)
+            if len(mHosts) > 0 {
+                storeSetHosts("mcp", nm, mHosts)
+            }
             res.mcpsAdded.push(sanitizeName(nm))
         }
     }
@@ -163,6 +168,10 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
                     }
                 }
                 storeSaveMcp(mn, "pack:" + packId, cmd, args, eks, evs, false)
+                mHosts2 = hostEntryHosts(srv)
+                if len(mHosts2) > 0 {
+                    storeSetHosts("mcp", mn, mHosts2)
+                }
                 res.mcpsAdded.push(sanitizeName(mn))
             }
         }
@@ -207,6 +216,15 @@ func extGet(spec: str, doApply: bool) -> ExtResult {
         return ExtResult(false, "no upped skills or MCP entries found in " + spec)
     }
     storeRecordPack(packId, cloneUrl, res.skillsAdded, res.mcpsAdded)
+    mf = path.join(dstDir, "upped.json")
+    if !file.exists(mf) { mf = path.join(dstDir, "plugins/claude-plugin.json") }
+    if file.exists(mf) {
+        pdoc = json.parse(file.readAll(mf))
+        pHosts = hostEntryHosts(pdoc)
+        if len(pHosts) > 0 {
+            storeSetHosts("pack", packId, pHosts)
+        }
+    }
     if doApply {
         applyToAgents("all", false)
     }

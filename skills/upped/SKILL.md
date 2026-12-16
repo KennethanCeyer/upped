@@ -17,7 +17,8 @@ Use the local `upped` MCP tools (or run the `upped` CLI directly) to manage skil
    - Private repositories are used by default when the GitHub account supports private repos.
    - Any public sync or publish MUST complete the mandatory 2-Stage Public Publish Safety Protocol below.
 6. Reinstall or propagate configuration to local agents with `upped_apply` (CLI: `upped apply`).
-7. Pull public community `upped` extensions with `upped_get` (CLI: `upped get <owner/repo>`).
+7. Scope machine-specific skills, MCP servers, plugins, or packs to specific hosts with `upped_host` (CLI: `upped host [ls|set|clear|check]`). Non-matching hosts skip and automatically prune restricted assets during `upped apply` / `upped pull`, preventing them from executing on other machines even when synced.
+8. Pull public community `upped` extensions with `upped_get` (CLI: `upped get <owner/repo>`).
 8. Manage personal prompt memory with `upped_memory_save` and `upped_memory_search` (CLI: `upped mem add`, `upped mem find`).
 9. Inspect token usage and optimize setups with `upped_usage`, `upped_doctor`, and `upped_tune`.
 10. Route prompts across agents by user priority and remaining token quota with `upped_route` and `upped_run` (CLI: `upped route`, `upped run "<prompt>" --auto|--sandbox|--yolo`).

@@ -3,14 +3,19 @@
 import file
 import path
 import json
-import uppedMemoryFile from paths
+import uppedMemoryFile, removeDirTree from paths
 import storeLoadManifest, storeReadSkill from store
 import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
+import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
+import plugDetachOne, plugRemoveCodexMcp from plug
 
 class ApplyReport {
     agentsUpdated: List<str>
     skillsWritten: int
+    skillsSkipped: int
     mcpsWritten: int
+    mcpsSkipped: int
+    pluginsSkipped: int
     memoryInjected: int
     dryRun: bool
     actions: List<str>
@@ -18,7 +23,10 @@ class ApplyReport {
     func init(dryRun: bool) {
         this.agentsUpdated = List<str>()
         this.skillsWritten = 0
+        this.skillsSkipped = 0
         this.mcpsWritten = 0
+        this.mcpsSkipped = 0
+        this.pluginsSkipped = 0
         this.memoryInjected = 0
         this.dryRun = dryRun
         this.actions = List<str>()
@@ -70,26 +78,69 @@ func mergeManagedBlock(existing: str, block: str) -> str {
     return existing.trimEnd() + "\n\n" + block + "\n"
 }
 
-func applyMcpToFile(mcpFile: str, mcpKey: str, mcpsDoc: Json, dryRun: bool, rep: ApplyReport) {
+func applyListHas(items: List<str>, needle: str) -> bool {
+    for i in range(len(items)) {
+        if items[i] == needle { return true }
+    }
+    return false
+}
+
+func applyCollectInactivePluginAssets(plugins: Json, blockedSkills: List<str>, blockedMcps: List<str>, rep: ApplyReport) {
+    if !plugins.isValid() || plugins.kind() != "object" { return }
+    pks = plugins.keys()
+    pks.sort()
+    for i in range(len(pks)) {
+        pn = pks[i]
+        ent = plugins.get(pn)
+        if hostEntryActive(ent) { continue }
+        rep.pluginsSkipped += 1
+        rep.actions.push("skip plugin " + pn + " (host-scoped)")
+        if ent.has("skills") && ent.get("skills").kind() == "array" {
+            sk = ent.get("skills")
+            for k in range(sk.len()) {
+                blockedSkills.push(sk.at(k).asStr())
+            }
+        }
+        if ent.has("mcp") && ent.get("mcp").kind() == "array" {
+            mc = ent.get("mcp")
+            for k in range(mc.len()) {
+                blockedMcps.push(mc.at(k).asStr())
+            }
+        }
+    }
+}
+
+func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryRun: bool, rep: ApplyReport) {
     ks = mcpsDoc.keys()
     ks.sort()
     if len(ks) == 0 { return }
 
     root = json.object()
-    if file.exists(mcpFile) {
-        parsed = json.parse(file.readAll(mcpFile))
+    if file.exists(spec.mcpFile) {
+        parsed = json.parse(file.readAll(spec.mcpFile))
         if parsed.isValid() && parsed.kind() == "object" {
             root = parsed
         }
     }
     servers = json.object()
-    if root.has(mcpKey) && root.get(mcpKey).kind() == "object" {
-        servers = root.get(mcpKey)
+    if root.has(spec.mcpKey) && root.get(spec.mcpKey).kind() == "object" {
+        servers = root.get(spec.mcpKey)
     }
 
+    excluded = List<str>()
+    wroteAny = false
     for i in range(len(ks)) {
         name = ks[i]
         src = mcpsDoc.get(name)
+        if !hostEntryActive(src) || applyListHas(blockedMcps, name) {
+            rep.mcpsSkipped += 1
+            rep.actions.push("skip mcp " + name + " (host-scoped)")
+            excluded.push(name)
+            if !dryRun && spec.id == "codex" {
+                plugRemoveCodexMcp(path.join(spec.rootDir, "config.toml"), name)
+            }
+            continue
+        }
         entry = json.object()
         cmd = src.get("command").asStr()
         if cmd.startsWith("http://") || cmd.startsWith("https://") {
@@ -110,17 +161,41 @@ func applyMcpToFile(mcpFile: str, mcpKey: str, mcpsDoc: Json, dryRun: bool, rep:
         }
         servers.set(name, entry)
         rep.mcpsWritten += 1
-        rep.actions.push("mcp " + name + " -> " + mcpFile)
+        rep.actions.push("mcp " + name + " -> " + spec.mcpFile)
+        wroteAny = true
     }
 
-    if !dryRun {
-        file.mkdirAll(path.dir(mcpFile))
-        root.set(mcpKey, servers)
-        file.writeAll(mcpFile, root.stringify() + "\n")
+    prunedAny = false
+    if len(excluded) > 0 {
+        cleaned = json.object()
+        sk = servers.keys()
+        for i in range(len(sk)) {
+            if applyListHas(excluded, sk[i]) {
+                prunedAny = true
+            } else {
+                cleaned.set(sk[i], servers.get(sk[i]))
+            }
+        }
+        servers = cleaned
+    }
+
+    if !dryRun && (wroteAny || prunedAny) {
+        file.mkdirAll(path.dir(spec.mcpFile))
+        root.set(spec.mcpKey, servers)
+        file.writeAll(spec.mcpFile, root.stringify() + "\n")
     }
 }
 
 func applyToAgent(spec: AgentSpec, doc: Json, memBlock: str, dryRun: bool, rep: ApplyReport) {
+    plugins = doc.get("plugins")
+    blockedSkills = List<str>()
+    blockedMcps = List<str>()
+    applyCollectInactivePluginAssets(plugins, blockedSkills, blockedMcps, rep)
+    if !dryRun && plugins.has("upped") && !hostEntryActive(plugins.get("upped")) {
+        plugDetachOne(spec)
+    }
+
+    curHost = hostCurrent()
     skills = doc.get("skills")
     sks = skills.keys()
     sks.sort()
@@ -130,6 +205,16 @@ func applyToAgent(spec: AgentSpec, doc: Json, memBlock: str, dryRun: bool, rep: 
         if content == "" { continue }
         dstDir = path.join(spec.skillsDir, sname)
         dstFile = path.join(dstDir, "SKILL.md")
+        fmHosts = hostExtractFrontmatterHosts(content)
+        active = hostEntryActive(skills.get(sname)) && hostMatches(fmHosts, curHost) && !applyListHas(blockedSkills, sname)
+        if !active {
+            rep.skillsSkipped += 1
+            rep.actions.push("skip skill " + sname + " (host-scoped)")
+            if !dryRun && file.exists(dstFile) {
+                removeDirTree(dstDir)
+            }
+            continue
+        }
         rep.skillsWritten += 1
         rep.actions.push("skill " + sname + " -> " + dstFile)
         if !dryRun {
@@ -139,7 +224,7 @@ func applyToAgent(spec: AgentSpec, doc: Json, memBlock: str, dryRun: bool, rep: 
     }
 
     mcps = doc.get("mcp")
-    applyMcpToFile(spec.mcpFile, spec.mcpKey, mcps, dryRun, rep)
+    applyMcpToFile(spec, mcps, blockedMcps, dryRun, rep)
 
     if memBlock != "" {
         existing = ""

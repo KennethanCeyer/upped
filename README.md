@@ -154,6 +154,29 @@ upped rollback v1.0.0
 
 Keeping tagged snapshots lets you test new skills or MCP servers without risking your daily setup.
 
+### Host-Scoped Rules (Skills, MCP, Plugins, and Packs)
+
+When you sync one kit across multiple machines (for example a laptop, a Windows/WSL workstation, and a dedicated cloud agent VM), some skills, MCP servers, or plugins only make sense on a specific host. Declare `hosts` rules so restricted items stay synced in `~/.upped` without ever installing or running on non-matching machines:
+
+```bash
+# Inspect current hostname and active/inactive host rules
+upped host
+
+# Restrict a skill, MCP server, plugin, or pack to specific host(s)
+upped host set skill milo-self-improve antigravity-agent-daemon
+upped host set mcp milo workstation-mac
+upped host set plugin upped antigravity-agent-daemon
+
+# Supports short hostnames, FQDNs, * wildcards, and ! exclusions
+upped host set mcp desktop-chrome "!antigravity-agent-daemon"
+upped host check "milo-*"
+
+# Remove host restriction (make active on every host again)
+upped host clear skill milo-self-improve
+```
+
+You can also declare `hosts: [antigravity-agent-daemon]` (or YAML list syntax) directly inside a `SKILL.md` frontmatter block, or `"hosts": [...]` inside `mcp/*.json` and `upped.json`. During `upped apply` and `upped pull`, any skill, MCP server, or plugin whose `hosts` rule does not match the current machine is skipped and automatically pruned from local agent configs if previously installed. Set `UPPED_HOST` to override the detected hostname when needed.
+
 ### Learn Auto-Sync
 
 When you teach an agent something new, such as a `/learn` rule, a new or edited `SKILL.md`, or a new memory entry, `upped learn` picks it up with one lookup and syncs it automatically.
