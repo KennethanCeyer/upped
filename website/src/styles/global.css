@@ -114,7 +114,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.2s ease, color 0.2s ease;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 ::selection {
@@ -1487,7 +1487,7 @@ html[data-theme="dark"] .theme-asset-dark {
   .hero-grid,
   .sim-grid,
   .preview-panel {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1509,10 +1509,10 @@ html[data-theme="dark"] .theme-asset-dark {
   }
   .feature-grid,
   .toggle-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .docs-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding-left: var(--space-4);
     padding-right: var(--space-4);
   }
@@ -3207,4 +3207,18 @@ html[data-theme="dark"] .theme-asset-dark {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+}
+
+/* wrapup-v0.2.2 mobile responsiveness hardening */
+.hero-grid > *,
+.bento-grid > *,
+.install-cmd {
+  min-width: 0;
+}
+.ref-table-wrap,
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
