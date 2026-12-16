@@ -1,0 +1,670 @@
+# Deep cross-OS coverage tests for comm, mcp, commands, shell, secrets, audit, scanner, learn, sync, and router
+
+import os
+import file
+import path
+import json
+import time
+import term
+import atomic
+import process
+import shellQuote, isWindows, removeDirTree, uppedHistoryFile, uppedMcpDir, uppedRouterFile, uppedRoot from paths
+import storeInit, storeLoadManifest, storeSaveManifest, storeSetRepo from store
+import looksLikeSecretValue, parameterizeEnv, containsRawIpEndpoint, containsLocalUserPath, containsCredentialFileRef, lineHasUnredactedBearer, normalizeHomePathsInLine, scanTextDetailed, redactSecretsInText from secrets
+import auditRun, auditTruncate from audit
+import scannerScanAll, scannerParseTomlStringArray from scanner
+import LearnReport, learnGateMessage, learnSummary, learnSyncNow, learnSyncNote, learnSetAutoSync from learn
+import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback from sync
+import routeUpsertRule from router
+import cmdDispatch from commands
+import shellRun from shell
+import mcpHandleRequestWithState, mcpDispatchTool, mcpStdinReady, mcpPumpWhileWaitingStdin, mcpServeStdio from mcp
+import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commFlushHostInbox, commFlushClientInbox, commDispatchMcpTool from comm
+import codeEncode from upcom.core.code
+import WireEnvelope, protoMakeMsg from upcom.core.protocol
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeLoadSession from upcom.session.store
+
+func deepSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_deep_" + tag + "_" + str(os.pid()))
+    removeDirTree(root)
+    file.mkdirAll(path.join(root, "home"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPCOM_HOME", path.join(root, "upcom"))
+    os.setEnv("UPCOM_IPC_DIR", "")
+    os.setEnv("UPPED_GH_BIN", "")
+    os.setEnv("UPPED_GIT_BIN", "")
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
+    os.setEnv("UPPED_NONINTERACTIVE", "1")
+    term.setColor(false)
+    return root
+}
+
+func deepMockScriptPath(iso: str, name: str) -> str {
+    if isWindows() { return path.join(iso, name + ".cmd") }
+    return path.join(iso, name + ".sh")
+}
+
+func deepWriteMockScript(scriptPath: str, pyBody: str) {
+    if isWindows() {
+        pyPath = scriptPath + ".py"
+        file.writeAll(pyPath, pyBody)
+        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+    } else {
+        pyPath = scriptPath + ".py"
+        file.writeAll(pyPath, pyBody)
+        file.writeAll(scriptPath, "#!/usr/bin/env bash\npython3 " + shellQuote(pyPath) + " \"$@\"\n")
+        process.exec("chmod +x " + shellQuote(scriptPath))
+    }
+}
+
+func bgCommMcpHost(stopAtom: int, readyAtom: int, baseDir: str, sampleFile: str) -> int {
+    os.setEnv("UPCOM_HOME", path.join(baseDir, "upcom"))
+    st = CommSessionState()
+    hostCall = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_host\",\"arguments\":{\"name\":\"host-mcp\",\"bind\":\"127.0.0.1\",\"ip\":\"127.0.0.1\",\"port\":0,\"passphrase\":\"pw1\",\"web\":true}}}"
+    hResp = json.parse(mcpHandleRequestWithState(st, hostCall))
+    hInfo = json.parse(hResp.get("result").get("content").at(0).get("text").asStr())
+    file.writeAll(path.join(baseDir, "mcp_code.txt"), hInfo.get("code").asStr())
+
+    # Host publishes presence status and checks conflicts
+    stArgs = json.object()
+    stArgs.setStr("state", "working")
+    stArgs.setStr("worktree", "/repo/a")
+    stArgs.setStr("branch", "main")
+    stArgs.setStr("task", "test-comm")
+    stArgs.setStr("plan", "1. verify")
+    stArgs.setStr("files", "src/comm.up")
+    stArgs.setStr("checkPath", "src/comm.up")
+    commDispatchMcpTool(st, "upped_comm_status", stArgs)
+    atomic.store(readyAtom, 1)
+
+    # Wait reactively for incoming message from client-mcp
+    wArgs = json.object()
+    wArgs.setInt("timeoutMs", 4000)
+    wRes = commDispatchMcpTool(st, "upped_comm_wait", wArgs)
+    file.writeAll(path.join(baseDir, "host_wait.txt"), wRes.get("content").at(0).get("text").asStr())
+
+    # Reply, send file, push clipboard
+    rArgs = json.object()
+    rArgs.setStr("to", "client-mcp")
+    rArgs.setStr("message", "ack-from-host")
+    commDispatchMcpTool(st, "upped_comm_send", rArgs)
+
+    fArgs = json.object()
+    fArgs.setStr("to", "client-mcp")
+    fArgs.setStr("path", sampleFile)
+    commDispatchMcpTool(st, "upped_comm_send_file", fArgs)
+
+    cArgs = json.object()
+    cArgs.setStr("to", "client-mcp")
+    cArgs.setStr("text", "host-clip-payload")
+    commDispatchMcpTool(st, "upped_comm_clipboard", cArgs)
+
+    deadline = time.nowMs() + 10000
+    while atomic.load(stopAtom) == 0 && time.nowMs() < deadline {
+        st.hub.step(10)
+    }
+    inArgs = json.object()
+    inArgs.setBool("clear", true)
+    commDispatchMcpTool(st, "upped_comm_inbox", inArgs)
+    commDispatchMcpTool(st, "upped_comm_leave", json.object())
+    return 1
+}
+
+func bgCommCliHub(stopAtom: int, readyAtom: int, baseDir: str) -> int {
+    os.setEnv("UPCOM_HOME", path.join(baseDir, "upcom"))
+    hub = GroupHub("cli-srv", "127.0.0.1", "127.0.0.1", 0, "", true, 0)
+    if !hub.start() {
+        atomic.store(readyAtom, -1)
+        return -1
+    }
+    file.writeAll(path.join(baseDir, "cli_code.txt"), hub.joinCode)
+    atomic.store(readyAtom, 1)
+    deadline = time.nowMs() + 10000
+    while atomic.load(stopAtom) == 0 && time.nowMs() < deadline {
+        hub.step(10)
+    }
+    ed = CommShellPrompt("cli-srv > ")
+    commFlushHostInbox(hub, ed)
+    hub.stop()
+    return 1
+}
+
+func bgSendToServeMs(readyFile: str, sampleFile: str) -> int {
+    codeStr = ""
+    deadline = time.nowMs() + 4000
+    while time.nowMs() < deadline {
+        sess = storeLoadSession()
+        if sess.code != "" && sess.code != file.readAll(readyFile).trim() {
+            codeStr = sess.code
+            break
+        }
+        time.sleepMs(20)
+    }
+    if codeStr == "" { return 0 }
+    cli = GroupClient()
+    if !cli.connect(codeStr, "bg-sender", "", 2000) { return 0 }
+    cli.sendMessage("serve-host", "hello-during-serve")
+    cli.sendFile("serve-host", sampleFile)
+    time.sleepMs(60)
+    cli.disconnect()
+    return 1
+}
+
+test "comm MCP full host+client lifecycle, presence status, wait, file, clipboard, and error paths" {
+    iso = deepSandbox("comm_mcp")
+    clipF = path.join(iso, "clip.txt")
+    os.setEnv("UPCOM_CLIP_FILE", clipF)
+    sampleF = path.join(iso, "payload.bin")
+    file.writeAll(sampleF, "binary-payload-content\n")
+
+    cliState = CommSessionState()
+
+    # Idle error paths for all comm MCP tools
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_peers", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_status", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_send", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_wait", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_send_file", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_clipboard", json.object()).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_unknown", json.object()).get("isError").asBool())
+    # Idle clipboard with explicit text still hits idle error
+    cIdle = json.object()
+    cIdle.setStr("text", "some-text")
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_clipboard", cIdle).get("isError").asBool())
+    # Idle persisted inbox
+    inIdle = json.object()
+    inIdle.setBool("clear", true)
+    assertFalse(commDispatchMcpTool(cliState, "upped_comm_inbox", inIdle).get("isError").asBool())
+    # Bad join code error path
+    badJoin = json.object()
+    badJoin.setStr("code", "INVALID-CODE")
+    badJoin.setInt("timeoutMs", 200)
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_join", badJoin).get("isError").asBool())
+
+    # Local-only host mode + missing file error + status in local host mode
+    locState = CommSessionState()
+    locArgs = json.object()
+    locArgs.setStr("name", "local-mcp")
+    locArgs.setBool("local", true)
+    locRes = commDispatchMcpTool(locState, "upped_comm_host", locArgs)
+    assertFalse(locRes.get("isError").asBool())
+    locStatus = json.object()
+    locStatus.setStr("state", "idle")
+    assertFalse(commDispatchMcpTool(locState, "upped_comm_status", locStatus).get("isError").asBool())
+    missFile = json.object()
+    missFile.setStr("path", path.join(iso, "does_not_exist.bin"))
+    assertTrue(commDispatchMcpTool(locState, "upped_comm_send_file", missFile).get("isError").asBool())
+    commDispatchMcpTool(locState, "upped_comm_leave", json.object())
+
+    # Host bind failure on invalid address
+    badBind = json.object()
+    badBind.setStr("bind", "256.256.256.256")
+    badBind.setInt("port", 9)
+    assertTrue(commDispatchMcpTool(locState, "upped_comm_host", badBind).get("isError").asBool())
+
+    # Live background MCP host + foreground MCP client
+    stopA = atomic.new(0)
+    readyA = atomic.new(0)
+    freed = false
+    out {
+        if !freed { atomic.store(stopA, 1) }
+    }
+    fHost = up bgCommMcpHost(stopA, readyA, iso, sampleF)
+    while atomic.load(readyA) == 0 { time.sleepMs(5) }
+    codeStr = file.readAll(path.join(iso, "mcp_code.txt")).trim()
+    assertTrue(len(codeStr) >= 20)
+
+    # Doctor with live target code
+    docArgs = json.object()
+    docArgs.setStr("code", codeStr)
+    docRes = commDispatchMcpTool(cliState, "upped_comm_doctor", docArgs)
+    assertTrue(docRes.get("content").at(0).get("text").asStr().contains("targetReachable"))
+
+    # Join live host
+    jArgs = json.object()
+    jArgs.setStr("code", codeStr)
+    jArgs.setStr("name", "client-mcp")
+    jArgs.setStr("passphrase", "pw1")
+    jArgs.setInt("timeoutMs", 2500)
+    jRes = commDispatchMcpTool(cliState, "upped_comm_join", jArgs)
+    assertFalse(jRes.get("isError").asBool())
+    assertTrue(jRes.get("content").at(0).get("text").asStr().contains("client-mcp"))
+
+    # Client peers & presence status
+    pRes = commDispatchMcpTool(cliState, "upped_comm_peers", json.object())
+    assertTrue(pRes.get("content").at(0).get("text").asStr().contains("host-mcp"))
+
+    csArgs = json.object()
+    csArgs.setStr("state", "working")
+    csArgs.setStr("worktree", "/repo/b")
+    csArgs.setStr("branch", "feat")
+    csArgs.setStr("task", "verify")
+    csArgs.setStr("plan", "step 1")
+    csArgs.setStr("files", "src/comm.up")
+    csArgs.setStr("checkPath", "src/comm.up")
+    csRes = commDispatchMcpTool(cliState, "upped_comm_status", csArgs)
+    assertFalse(csRes.get("isError").asBool())
+
+    # Client sends message -> wakes host wait
+    sArgs = json.object()
+    sArgs.setStr("to", "host-mcp")
+    sArgs.setStr("message", "ping-from-client")
+    sRes = commDispatchMcpTool(cliState, "upped_comm_send", sArgs)
+    assertFalse(sRes.get("isError").asBool())
+
+    # Client waits reactively for host reply
+    wArgs = json.object()
+    wArgs.setInt("timeoutMs", 2500)
+    wRes = commDispatchMcpTool(cliState, "upped_comm_wait", wArgs)
+    assertTrue(wRes.get("content").at(0).get("text").asStr().contains("ack-from-host"))
+    cliState.client.waitReactive(120)
+
+    # Client send_file (valid + missing), clipboard (valid), inbox (clear)
+    cfArgs = json.object()
+    cfArgs.setStr("to", "host-mcp")
+    cfArgs.setStr("path", sampleF)
+    assertFalse(commDispatchMcpTool(cliState, "upped_comm_send_file", cfArgs).get("isError").asBool())
+    cfBad = json.object()
+    cfBad.setStr("to", "host-mcp")
+    cfBad.setStr("path", path.join(iso, "missing_client_file.bin"))
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_send_file", cfBad).get("isError").asBool())
+
+    ccArgs = json.object()
+    ccArgs.setStr("to", "host-mcp")
+    ccArgs.setStr("text", "client-clip")
+    assertFalse(commDispatchMcpTool(cliState, "upped_comm_clipboard", ccArgs).get("isError").asBool())
+
+    ciArgs = json.object()
+    ciArgs.setBool("clear", true)
+    assertFalse(commDispatchMcpTool(cliState, "upped_comm_inbox", ciArgs).get("isError").asBool())
+
+    # Disconnect underlying client while mode=="client" to hit disconnected error paths
+    cliState.client.disconnect()
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_send", sArgs).get("isError").asBool())
+    assertTrue(commDispatchMcpTool(cliState, "upped_comm_clipboard", ccArgs).get("isError").asBool())
+
+    # Leave from client mode (covers CommSessionState.reset client branch)
+    commDispatchMcpTool(cliState, "upped_comm_leave", json.object())
+    assertEq(cliState.mode, "idle")
+
+    atomic.store(stopA, 1)
+    assertEq(down fHost, 1)
+    freed = true
+    atomic.free(stopA)
+    atomic.free(readyA)
+    assertTrue(file.readAll(path.join(iso, "host_wait.txt")).contains("ping-from-client"))
+
+    os.setEnv("UPCOM_CLIP_FILE", "")
+    removeDirTree(iso)
+}
+
+test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and inbox/doctor/flags" {
+    iso = deepSandbox("comm_cli")
+    clipF = path.join(iso, "clip.txt")
+    os.setEnv("UPCOM_CLIP_FILE", clipF)
+    sampleF = path.join(iso, "file.txt")
+    file.writeAll(sampleF, "comm-cli-file-data\n")
+
+    # Single-quoted commSplit & full CommShellPrompt key handling (including history up/down, Ctrl-U, Ctrl-C, EOF)
+    toks = commSplit("/send 'quoted file.txt' \"@peer\" plain")
+    assertEq(len(toks), 4)
+    assertEq(toks[1], "quoted file.txt")
+
+    term.historyClear()
+    term.historyAdd("/first")
+    term.historyAdd("/second")
+    ed = CommShellPrompt("p > ")
+    assertEq(ed.feedKey(97), "")
+    assertEq(ed.feedKey(98), "")
+    ed.suspend()
+    assertFalse(ed.shown)
+    assertEq(ed.feedKey(21), "")
+    assertEq(ed.buf, "")
+    assertEq(ed.feedKey(1001), "")
+    assertEq(ed.buf, "/second")
+    assertEq(ed.feedKey(1001), "")
+    assertEq(ed.buf, "/first")
+    assertEq(ed.feedKey(1002), "")
+    assertEq(ed.buf, "/second")
+    assertEq(ed.feedKey(1002), "")
+    assertEq(ed.buf, "")
+    assertEq(ed.feedKey(3), "eof")
+    assertEq(ed.feedKey(-1), "eof")
+
+    # No-session error paths
+    assertEq(cmdDispatch(["comm", "code"]), 1)
+    assertEq(cmdDispatch(["comm", "send", "all", "hello"]), 1)
+    assertEq(cmdDispatch(["comm", "file", "all", sampleF]), 1)
+    assertEq(cmdDispatch(["comm", "clip", "all"]), 1)
+    assertEq(cmdDispatch(["comm", "clip", "all", "hello"]), 1)
+    assertEq(cmdDispatch(["comm", "peers"]), 1)
+    assertEq(cmdDispatch(["comm", "join", "BAD-CODE", "--name", "x", "--pass", "p", "--timeout", "100"]), 1)
+
+    # commHost flags: --web, --web-port, --pass, --port, --chat (exits on EOF), --ipv6, --ip ::1, invalid bind
+    assertEq(cmdDispatch(["comm", "host", "--bind", "256.256.256.256", "--port", "9", "--serve-ms", "10"]), 1)
+    assertEq(cmdDispatch(["comm", "host", "--name", "web-h", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "s", "--web", "--web-port", "0", "--chat"]), 0)
+    cmdDispatch(["comm", "host", "--ipv6", "--serve-ms", "15"])
+    cmdDispatch(["comm", "host", "--ip", "::1", "--serve-ms", "15"])
+
+    # commHost --serve-ms receiving a live message and file from a background client (hits hostInbox printing lines)
+    prevCodeF = path.join(iso, "prev_code.txt")
+    file.writeAll(prevCodeF, storeLoadSession().code)
+    fSender = up bgSendToServeMs(prevCodeF, sampleF)
+    assertEq(cmdDispatch(["comm", "host", "--name", "serve-host", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "900"]), 0)
+    down fSender
+
+    # Active session code decoding without explicit arg
+    assertEq(cmdDispatch(["comm", "code"]), 0)
+
+    # Local host shell helpers (including webEnabled /code, /clear, /send, /clip, @peer, /to, flushHostInbox)
+    localHub = GroupHub("h-loc", "127.0.0.1", "127.0.0.1", 0, "", true, 0)
+    assertTrue(localHub.start())
+    assertEq(commShellExecHostLine(localHub, ""), 0)
+    assertEq(commShellExecHostLine(localHub, "/clear"), 0)
+    assertEq(commShellExecHostLine(localHub, "/code"), 0)
+    assertEq(commShellExecHostLine(localHub, "/send " + path.join(iso, "no_such_f.bin")), 0)
+    assertEq(commShellExecHostLine(localHub, "/send " + sampleF + " @peer1"), 0)
+    assertEq(commShellExecHostLine(localHub, "/clip"), 0)
+    file.writeAll(clipF, "clip-from-file")
+    assertEq(commShellExecHostLine(localHub, "/clip @peer1"), 0)
+    assertEq(commShellExecHostLine(localHub, "/clip @peer1 explicit-text"), 0)
+    assertEq(commShellExecHostLine(localHub, "/clip plain-text"), 0)
+    assertEq(commShellExecHostLine(localHub, "@peer1 direct-msg"), 0)
+    assertEq(commShellExecHostLine(localHub, "/to peer1 slash-msg"), 0)
+    fEnv = WireEnvelope()
+    fEnv.kind = "file"
+    fEnv.fromPeer = "peer1"
+    fEnv.toPeer = "h-loc"
+    fEnv.fileName = "f.bin"
+    fEnv.fileSize = 5
+    fEnv.body = sampleF
+    localHub.hostInbox.push(fEnv)
+    localHub.hostInbox.push(protoMakeMsg("peer1", "all", "hi-host", 1))
+    hEd = CommShellPrompt("h-loc > ")
+    hEd.redraw()
+    commFlushHostInbox(localHub, hEd)
+    localHub.stop()
+
+    # Background hub for live client shell + one-shot CLI commands
+    stopA = atomic.new(0)
+    readyA = atomic.new(0)
+    freed = false
+    out {
+        if !freed { atomic.store(stopA, 1) }
+    }
+    fHub = up bgCommCliHub(stopA, readyA, iso)
+    while atomic.load(readyA) == 0 { time.sleepMs(5) }
+    assertEq(atomic.load(readyA), 1)
+    liveCode = file.readAll(path.join(iso, "cli_code.txt")).trim()
+
+    # Client shell line helpers + flushClientInbox + disconnected client paths
+    cli = GroupClient()
+    assertTrue(cli.connect(liveCode, "sh-cli", "", 2000))
+    assertEq(commShellExecClientLine(cli, ""), 0)
+    assertEq(commShellExecClientLine(cli, "/clear"), 0)
+    assertEq(commShellExecClientLine(cli, "/help"), 0)
+    assertEq(commShellExecClientLine(cli, "/peers"), 0)
+    assertEq(commShellExecClientLine(cli, "/code"), 0)
+    assertEq(commShellExecClientLine(cli, "/doctor"), 0)
+    assertEq(commShellExecClientLine(cli, "/send " + path.join(iso, "missing_cli.bin")), 0)
+    assertEq(commShellExecClientLine(cli, "/send " + sampleF + " @cli-srv"), 0)
+    file.remove(clipF)
+    assertEq(commShellExecClientLine(cli, "/clip"), 0)
+    file.writeAll(clipF, "cli-clip-file")
+    assertEq(commShellExecClientLine(cli, "/clip @cli-srv"), 0)
+    assertEq(commShellExecClientLine(cli, "/clip @cli-srv explicit"), 0)
+    assertEq(commShellExecClientLine(cli, "/clip plain"), 0)
+    assertEq(commShellExecClientLine(cli, "@cli-srv direct"), 0)
+    assertEq(commShellExecClientLine(cli, "/to cli-srv slash"), 0)
+    assertEq(commShellExecClientLine(cli, "broadcast"), 0)
+    assertEq(commShellExecClientLine(cli, "/quit"), -1)
+
+    cfEnv = WireEnvelope()
+    cfEnv.kind = "file"
+    cfEnv.fromPeer = "cli-srv"
+    cfEnv.toPeer = "sh-cli"
+    cfEnv.fileName = "c.bin"
+    cfEnv.fileSize = 3
+    cfEnv.body = sampleF
+    cli.inbox.push(cfEnv)
+    cli.inbox.push(protoMakeMsg("cli-srv", "all", "hi-cli", 2))
+    cEd = CommShellPrompt("sh-cli > ")
+    cEd.redraw()
+    commFlushClientInbox(cli, cEd)
+    cli.disconnect()
+    assertEq(commShellExecClientLine(cli, "/clip plain"), 0)
+    assertEq(commShellExecClientLine(cli, "after-disconnect"), -1)
+
+    # Live join (exits on EOF), doctor (reachable + unreachable), send, file (ok + fail), clip, peers
+    assertEq(cmdDispatch(["comm", "join", liveCode, "--name", "cli-join", "--timeout", "2000"]), 0)
+    assertEq(cmdDispatch(["comm", "doctor", liveCode]), 0)
+    assertEq(cmdDispatch(["comm", "send", "cli-srv", "hello", "one-shot", "--code", liveCode, "--name", "one", "--pass", ""]), 0)
+    assertEq(cmdDispatch(["comm", "file", "cli-srv", sampleF, "--code", liveCode, "--name", "two", "--pass", ""]), 0)
+    assertEq(cmdDispatch(["comm", "file", "cli-srv", path.join(iso, "missing_f.bin"), "--code", liveCode]), 1)
+    assertEq(cmdDispatch(["comm", "clip", "cli-srv", "one-shot-clip", "--code", liveCode, "--name", "three", "--pass", ""]), 0)
+    assertEq(cmdDispatch(["comm", "peers", "--code", liveCode, "--pass", ""]), 0)
+
+    # Unreachable target errors
+    badCode = codeEncode("127.0.0.1", 1, "0123456789abcdef0123", false, false, false)
+    assertEq(cmdDispatch(["comm", "doctor", badCode]), 0)
+    assertEq(cmdDispatch(["comm", "send", "all", "x", "--code", badCode]), 1)
+    assertEq(cmdDispatch(["comm", "file", "all", sampleF, "--code", badCode]), 1)
+    assertEq(cmdDispatch(["comm", "clip", "all", "x", "--code", badCode]), 1)
+    assertEq(cmdDispatch(["comm", "peers", "--code", badCode]), 1)
+
+    atomic.store(stopA, 1)
+    assertEq(down fHub, 1)
+    freed = true
+    atomic.free(stopA)
+    atomic.free(readyA)
+
+    # Non-empty persisted inbox + --clear
+    assertEq(cmdDispatch(["comm", "inbox"]), 0)
+    assertEq(cmdDispatch(["comm", "inbox", "--clear"]), 0)
+
+    os.setEnv("UPCOM_CLIP_FILE", "")
+    removeDirTree(iso)
+}
+
+test "secrets, audit, and scanner codex TOML deep branches" {
+    iso = deepSandbox("core_sec_aud")
+
+    # 1. secrets.up uncovered branches
+    assertTrue(looksLikeSecretValue("postgres://admin:pass@db.example.org/app"))
+    assertEq(parameterizeEnv("AUTH", "Basic dXNlcjpwYXNz"), "Basic ${AUTH}")
+    assertTrue(containsRawIpEndpoint("http://192.168.1.50/api"))
+    assertFalse(containsRawIpEndpoint("https://example.com/api"))
+    assertTrue(containsLocalUserPath("C:\\Users\\alice\\config.json"))
+    assertTrue(containsLocalUserPath("/mnt/c/Users/alice/config.json"))
+    assertTrue(containsCredentialFileRef("~/.ssh/id_ed25519"))
+    assertTrue(containsCredentialFileRef("tls/server.pem"))
+    assertTrue(lineHasUnredactedBearer("Authorization: Bearer abcdef1234567890"))
+    assertFalse(lineHasUnredactedBearer("Authorization: Bearer short"))
+    assertEq(normalizeHomePathsInLine("root=/home/alice"), "root=~")
+
+    secretSample = "npm_1234567890abcdef\neyJhbGciOiJIUzI1NiJ9.aaa.bbb\nAuthorization: Bearer abcdef1234567890\npostgres://u:p@db.internal/prod\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n"
+    hits = scanTextDetailed(secretSample, true)
+    assertTrue(len(hits) >= 5)
+    redacted = redactSecretsInText(secretSample, true)
+    assertTrue(redacted.contains("[REDACTED_PRIVATE_KEY]"))
+    assertTrue(redacted.contains("${AUTH_TOKEN}"))
+    assertFalse(redacted.contains("MIIEowIBAAKCAQEA"))
+
+    # 2. scanner.up Codex config.toml args array + env table
+    assertEq(len(scannerParseTomlStringArray("not-an-array")), 0)
+    assertEq(len(scannerParseTomlStringArray("[]")), 0)
+    parsedArr = scannerParseTomlStringArray("[\"-y\", \"demo-mcp\"]")
+    assertEq(len(parsedArr), 2)
+
+    codexDir = path.join(iso, "home/.codex")
+    file.mkdirAll(codexDir)
+    codexToml = """[mcp_servers.demo]
+command = "npx"
+args = ["-y", "demo-mcp"]
+
+[mcp_servers.demo.env]
+API_TOKEN = "ghp_1234567890abcdefghij"
+"""
+    file.writeAll(path.join(codexDir, "config.toml"), codexToml)
+    scRep = scannerScanAll("codex")
+    assertEq(scRep.mcpsImported, 1)
+    assertTrue(scRep.secretsRedacted >= 1)
+
+    # Also cover cmdDispatch(["init"]) and cmdDispatch(["scan"]) secret redaction message lines
+    assertEq(cmdDispatch(["init"]), 0)
+    assertEq(cmdDispatch(["scan", "codex"]), 0)
+
+    # 3. audit.up uncovered branches (truncate, manifest mcp autofix, mcp/*.json redact, upped.json, router.json)
+    longStr = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    assertTrue(auditTruncate(longStr, 20).endsWith("..."))
+
+    # Inject raw secret into manifest mcp env + mcp/*.json args + upped.json + router.json
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    srv = json.object()
+    srv.setStr("command", "node")
+    argsA = json.array()
+    argsA.pushStr("/home/alice/server.js")
+    srv.set("args", argsA)
+    envO = json.object()
+    envO.setStr("API_KEY", "sk-proj-rawsecret123456789")
+    srv.set("env", envO)
+    mcps.set("leaky", srv)
+    doc.set("mcp", mcps)
+    doc.setStr("note", "ghp_manifestsecret123456789")
+    storeSaveManifest(doc)
+    file.writeAll(path.join(uppedMcpDir(), "leaky.json"), srv.stringify() + "\n")
+    file.writeAll(uppedRouterFile(), "{\"endpoint\":\"http://192.168.1.99:8080\"}\n")
+
+    audPre = auditRun(true, false)
+    assertTrue(audPre.criticalCount >= 2)
+    assertTrue(audPre.highCount >= 1)
+    audFix = auditRun(true, true)
+    assertTrue(audFix.fixedCount >= 3)
+    file.remove(uppedRouterFile())
+
+    removeDirTree(iso)
+}
+
+test "learn, sync, router, mcp, commands, and shell deep branches" {
+    iso = deepSandbox("core_learn_sync")
+
+    # 4. router.up new agent with explicit mode + commands.up route set empty error
+    assertTrue(routeUpsertRule("custom-ai", 9, 5000, "m1", "auto", List<str>(), false, ""))
+    assertEq(cmdDispatch(["route", "set", ""]), 1)
+
+    # 5. learn.up + commands.up cmdLearn + mem add auto-sync notes
+    assertEq(learnGateMessage("unknown"), "")
+    lRep = LearnReport()
+    lRep.pending.push("a.json")
+    lRep.pending.push("b.json")
+    lRep.pending.push("c.json")
+    lRep.pending.push("d.json")
+    lRep.pending.push("e.json")
+    assertTrue(learnSummary(lRep).contains("+1 more"))
+    lRep.status = "guarded"
+    lRep.message = "public repo"
+    assertTrue(learnSyncNote(lRep).startsWith("auto-sync not pushed:"))
+
+    assertEq(cmdDispatch(["learn", "--auto"]), 0)
+    assertEq(cmdDispatch(["learn", "--auto", "off"]), 0)
+    assertEq(cmdDispatch(["learn", "--auto", "on"]), 0)
+    assertEq(cmdDispatch(["learn", "--auto", "invalid"]), 1)
+    assertEq(cmdDispatch(["learn", "--dry-run", "--extra"]), 0)
+    assertEq(cmdDispatch(["learn", "--no-sync"]), 0)
+    assertEq(cmdDispatch(["learn"]), 0)
+
+    # Set up private bare git remote and mock gh (so learnRemoteVisibility never hits network)
+    privGh = deepMockScriptPath(iso, "priv_gh")
+    deepWriteMockScript(privGh, "import sys\na = sys.argv[1:]\nif len(a) >= 2 and a[0] == 'repo' and a[1] == 'view':\n    print('PRIVATE')\n    sys.exit(0)\nsys.exit(1)\n")
+    os.setEnv("UPPED_GH_BIN", privGh)
+
+    bare = path.join(iso, "kit.git")
+    assertEq(process.exec("git init -q --bare " + shellQuote(bare)), 0)
+    storeInit()
+
+    # Add origin & commit cleanly as private
+    upRoot = uppedRoot()
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " init -q"), 0)
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " config user.name test"), 0)
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " config user.email test@example.com"), 0)
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " remote add origin " + shellQuote(bare)), 0)
+    storeSetRepo("testuser/upped-kit", "private")
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " add -A"), 0)
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " commit -q -m init"), 0)
+    assertEq(process.exec("git -C " + shellQuote(upRoot) + " push -q -u origin HEAD"), 0)
+
+    noopRep = learnSyncNow("noop-check")
+    assertEq(noopRep.status, "noop")
+    assertEq(cmdDispatch(["mem", "add", "remember synced note", "--tag", "dev"]), 0)
+
+    # Guarded visibility triggers auto-sync warning on mem add and cmdLearn
+    storeSetRepo("testuser/upped-kit", "public")
+    assertEq(cmdDispatch(["mem", "add", "remember guarded note", "--tag", "dev"]), 0)
+    assertEq(cmdDispatch(["learn"]), 0)
+
+    # Also cover cmdLearn synced path with a new skill
+    storeSetRepo("testuser/upped-kit", "private")
+    learnSetAutoSync(true)
+    claudeSkills = path.join(iso, "home/.claude/skills/new-skill")
+    file.mkdirAll(claudeSkills)
+    file.writeAll(path.join(claudeSkills, "SKILL.md"), "# New Skill\nClean content.\n")
+    assertEq(cmdDispatch(["learn"]), 0)
+
+    # 6. sync.up edge cases: invalid gh json, user without plan, failing git mock, pull rebase fallback
+    badGh = deepMockScriptPath(iso, "bad_gh")
+    deepWriteMockScript(badGh, "import sys\nprint('not-json')\n")
+    os.setEnv("UPPED_GH_BIN", badGh)
+    tBad = syncCheckPrivateTier()
+    assertFalse(tBad.ok)
+
+    noPlanGh = deepMockScriptPath(iso, "noplan_gh")
+    deepWriteMockScript(noPlanGh, "import sys\nprint('{\"login\":\"octo\"}')\n")
+    os.setEnv("UPPED_GH_BIN", noPlanGh)
+    tNoPlan = syncCheckPrivateTier()
+    assertTrue(tNoPlan.ok)
+    assertTrue(tNoPlan.canPrivate)
+
+    # mcp.up line 227: tier.ok && !tier.canPrivate via UPPED_FORCE_NO_PRIVATE=1
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "1")
+    syncArgs = json.object()
+    syncArgs.setBool("public", false)
+    syncRes = mcpDispatchTool("upped_sync", syncArgs)
+    assertTrue(syncRes.get("isError").asBool())
+    assertTrue(syncRes.get("content").at(0).get("text").asStr().contains("Private repository is unavailable"))
+    os.setEnv("UPPED_FORCE_NO_PRIVATE", "")
+    os.setEnv("UPPED_GH_BIN", "")
+
+    # Failing git mock covers syncPush init fail, syncPull owner/repo + rebase fail, syncTag commit fail, syncRollback checkout fail
+    failGit = deepMockScriptPath(iso, "fail_git")
+    deepWriteMockScript(failGit, "import sys\na = sys.argv[1:]\nif 'rev-parse' in a: sys.exit(0)\nsys.exit(1)\n")
+    os.setEnv("UPPED_GIT_BIN", failGit)
+    assertFalse(syncTag("v-fail", "").ok)
+    assertFalse(syncRollback("HEAD").ok)
+    assertFalse(syncPull("octo/nonexistent", false).ok)
+    # Remove .git to hit syncPush syncEnsureGitRepo failure
+    removeDirTree(path.join(upRoot, ".git"))
+    assertFalse(syncPush("", false, false, "msg").ok)
+    os.setEnv("UPPED_GIT_BIN", "")
+
+    # 7. mcp.up stdio helpers + shell.up shellRun + paths.up uppedHistoryFile
+    assertTrue(uppedHistoryFile().endsWith("shell_history"))
+    mcpStdinReady(0)
+    stPump = CommSessionState()
+    mcpPumpWhileWaitingStdin(stPump)
+    stPump.hub.configure("pump-h", "127.0.0.1", "127.0.0.1", 0, "", false, 0)
+    if stPump.hub.start() {
+        stPump.mode = "host"
+        mcpPumpWhileWaitingStdin(stPump)
+        stPump.reset()
+    }
+    assertEq(mcpServeStdio(), 0)
+    assertEq(cmdDispatch(["mcp"]), 0)
+    assertEq(shellRun(), 0)
+
+    removeDirTree(iso)
+}
