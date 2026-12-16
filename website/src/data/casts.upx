@@ -21,20 +21,20 @@ func buildCast(title, width, height, events) {
     return lines.join("\n")
 }
 
-export const UPPED_WORKFLOW_CAST = buildCast("upped workflow", 74, 16, [
+export const UPPED_WORKFLOW_CAST = buildCast("upped workflow", 68, 16, [
     [0.15, "o", B + "$" + R + " "],
     [0.45, "o", "upped init" + CR],
-    [0.85, "o", D + "[scan] " + R + " 6 agents (claude, gemini, codex, cursor, copilot, opencode)" + CR],
-    [1.20, "o", G + "[store]" + R + " ~/.upped ready (14 skills, 6 MCP, 3 secrets -> ${VAR})" + CR + CR],
+    [0.85, "o", D + "[scan] " + R + " 6 agents (claude, gemini, codex, cursor, copilot)" + CR],
+    [1.20, "o", G + "[store]" + R + " ~/.upped ready (14 skills, 6 MCP, 3 -> ${VAR})" + CR + CR],
     [1.95, "o", B + "$" + R + " upped ls" + CR],
-    [2.35, "o", C + "SKILLS " + R + " code-review, test-audit, release-notes, design-style (+10)" + CR],
-    [2.65, "o", C + "MCP    " + R + " upped-plug (22 tools), postgres-ro (${PG_URL}), github" + CR + CR],
+    [2.35, "o", C + "SKILLS " + R + " code-review, test-audit, release-notes (+11)" + CR],
+    [2.65, "o", C + "MCP    " + R + " upped-plug (22 tools), postgres-ro, github" + CR + CR],
     [3.45, "o", B + "$" + R + " upped sync" + CR],
-    [3.95, "o", G + "[git]  " + R + " pushed 4 updates -> github.com/you/upped-kit (private)" + CR + CR],
+    [3.95, "o", G + "[git]  " + R + " pushed 4 updates -> you/upped-kit (private)" + CR + CR],
     [4.85, "o", B + "$" + R + " upped run --auto \"audit tests\"" + CR],
-    [5.30, "o", D + "[route]" + R + " #1 claude (claude-sonnet-4) 118k/500k tokens -> selected" + CR],
+    [5.30, "o", D + "[route]" + R + " #1 claude (sonnet-4) 118k/500k -> selected" + CR],
     [5.65, "o", D + "[flags]" + R + " --auto -> claude --permission-mode acceptEdits" + CR],
-    [6.35, "o", G + "[done] " + R + " 12 test suites audited, 2 flaky assertions fixed (4,210 tokens)" + CR + CR],
+    [6.35, "o", G + "[done] " + R + " 12 suites audited, 2 flaky fixed (4,210 tok)" + CR + CR],
     [7.35, "o", B + "$" + R + " upped doctor" + CR],
     [7.75, "o", G + "  OK " + R + " JSON configs valid across all 6 agents" + CR],
     [8.05, "o", G + "  OK " + R + " All 6 MCP binaries resolvable on PATH" + CR],
