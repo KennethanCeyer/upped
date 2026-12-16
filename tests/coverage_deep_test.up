@@ -48,15 +48,11 @@ func deepMockScriptPath(iso: str, name: str) -> str {
     return path.join(iso, name + ".sh")
 }
 
-func deepWriteMockScript(scriptPath: str, pyBody: str) {
+func deepWriteMockScript(scriptPath: str, unixBody: str, winBody: str) {
     if isWindows() {
-        pyPath = scriptPath + ".py"
-        file.writeAll(pyPath, pyBody)
-        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+        file.writeAll(scriptPath, "@echo off\r\n" + winBody + "\r\n")
     } else {
-        pyPath = scriptPath + ".py"
-        file.writeAll(pyPath, pyBody)
-        file.writeAll(scriptPath, "#!/usr/bin/env bash\npython3 " + shellQuote(pyPath) + " \"$@\"\n")
+        file.writeAll(scriptPath, "#!/usr/bin/env sh\n" + unixBody + "\n")
         process.exec("chmod +x " + shellQuote(scriptPath))
     }
 }
@@ -594,7 +590,7 @@ test "learn, sync, router, mcp, commands, and shell deep branches" {
 
     # Set up private bare git remote and mock gh (so learnRemoteVisibility never hits network)
     privGh = deepMockScriptPath(iso, "priv_gh")
-    deepWriteMockScript(privGh, "import sys\na = sys.argv[1:]\nif len(a) >= 2 and a[0] == 'repo' and a[1] == 'view':\n    print('PRIVATE')\n    sys.exit(0)\nsys.exit(1)\n")
+    deepWriteMockScript(privGh, "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then printf 'PRIVATE\\n'; exit 0; fi\nexit 1", "if \"%~1\"==\"repo\" if \"%~2\"==\"view\" (echo PRIVATE & exit /b 0)\r\nexit /b 1")
     os.setEnv("UPPED_GH_BIN", privGh)
 
     bare = path.join(iso, "kit.git")
@@ -631,13 +627,13 @@ test "learn, sync, router, mcp, commands, and shell deep branches" {
 
     # 6. sync.up edge cases: invalid gh json, user without plan, failing git mock, pull rebase fallback
     badGh = deepMockScriptPath(iso, "bad_gh")
-    deepWriteMockScript(badGh, "import sys\nprint('not-json')\n")
+    deepWriteMockScript(badGh, "printf 'not-json\\n'", "echo not-json")
     os.setEnv("UPPED_GH_BIN", badGh)
     tBad = syncCheckPrivateTier()
     assertFalse(tBad.ok)
 
     noPlanGh = deepMockScriptPath(iso, "noplan_gh")
-    deepWriteMockScript(noPlanGh, "import sys\nprint('{\"login\":\"octo\"}')\n")
+    deepWriteMockScript(noPlanGh, "printf '{\"login\":\"octo\"}\\n'", "echo {\"login\":\"octo\"}")
     os.setEnv("UPPED_GH_BIN", noPlanGh)
     tNoPlan = syncCheckPrivateTier()
     assertTrue(tNoPlan.ok)
@@ -655,7 +651,7 @@ test "learn, sync, router, mcp, commands, and shell deep branches" {
 
     # Failing git mock covers syncPush init fail, syncPull owner/repo + rebase fail, syncTag commit fail, syncRollback checkout fail
     failGit = deepMockScriptPath(iso, "fail_git")
-    deepWriteMockScript(failGit, "import sys\na = sys.argv[1:]\nif 'rev-parse' in a: sys.exit(0)\nsys.exit(1)\n")
+    deepWriteMockScript(failGit, "for a in \"$@\"; do if [ \"$a\" = \"rev-parse\" ]; then exit 0; fi; done\nexit 1", "echo %* | findstr /C:\"rev-parse\" >nul && exit /b 0\r\nexit /b 1")
     os.setEnv("UPPED_GIT_BIN", failGit)
     assertFalse(syncTag("v-fail", "").ok)
     assertFalse(syncRollback("HEAD").ok)

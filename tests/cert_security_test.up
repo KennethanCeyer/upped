@@ -711,14 +711,42 @@ test "cert_transfer: live E2EE upcom transfer, bundle verification, revocation b
     removeDirTree(iso)
 }
 
+func bgRunCertCmd(cmd: str) -> str {
+    return process.capture(cmd)
+}
+
+func certWithHomes(uppedHome: str, upcomHome: str, cmd: str) -> str {
+    if isWindows() {
+        return "set \"UPPED_HOME=" + uppedHome + "\" && set \"UPCOM_HOME=" + upcomHome + "\" && " + cmd
+    }
+    return "UPPED_HOME=" + shellQuote(uppedHome) + " UPCOM_HOME=" + shellQuote(upcomHome) + " " + cmd
+}
+
+func extractCertTokenAfter(txt: str, marker: str) -> str {
+    idx = txt.indexOf(marker)
+    if idx < 0 { return "" }
+    rest = txt.slice(idx + len(marker), len(txt)).trim()
+    sb = StrBuf()
+    for i in range(len(rest)) {
+        b = rest.byteAt(i)
+        isOk = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 61
+        if !isOk { break }
+        sb.appendByte(byte(b))
+    }
+    return sb.str()
+}
+
 test "compiled binary E2E: live E2EE upped cert share + recv across two isolated upped stores with policy enforcement and audit verify" {
     iso = makeCertSandbox("bin_e2e")
     bin = "./upped"
     if isWindows() { bin = path.join(os.cwd(), "upped.exe") }
     assertTrue(file.exists(bin))
+    binExec = execBin(bin)
 
     hostHome = path.join(iso, "host_upped")
     recvHome = path.join(iso, "recv_upped")
+    hostUpcom = path.join(hostHome, "upcom")
+    recvUpcom = path.join(recvHome, "upcom")
     recvOut = path.join(iso, "recv_out")
     file.mkdirAll(hostHome)
     file.mkdirAll(recvHome)
@@ -726,87 +754,66 @@ test "compiled binary E2E: live E2EE upped cert share + recv across two isolated
     sampleCert = path.join(iso, "prod_mtls.pem")
     file.writeAll(sampleCert, "-----BEGIN CERTIFICATE-----\nE2EE-LIVE-CERT-PAYLOAD-12345\n-----END CERTIFICATE-----\n")
 
+    # Register cert + configure strict approve list + IP allow on host (pure up, zero Python)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert add " + shellQuote(sampleCert) + " --name prod-mtls --no-color")), 0)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert ip policy deny --no-color")), 0)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert ip allow 127.0.0.1/32 --priority 10 --no-color")), 0)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert access mode strict --no-color")), 0)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert approve workstation-b --no-color")), 0)
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert deny rogue-pc --reason compromised --no-color")), 0)
+
     hostLog = path.join(iso, "cert_host.log")
-    pyBin = "python3"
-    if isWindows() { pyBin = "python" }
-    drv = path.join(iso, "drive_cert.py")
-    pyCode = """import os, re, subprocess, sys, time
-bin_path, host_home, recv_home, recv_out, sample_cert, host_log = sys.argv[1:7]
-env_h = os.environ.copy()
-env_h["UPPED_HOME"] = host_home
-env_h["UPCOM_HOME"] = os.path.join(host_home, "upcom")
-env_r = os.environ.copy()
-env_r["UPPED_HOME"] = recv_home
-env_r["UPCOM_HOME"] = os.path.join(recv_home, "upcom")
-
-# Register cert + configure strict approve list + IP allow on host
-subprocess.run([bin_path, "cert", "add", sample_cert, "--name", "prod-mtls", "--no-color"], env=env_h, check=True)
-subprocess.run([bin_path, "cert", "ip", "policy", "deny", "--no-color"], env=env_h, check=True)
-subprocess.run([bin_path, "cert", "ip", "allow", "127.0.0.1/32", "--priority", "10", "--no-color"], env=env_h, check=True)
-subprocess.run([bin_path, "cert", "access", "mode", "strict", "--no-color"], env=env_h, check=True)
-subprocess.run([bin_path, "cert", "approve", "workstation-b", "--no-color"], env=env_h, check=True)
-subprocess.run([bin_path, "cert", "deny", "rogue-pc", "--reason", "compromised", "--no-color"], env=env_h, check=True)
-
-out = []
-with open(host_log, "w", encoding="utf-8") as lf:
-    hp = subprocess.Popen([bin_path, "cert", "share", "prod-mtls", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--pass", "s3cr3t", "--max-uses", "1", "--serve-ms", "4000", "--no-color"], stdout=lf, stderr=subprocess.STDOUT, env=env_h)
+    shareCmd = certWithHomes(hostHome, hostUpcom, binExec + " cert share prod-mtls --bind 127.0.0.1 --ip 127.0.0.1 --pass s3cr3t --max-uses 1 --serve-ms 4000 --no-color > " + shellQuote(hostLog) + " 2>&1")
+    fShare = up bgRunCertCmd(shareCmd)
     code = ""
-    for _ in range(60):
-        if os.path.exists(host_log):
-            txt = open(host_log, encoding="utf-8", errors="ignore").read()
-            m = re.search(r"upped cert recv ([A-Za-z0-9_=-]+)", txt)
-            if m:
-                code = m.group(1)
-                break
-        time.sleep(0.05)
-    if code:
-        # 1. Denied peer is rejected
-        r_deny = subprocess.run([bin_path, "cert", "recv", code, "--name", "rogue-pc", "--pass", "s3cr3t", "--timeout", "1500", "--no-color"], capture_output=True, text=True, env=env_r)
-        out.append("ROGUE_RC=" + str(r_deny.returncode) + " " + r_deny.stdout + r_deny.stderr)
-        # 2. Approved peer receives & verifies SHA-256
-        r_ok = subprocess.run([bin_path, "cert", "recv", code, "--name", "workstation-b", "--pass", "s3cr3t", "--out", recv_out, "--timeout", "2500", "--no-color"], capture_output=True, text=True, env=env_r)
-        out.append("OK_RC=" + str(r_ok.returncode) + " " + r_ok.stdout + r_ok.stderr)
-    hp.wait(timeout=10)
+    for _ in range(80) {
+        if file.exists(hostLog) {
+            code = extractCertTokenAfter(file.readAll(hostLog), "upped cert recv ")
+            if code != "" { break }
+        }
+        time.sleepMs(50)
+    }
+    assertTrue(code != "")
 
-# 3. Also test direct `cert send` + `cert revoke --broadcast` against a live upcom host
-grp_log = host_log + ".grp"
-with open(grp_log, "w", encoding="utf-8") as glf:
-    gp = subprocess.Popen([bin_path, "comm", "host", "--name", "cert-hub", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--serve-ms", "3000", "--no-color"], stdout=glf, stderr=subprocess.STDOUT, env=env_h)
+    # 1. Denied peer is rejected
+    rogueLog = path.join(iso, "rogue.log")
+    rogueRc = process.exec(certWithHomes(recvHome, recvUpcom, binExec + " cert recv " + shellQuote(code) + " --name rogue-pc --pass s3cr3t --timeout 1500 --no-color > " + shellQuote(rogueLog) + " 2>&1"))
+    assertEq(rogueRc, 1)
+    assertTrue(file.readAll(rogueLog).contains("deny"))
+
+    # 2. Approved peer receives & verifies SHA-256
+    okLog = path.join(iso, "ok.log")
+    okRc = process.exec(certWithHomes(recvHome, recvUpcom, binExec + " cert recv " + shellQuote(code) + " --name workstation-b --pass s3cr3t --out " + shellQuote(recvOut) + " --timeout 2500 --no-color > " + shellQuote(okLog) + " 2>&1"))
+    assertEq(okRc, 0)
+    assertTrue(file.readAll(okLog).contains("received certificate"))
+    _ = down fShare
+
+    # 3. Direct `cert send` + `cert revoke --broadcast` against a live upcom host
+    grpLog = hostLog + ".grp"
+    grpCmd = certWithHomes(hostHome, hostUpcom, binExec + " comm host --name cert-hub --bind 127.0.0.1 --ip 127.0.0.1 --serve-ms 3000 --no-color > " + shellQuote(grpLog) + " 2>&1")
+    fGrp = up bgRunCertCmd(grpCmd)
     gcode = ""
-    for _ in range(60):
-        if os.path.exists(grp_log):
-            gtxt = open(grp_log, encoding="utf-8", errors="ignore").read()
-            gm = re.search(r"upped comm join ([A-Za-z0-9_=-]+)", gtxt)
-            if gm:
-                gcode = gm.group(1)
-                break
-        time.sleep(0.05)
-    if gcode:
-        subprocess.run([bin_path, "cert", "approve", "cert-hub", "--no-color"], env=env_h, check=True)
-        r_snd = subprocess.run([bin_path, "cert", "send", "cert-hub", "prod-mtls", "--code", gcode, "--name", "ops-box", "--no-color"], capture_output=True, text=True, env=env_h)
-        out.append("SEND_RC=" + str(r_snd.returncode) + " " + r_snd.stdout + r_snd.stderr)
-        r_bcast = subprocess.run([bin_path, "cert", "revoke", "prod-mtls", "--reason", "drill-leak", "--broadcast", "--code", gcode, "--no-color"], capture_output=True, text=True, env=env_h)
-        out.append("BCAST_RC=" + str(r_bcast.returncode) + " " + r_bcast.stdout + r_bcast.stderr)
-    gp.wait(timeout=10)
+    for _ in range(80) {
+        if file.exists(grpLog) {
+            gcode = extractCertTokenAfter(file.readAll(grpLog), "upped comm join ")
+            if gcode != "" { break }
+        }
+        time.sleepMs(50)
+    }
+    assertTrue(gcode != "")
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert approve cert-hub --no-color")), 0)
+    sendLog = path.join(iso, "send.log")
+    sendRc = process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert send cert-hub prod-mtls --code " + shellQuote(gcode) + " --name ops-box --no-color > " + shellQuote(sendLog) + " 2>&1"))
+    assertEq(sendRc, 0)
+    bcastLog = path.join(iso, "bcast.log")
+    bcastRc = process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert revoke prod-mtls --reason drill-leak --broadcast --code " + shellQuote(gcode) + " --no-color > " + shellQuote(bcastLog) + " 2>&1"))
+    assertEq(bcastRc, 0)
+    assertTrue(file.readAll(bcastLog).contains("broadcasted revocation notice"))
+    _ = down fGrp
 
-# Verify hash-chained audit logs on both host and receiver
-r_vh = subprocess.run([bin_path, "cert", "audit", "verify", "--no-color"], capture_output=True, text=True, env=env_h)
-r_vr = subprocess.run([bin_path, "cert", "audit", "verify", "--no-color"], capture_output=True, text=True, env=env_r)
-out.append("VERIFY_H=" + str(r_vh.returncode) + " " + r_vh.stdout)
-out.append("VERIFY_R=" + str(r_vr.returncode) + " " + r_vr.stdout)
-print("\\n".join(out))
-"""
-    file.writeAll(drv, pyCode)
-    liveOut = process.capture(pyBin + " " + shellQuote(drv) + " " + shellQuote(bin) + " " + shellQuote(hostHome) + " " + shellQuote(recvHome) + " " + shellQuote(recvOut) + " " + shellQuote(sampleCert) + " " + shellQuote(hostLog))
-    assertTrue(liveOut.contains("ROGUE_RC=1"))
-    assertTrue(liveOut.contains("deny"))
-    assertTrue(liveOut.contains("OK_RC=0"))
-    assertTrue(liveOut.contains("received certificate"))
-    assertTrue(liveOut.contains("SEND_RC=0"))
-    assertTrue(liveOut.contains("BCAST_RC=0"))
-    assertTrue(liveOut.contains("broadcasted revocation notice"))
-    assertTrue(liveOut.contains("VERIFY_H=0"))
-    assertTrue(liveOut.contains("VERIFY_R=0"))
+    # Verify hash-chained audit logs on both host and receiver
+    assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert audit verify --no-color")), 0)
+    assertEq(process.exec(certWithHomes(recvHome, recvUpcom, binExec + " cert audit verify --no-color")), 0)
     recvFile = path.join(recvOut, "prod_mtls.pem")
     assertTrue(file.exists(recvFile))
     assertEq(file.readAll(recvFile), file.readAll(sampleCert))

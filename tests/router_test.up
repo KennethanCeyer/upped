@@ -31,12 +31,9 @@ func mockAgentPath(iso: str, name: str) -> str {
 
 func writeMockAgent(scriptPath: str, tag: str, exitCode: int) {
     if isWindows() {
-        pyPath = scriptPath + ".py"
-        pyBody = "import sys\nprint('AGENT=" + tag + " ARGS=' + ' '.join(sys.argv[1:]))\nsys.exit(" + str(exitCode) + ")\n"
-        file.writeAll(pyPath, pyBody)
-        file.writeAll(scriptPath, "@echo off\r\npython \"" + pyPath + "\" %*\r\n")
+        file.writeAll(scriptPath, "@echo off\r\necho AGENT=" + tag + " ARGS=%*\r\nexit /b " + str(exitCode) + "\r\n")
     } else {
-        body = "#!/usr/bin/env bash\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
+        body = "#!/usr/bin/env sh\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
         file.writeAll(scriptPath, body)
         process.exec("chmod +x " + shellQuote(scriptPath))
     }
