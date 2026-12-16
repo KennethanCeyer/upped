@@ -1,19 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 132" width="552" height="132" role="img" aria-label="upped logo">
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&amp;display=swap');
-    .g { font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; font-weight: 500; white-space: pre; }
-  </style>
-  <rect width="552" height="132" fill="#ffffff" />
-  <g transform="translate(28 20.4) scale(3.8)" fill="none">
-    <path d="M12 2.25L20.44 7.125V16.875L12 21.75L3.56 16.875V7.125Z" stroke="#0a0a0a" stroke-width="2" stroke-linejoin="miter" />
-    <path d="M12 14V7.75" stroke="#0a0a0a" stroke-width="2" stroke-linecap="square" />
-    <path d="M8.25 11.25L12 7.5L15.75 11.25" stroke="#0a0a0a" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" />
-    <path d="M8.25 16.75H15.75" stroke="#6e6e6e" stroke-width="1.8" stroke-linecap="square" />
-  </g>
-  <text x="144" y="34.5" class="g" fill="#0a0a0a" xml:space="preserve">██   ██  ██████▄  ██████▄  ██████  ██████▄</text>
-  <text x="144" y="49.125" class="g" fill="#0a0a0a" xml:space="preserve">██   ██  ██   ██  ██   ██  ██      ██   ██</text>
-  <text x="144" y="63.75" class="g" fill="#0a0a0a" xml:space="preserve">██   ██  ██████▀  ██████▀  █████   ██   ██</text>
-  <text x="144" y="78.375" class="g" fill="#0a0a0a" xml:space="preserve">██   ██  ██       ██       ██      ██   ██</text>
-  <text x="144" y="93" class="g" fill="#0a0a0a" xml:space="preserve">██   ██  ██       ██       ██      ██   ██</text>
-  <text x="144" y="107.625" class="g" fill="#0a0a0a" xml:space="preserve"> ▀███▀   ██       ██       ██████  ██████▀</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="72" height="72" fill="none" role="img" aria-label="upped icon">
+  <path d="M12 2.25L20.44 7.125V16.875L12 21.75L3.56 16.875V7.125Z" stroke="#101216" stroke-width="2" stroke-linejoin="miter" />
+  <path d="M12 14V7.75" stroke="#101216" stroke-width="2" stroke-linecap="square" />
+  <path d="M8.25 11.25L12 7.5L15.75 11.25" stroke="#101216" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" />
+  <path d="M8.25 16.75H15.75" stroke="#6e6e6e" stroke-width="1.8" stroke-linecap="square" />
 </svg>
