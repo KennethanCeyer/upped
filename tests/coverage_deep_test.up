@@ -62,56 +62,61 @@ func deepWriteMockScript(scriptPath: str, pyBody: str) {
 }
 
 func bgCommMcpHost(stopAtom: int, readyAtom: int, baseDir: str, sampleFile: str) -> int {
-    os.setEnv("UPCOM_HOME", path.join(baseDir, "upcom"))
-    st = CommSessionState()
-    hostCall = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_host\",\"arguments\":{\"name\":\"host-mcp\",\"bind\":\"127.0.0.1\",\"ip\":\"127.0.0.1\",\"port\":0,\"passphrase\":\"pw1\",\"web\":true}}}"
-    hResp = json.parse(mcpHandleRequestWithState(st, hostCall))
-    hInfo = json.parse(hResp.get("result").get("content").at(0).get("text").asStr())
-    file.writeAll(path.join(baseDir, "mcp_code.txt"), hInfo.get("code").asStr())
+    try {
+        os.setEnv("UPCOM_HOME", path.join(baseDir, "upcom"))
+        st = CommSessionState()
+        hostCall = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_comm_host\",\"arguments\":{\"name\":\"host-mcp\",\"bind\":\"127.0.0.1\",\"ip\":\"127.0.0.1\",\"port\":0,\"passphrase\":\"pw1\",\"web\":true}}}"
+        hResp = json.parse(mcpHandleRequestWithState(st, hostCall))
+        hInfo = json.parse(hResp.get("result").get("content").at(0).get("text").asStr())
+        file.writeAll(path.join(baseDir, "mcp_code.txt"), hInfo.get("code").asStr())
 
-    # Host publishes presence status and checks conflicts
-    stArgs = json.object()
-    stArgs.setStr("state", "working")
-    stArgs.setStr("worktree", "/repo/a")
-    stArgs.setStr("branch", "main")
-    stArgs.setStr("task", "test-comm")
-    stArgs.setStr("plan", "1. verify")
-    stArgs.setStr("files", "src/comm.up")
-    stArgs.setStr("checkPath", "src/comm.up")
-    commDispatchMcpTool(st, "upped_comm_status", stArgs)
-    atomic.store(readyAtom, 1)
+        # Host publishes presence status and checks conflicts
+        stArgs = json.object()
+        stArgs.setStr("state", "working")
+        stArgs.setStr("worktree", "/repo/a")
+        stArgs.setStr("branch", "main")
+        stArgs.setStr("task", "test-comm")
+        stArgs.setStr("plan", "1. verify")
+        stArgs.setStr("files", "src/comm.up")
+        stArgs.setStr("checkPath", "src/comm.up")
+        commDispatchMcpTool(st, "upped_comm_status", stArgs)
+        atomic.store(readyAtom, 1)
 
-    # Wait reactively for incoming message from client-mcp
-    wArgs = json.object()
-    wArgs.setInt("timeoutMs", 4000)
-    wRes = commDispatchMcpTool(st, "upped_comm_wait", wArgs)
-    file.writeAll(path.join(baseDir, "host_wait.txt"), wRes.get("content").at(0).get("text").asStr())
+        # Wait reactively for incoming message from client-mcp
+        wArgs = json.object()
+        wArgs.setInt("timeoutMs", 4000)
+        wRes = commDispatchMcpTool(st, "upped_comm_wait", wArgs)
+        file.writeAll(path.join(baseDir, "host_wait.txt"), wRes.get("content").at(0).get("text").asStr())
 
-    # Reply, send file, push clipboard
-    rArgs = json.object()
-    rArgs.setStr("to", "client-mcp")
-    rArgs.setStr("message", "ack-from-host")
-    commDispatchMcpTool(st, "upped_comm_send", rArgs)
+        # Reply, send file, push clipboard
+        rArgs = json.object()
+        rArgs.setStr("to", "client-mcp")
+        rArgs.setStr("message", "ack-from-host")
+        commDispatchMcpTool(st, "upped_comm_send", rArgs)
 
-    fArgs = json.object()
-    fArgs.setStr("to", "client-mcp")
-    fArgs.setStr("path", sampleFile)
-    commDispatchMcpTool(st, "upped_comm_send_file", fArgs)
+        fArgs = json.object()
+        fArgs.setStr("to", "client-mcp")
+        fArgs.setStr("path", sampleFile)
+        commDispatchMcpTool(st, "upped_comm_send_file", fArgs)
 
-    cArgs = json.object()
-    cArgs.setStr("to", "client-mcp")
-    cArgs.setStr("text", "host-clip-payload")
-    commDispatchMcpTool(st, "upped_comm_clipboard", cArgs)
+        cArgs = json.object()
+        cArgs.setStr("to", "client-mcp")
+        cArgs.setStr("text", "host-clip-payload")
+        commDispatchMcpTool(st, "upped_comm_clipboard", cArgs)
 
-    deadline = time.nowMs() + 10000
-    while atomic.load(stopAtom) == 0 && time.nowMs() < deadline {
-        st.hub.step(10)
+        deadline = time.nowMs() + 10000
+        while atomic.load(stopAtom) == 0 && time.nowMs() < deadline {
+            st.hub.step(10)
+        }
+        inArgs = json.object()
+        inArgs.setBool("clear", true)
+        commDispatchMcpTool(st, "upped_comm_inbox", inArgs)
+        commDispatchMcpTool(st, "upped_comm_leave", json.object())
+        return 1
+    } catch e {
+        atomic.store(readyAtom, -1)
+        return -1
     }
-    inArgs = json.object()
-    inArgs.setBool("clear", true)
-    commDispatchMcpTool(st, "upped_comm_inbox", inArgs)
-    commDispatchMcpTool(st, "upped_comm_leave", json.object())
-    return 1
 }
 
 func bgCommCliHub(stopAtom: int, readyAtom: int, baseDir: str) -> int {
@@ -214,7 +219,9 @@ test "comm MCP full host+client lifecycle, presence status, wait, file, clipboar
         if !freed { atomic.store(stopA, 1) }
     }
     fHost = up bgCommMcpHost(stopA, readyA, iso, sampleF)
-    while atomic.load(readyA) == 0 { time.sleepMs(5) }
+    waitReady = time.nowMs() + 5000
+    while atomic.load(readyA) == 0 && time.nowMs() < waitReady { time.sleepMs(5) }
+    assertEq(atomic.load(readyA), 1)
     codeStr = file.readAll(path.join(iso, "mcp_code.txt")).trim()
     assertTrue(len(codeStr) >= 20)
 
@@ -344,9 +351,13 @@ test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and in
     assertEq(cmdDispatch(["comm", "peers"]), 1)
     assertEq(cmdDispatch(["comm", "join", "BAD-CODE", "--name", "x", "--pass", "p", "--timeout", "100"]), 1)
 
-    # commHost flags: --web, --web-port, --pass, --port, --chat (exits on EOF), --ipv6, --ip ::1, invalid bind
+    # commHost flags: --web, --web-port, --pass, --port, --chat (Unix EOF; Windows uses bounded --serve-ms because stdinReady returns false on NUL), --ipv6, --ip ::1, invalid bind
     assertEq(cmdDispatch(["comm", "host", "--bind", "192.0.2.1", "--port", "45001", "--serve-ms", "10"]), 1)
-    assertEq(cmdDispatch(["comm", "host", "--name", "web-h", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "s", "--web", "--web-port", "0", "--chat"]), 0)
+    if isWindows() {
+        assertEq(cmdDispatch(["comm", "host", "--name", "web-h", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "s", "--web", "--web-port", "0", "--serve-ms", "15"]), 0)
+    } else {
+        assertEq(cmdDispatch(["comm", "host", "--name", "web-h", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "s", "--web", "--web-port", "0", "--chat"]), 0)
+    }
     cmdDispatch(["comm", "host", "--ipv6", "--serve-ms", "15"])
     cmdDispatch(["comm", "host", "--ip", "::1", "--serve-ms", "15"])
 
@@ -397,7 +408,8 @@ test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and in
         if !freed { atomic.store(stopA, 1) }
     }
     fHub = up bgCommCliHub(stopA, readyA, iso)
-    while atomic.load(readyA) == 0 { time.sleepMs(5) }
+    waitHubReady = time.nowMs() + 5000
+    while atomic.load(readyA) == 0 && time.nowMs() < waitHubReady { time.sleepMs(5) }
     assertEq(atomic.load(readyA), 1)
     liveCode = file.readAll(path.join(iso, "cli_code.txt")).trim()
 
