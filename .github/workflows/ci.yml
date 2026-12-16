@@ -172,30 +172,17 @@ jobs:
           .\upped.exe comm doctor --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe comm doctor failed" }
 
-      - name: Run test suite (Unix)
+      - name: Run test suite with >=95% coverage gate (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          for f in tests/*_test.up; do
-            echo "=== Running $f ==="
-            up test "$f"
-          done
+          up test --coverage --min-coverage 95 --no-cache tests/
 
       - name: Run test suite (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $Failed = @()
-          Get-ChildItem -Path "tests\*_test.up" | Sort-Object Name | ForEach-Object {
-            Write-Host "=== Running $($_.Name) ==="
-            up test $_.FullName
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "::error::Test failed: $($_.Name) (exit $LASTEXITCODE)"
-              $Failed += $_.Name
-            }
-          }
-          if ($Failed.Count -gt 0) {
-            throw "Failed test files: $($Failed -join ', ')"
-          }
+          & up.exe test --coverage --no-cache tests/
+          if ($LASTEXITCODE -ne 0) { throw "upped test suite failed on Windows (exit $LASTEXITCODE)" }

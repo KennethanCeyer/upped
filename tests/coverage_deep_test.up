@@ -200,10 +200,10 @@ test "comm MCP full host+client lifecycle, presence status, wait, file, clipboar
     assertTrue(commDispatchMcpTool(locState, "upped_comm_send_file", missFile).get("isError").asBool())
     commDispatchMcpTool(locState, "upped_comm_leave", json.object())
 
-    # Host bind failure on invalid address
+    # Host bind failure on unassigned RFC 5737 TEST-NET-1 address (EADDRNOTAVAIL on Linux/macOS/Windows)
     badBind = json.object()
-    badBind.setStr("bind", "256.256.256.256")
-    badBind.setInt("port", 9)
+    badBind.setStr("bind", "192.0.2.1")
+    badBind.setInt("port", 45001)
     assertTrue(commDispatchMcpTool(locState, "upped_comm_host", badBind).get("isError").asBool())
 
     # Live background MCP host + foreground MCP client
@@ -345,7 +345,7 @@ test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and in
     assertEq(cmdDispatch(["comm", "join", "BAD-CODE", "--name", "x", "--pass", "p", "--timeout", "100"]), 1)
 
     # commHost flags: --web, --web-port, --pass, --port, --chat (exits on EOF), --ipv6, --ip ::1, invalid bind
-    assertEq(cmdDispatch(["comm", "host", "--bind", "256.256.256.256", "--port", "9", "--serve-ms", "10"]), 1)
+    assertEq(cmdDispatch(["comm", "host", "--bind", "192.0.2.1", "--port", "45001", "--serve-ms", "10"]), 1)
     assertEq(cmdDispatch(["comm", "host", "--name", "web-h", "--bind", "127.0.0.1", "--ip", "127.0.0.1", "--port", "0", "--pass", "s", "--web", "--web-port", "0", "--chat"]), 0)
     cmdDispatch(["comm", "host", "--ipv6", "--serve-ms", "15"])
     cmdDispatch(["comm", "host", "--ip", "::1", "--serve-ms", "15"])
