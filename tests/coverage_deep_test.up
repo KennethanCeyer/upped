@@ -337,6 +337,7 @@ test "comm CLI subcommands, shell prompt keys, host+client shell helpers, and in
     assertEq(ed.buf, "")
     assertEq(ed.feedKey(3), "eof")
     assertEq(ed.feedKey(-1), "eof")
+    term.historyClear()
 
     # No-session error paths
     assertEq(cmdDispatch(["comm", "code"]), 1)

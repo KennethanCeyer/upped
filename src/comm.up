@@ -432,6 +432,7 @@ func commShellRunHost(hub: GroupHub) -> int {
     }
     if useRaw { term.rawMode(false) }
     term.historySave(hist)
+    term.historyClear()
     return 0
 }
 
@@ -465,6 +466,7 @@ func commShellRunClient(client: GroupClient) -> int {
     }
     if useRaw { term.rawMode(false) }
     term.historySave(hist)
+    term.historyClear()
     return 0
 }
 

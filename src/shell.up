@@ -79,5 +79,6 @@ func shellRun() -> int {
     }
 
     term.historySave(histPath)
+    term.historyClear()
     return 0
 }
