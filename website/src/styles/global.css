@@ -273,24 +273,6 @@ pre {
   gap: var(--space-1);
 }
 
-.nav-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.nav-link:hover,
-.nav-link.is-active {
-  color: var(--text-primary);
-  background-color: var(--accent-soft);
-}
-
 .header-actions {
   display: flex;
   align-items: center;
@@ -335,24 +317,6 @@ pre {
   justify-content: space-between;
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--border-subtle);
-}
-
-.mobile-drawer-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  min-height: 44px;
-  border-radius: var(--radius-sm);
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.mobile-drawer-link.is-active,
-.mobile-drawer-link:hover {
-  color: var(--text-primary);
-  background-color: var(--bg-elevated);
 }
 
 /* Main container */
@@ -1574,7 +1538,6 @@ html[data-theme="dark"] .theme-asset-dark {
 .install-cmd { scrollbar-width: none; -ms-overflow-style: none; }
 .install-cmd::-webkit-scrollbar { display: none; }
 
-
 /* Flat underline Tab View (zero rounded pill capsules) */
 .tab-strip, .tabs-bar {
   display: inline-flex;
@@ -1617,7 +1580,6 @@ html[data-theme="dark"] .theme-asset-dark {
 .brand-sub, .pkg-tag, .badge, .pill {
   border-radius: var(--radius-xs) !important;
 }
-
 
 .code-pre { scrollbar-width: none; -ms-overflow-style: none; }
 .code-pre::-webkit-scrollbar { display: none; }
@@ -1691,7 +1653,6 @@ html[data-theme="dark"] .theme-asset-dark {
 .termrec-caption a:hover {
   color: var(--text-primary);
 }
-
 
 /* Header Search Trigger & Instant Search Modal */
 .search-trigger {
@@ -2687,7 +2648,6 @@ html[data-theme="dark"] .theme-asset-dark {
     display: none;
   }
 }
-
 
 /* Visual & Mobile Overflow Polish */
 .search-input::-webkit-search-cancel-button,
