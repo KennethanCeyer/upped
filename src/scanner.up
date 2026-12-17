@@ -162,6 +162,16 @@ func scannerImportSkillsFromDir(skillsDir: str, source: str, rep: ScanReport) {
     }
 }
 
+func scannerIsAgentInternalMcp(name: str, cmd: str) -> bool {
+    if name == "node_repl" && cmd.contains("ChatGPT.app") {
+        return true
+    }
+    if name == "computer-use" && (cmd.contains("Codex Computer Use.app") || cmd.contains("SkyComputerUseClient")) {
+        return true
+    }
+    return false
+}
+
 func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanReport) {
     if !file.exists(mcpFile) { return }
     raw = file.readAll(mcpFile)
@@ -189,6 +199,7 @@ func scannerImportMcpFile(mcpFile: str, mcpKey: str, source: str, rep: ScanRepor
         if cmd == "" && srv.has("url") { cmd = srv.get("url").asStr() }
         if cmd == "" && srv.has("serverUrl") { cmd = srv.get("serverUrl").asStr() }
         if cmd == "" { continue }
+        if scannerIsAgentInternalMcp(sname, cmd) { continue }
 
         args = List<str>()
         if srv.has("args") && srv.get("args").kind() == "array" {
@@ -295,7 +306,7 @@ func scannerImportCodexToml(tomlFile: str, source: str, rep: ScanReport) {
                 }
             }
             if isEnd || nextName != curName {
-                if curName != "" && curName != "upped" && curCmd != "" {
+                if curName != "" && curName != "upped" && curCmd != "" && !scannerIsAgentInternalMcp(curName, curCmd) {
                     redacted = storeSaveMcp(curName, source, curCmd, curArgs, curEnvK, curEnvV, false)
                     if len(curHdrK) > 0 {
                         redacted += storeSaveMcpHeaders(curName, curHdrK, curHdrV)
