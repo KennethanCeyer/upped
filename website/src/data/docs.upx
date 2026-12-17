@@ -48,10 +48,10 @@ export const DOC_CHAPTERS = [
         ]
     },
     {
-        slug: "memory",
+        slug: "memory-and-learning",
         group: "Core Store",
-        title: "Prompt Memory",
-        description: "Sync personal prompt memory across all six coding agents from ~/.upped/memory.json.",
+        title: "Memory, Learn & Publish Guard",
+        description: "Sync personal prompt memory across all six agents, auto-sync new lessons to private repositories with upped learn, and enforce the two-stage secret and privacy guard before publishing.",
         sections: [
             {
                 id: "synced-prompt-memory",
@@ -60,15 +60,7 @@ export const DOC_CHAPTERS = [
                 codeTitle: "shell",
                 codeLang: "bash",
                 code: "# Save, inspect, search, and remove synced prompt memory\nupped mem add \"Always scan public pushes for secrets and PII\" --tag security\nupped mem ls\nupped mem find security\nupped mem rm m1\n\n# Propagate into GEMINI.md, CLAUDE.md, AGENTS.md, Cursor, and Copilot\nupped apply"
-            }
-        ]
-    },
-    {
-        slug: "learn",
-        group: "Core Store",
-        title: "Learn Auto-Sync",
-        description: "Diff newly learned skills, MCP configs, and memory across agents and auto-sync privately with upped learn.",
-        sections: [
+            },
             {
                 id: "learn-auto-sync",
                 heading: "Learn Auto-Sync (upped learn)",
@@ -92,15 +84,7 @@ export const DOC_CHAPTERS = [
                         ["disabled", "Auto-sync turned off via upped learn --auto off", "Imports changes locally without pushing"]
                     ]
                 }
-            }
-        ]
-    },
-    {
-        slug: "publish-guard",
-        group: "Core Store",
-        title: "Publish Guard",
-        description: "Enforce mandatory two-stage secret and privacy protection before publishing any kit publicly.",
-        sections: [
+            },
             {
                 id: "two-stage-protection",
                 heading: "2 Stage Secret & Privacy Protection",
@@ -355,10 +339,10 @@ export const DOC_CHAPTERS = [
         ]
     },
     {
-        slug: "doctor",
+        slug: "doctor-and-tune",
         group: "Operations",
-        title: "Diagnostics (doctor)",
-        description: "Audit local agent configs for broken JSON, exposed credentials, or missing binaries with upped doctor.",
+        title: "doctor & tune Optimization",
+        description: "Audit local agent configs for broken JSON, exposed credentials, or missing binaries, and trim context token overhead automatically.",
         sections: [
             {
                 id: "doctor-audit",
@@ -367,15 +351,7 @@ export const DOC_CHAPTERS = [
                 codeTitle: "shell",
                 codeLang: "bash",
                 code: "upped doctor\nupped doctor --fix"
-            }
-        ]
-    },
-    {
-        slug: "tune",
-        group: "Operations",
-        title: "Context Optimization (tune)",
-        description: "Trim prompt context token overhead, inspect core MCP tools, and configure CI environment variables.",
-        sections: [
+            },
             {
                 id: "tune-context",
                 heading: "Trimming Context Overhead with tune",
@@ -422,15 +398,9 @@ export const DOC_CHAPTERS = [
     }
 ]
 
-const DOC_SLUG_ALIASES = {
-    "memory-and-learning": "memory",
-    "doctor-and-tune": "doctor"
-}
-
 export func findDocChapter(slug) {
-    const resolved = DOC_SLUG_ALIASES[slug] || slug
     for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
-        if DOC_CHAPTERS[i].slug === resolved {
+        if DOC_CHAPTERS[i].slug === slug {
             return DOC_CHAPTERS[i]
         }
     }

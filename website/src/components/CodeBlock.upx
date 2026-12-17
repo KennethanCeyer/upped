@@ -5,6 +5,7 @@ export { highlightLine, highlightCode }
 
 export func CodeBlock({ code, title, lang }) {
     const [copied, setCopied] = useState(false)
+    const lines = code.split("\n")
 
     const handleCopy = () => {
         if typeof navigator !== "undefined" && navigator.clipboard {
@@ -29,6 +30,6 @@ export func CodeBlock({ code, title, lang }) {
                 </button>
             </div>
         </div>
-        <pre className="code-pre"><code>{highlightCode(code, lang || "bash")}</code></pre>
+        <pre className="code-pre"><code>{lines.map((ln, idx) => <span key={idx}>{highlightLine(ln, lang || "bash", idx)}{idx < lines.length - 1 ? "\n" : ""}</span>)}</code></pre>
     </div>
 }

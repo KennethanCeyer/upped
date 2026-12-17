@@ -951,9 +951,34 @@ html[data-theme="dark"] .theme-asset-dark {
   font-weight: 600;
 }
 
+.docs-toc {
+  position: sticky;
+  top: calc(var(--header-height) + var(--space-6));
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--border-subtle);
+}
 
+.docs-toc-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  margin: 0 0 var(--space-3) 0;
+}
 
+.docs-toc-link {
+  display: block;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition: color 0.15s ease;
+}
 
+.docs-toc-link:hover {
+  color: var(--text-primary);
+}
 
 /* Router Simulator (/playground) */
 .pg-presets {
@@ -1428,11 +1453,45 @@ html[data-theme="dark"] .theme-asset-dark {
 }
 
 .footer-links a:hover,
+.footer-eco-link:hover {
+  color: var(--text-primary);
+}
 
+.footer-eco {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3) var(--space-4);
+}
 
+.footer-eco-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
 
+.footer-eco-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
 
+.footer-eco-link {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  transition: color 0.15s ease;
+}
 
+.footer-eco-link.is-current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
 
 .scroll-top-btn {
   position: fixed;
@@ -1957,7 +2016,22 @@ html[data-theme="dark"] .theme-asset-dark {
   background-color: var(--bg-subtle);
 }
 
+.docs-toc-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
 
+.docs-toc-edit:hover {
+  color: var(--text-primary);
+}
 
 /* Interactive Hero Runner */
 .hero-runner {
