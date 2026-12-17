@@ -1,9 +1,19 @@
 # Portable path & environment helpers for upped (supports UPPED_HOME / HOME isolation for tests)
 
+import c
 import os
 import file
 import path
 import process
+
+@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "access")
+func pathsPosixAccess(p: str, mode: int32) -> int32
+
+@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "chmod")
+func pathsPosixChmod(p: str, mode: int32) -> int32
+
+@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "rmdir")
+func pathsPosixRmdir(p: str) -> int32
 
 func isWindows() -> bool {
     return os.platform() == "windows"
@@ -105,7 +115,11 @@ func uppedEnsureCertDirs() -> bool {
 
 func setPrivateFilePerms(filePath: str) {
     if !isWindows() && file.exists(filePath) {
-        process.exec("chmod 600 " + shellQuote(filePath) + " >/dev/null 2>&1")
+        if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
+            _ = pathsPosixChmod(filePath, 384)
+        } else {
+            process.exec("chmod 600 " + shellQuote(filePath) + " >/dev/null 2>&1")
+        }
     }
 }
 
@@ -155,18 +169,77 @@ func execBin(bin: str) -> str {
     return shellQuote(bin)
 }
 
-func hasCommand(cmd: str) -> bool {
-    c = cmd.trim()
-    if c == "" { return false }
-    if isAbsPath(c) { return file.exists(c) }
-    if os.platform() == "windows" {
-        return file.exists(c) || process.exec("where " + shellQuote(c) + " >NUL 2>&1") == 0
+func pathsIsExecutableFile(p: str) -> bool {
+    if !file.exists(p) || file.isDir(p) { return false }
+    if isWindows() { return true }
+    if c.has_sym("libc.so.6|libSystem.B.dylib", "access") {
+        return pathsPosixAccess(p, 1) == 0
     }
-    return process.exec("command -v " + shellQuote(c) + " >/dev/null 2>&1") == 0 || file.exists(c)
+    return true
+}
+
+func hasCommand(cmd: str) -> bool {
+    cName = cmd.trim()
+    if cName == "" { return false }
+    if isAbsPath(cName) { return file.exists(cName) }
+    if cName.contains("/") || (isWindows() && cName.contains("\\")) {
+        return pathsIsExecutableFile(cName)
+    }
+    pathEnv = os.env("PATH")
+    if pathEnv != "" {
+        sep = ":"
+        if isWindows() { sep = ";" }
+        exts = [""]
+        if isWindows() {
+            pe = os.env("PATHEXT")
+            if pe.trim() == "" { pe = ".EXE;.CMD;.BAT;.COM" }
+            rawExts = pe.split(";")
+            for ei in range(len(rawExts)) {
+                ex = rawExts[ei].trim()
+                if ex != "" {
+                    exts.push(ex)
+                    exts.push(ex.toLower())
+                }
+            }
+        }
+        dirs = pathEnv.split(sep)
+        for i in range(len(dirs)) {
+            d = dirs[i].trim()
+            if d == "" { d = "." }
+            base = path.join(d, cName)
+            for j in range(len(exts)) {
+                if pathsIsExecutableFile(base + exts[j]) { return true }
+            }
+        }
+    }
+    return file.exists(cName) && !file.isDir(cName)
+}
+
+func pathsRemoveDirTreeFast(dirPath: str) -> bool {
+    if !file.exists(dirPath) { return true }
+    if !file.isDir(dirPath) {
+        return file.remove(dirPath)
+    }
+    entries = file.listDir(dirPath)
+    for i in range(len(entries)) {
+        ent = entries[i]
+        if ent == "." || ent == ".." { continue }
+        child = path.join(dirPath, ent)
+        if file.isDir(child) {
+            if !pathsRemoveDirTreeFast(child) { return false }
+        } else {
+            if !file.remove(child) { return false }
+        }
+    }
+    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "rmdir") {
+        return pathsPosixRmdir(dirPath) == 0
+    }
+    return false
 }
 
 func removeDirTree(dirPath: str) {
     if dirPath.trim() == "" { return }
+    if !file.exists(dirPath) { return }
     if os.platform() == "windows" {
         if file.isDir(dirPath) {
             process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
@@ -174,7 +247,9 @@ func removeDirTree(dirPath: str) {
             file.remove(dirPath)
         }
     } else {
-        process.exec("rm -rf " + shellQuote(dirPath))
+        if !pathsRemoveDirTreeFast(dirPath) {
+            process.exec("rm -rf " + shellQuote(dirPath))
+        }
     }
 }
 

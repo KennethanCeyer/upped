@@ -3,11 +3,13 @@
 import os
 import file
 import path
+import json
 import process
 import term
 import shellQuote, isWindows, removeDirTree from paths
-import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeUpsertRule, routeSetEnabled, routeSetWindow, routeFormatTable from router
+import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeExecuteTagged, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags, routeExplain, routeFormatTable, routeFormatJson, routeFormatExplain, routeFormatExplainJson from router
 import cmdDispatch from commands
+import mcpHandleRequest from mcp
 
 func makeRouterSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_rt_" + tag + "_" + str(os.pid()))
@@ -197,6 +199,104 @@ test "automatic fallback on error and CLI route/run subcommands" {
     assertEq(cmdDispatch(["run", "hello", "--auto"]), 0)
     assertEq(cmdDispatch(["run"]), 1)
     assertEq(cmdDispatch(["route", "reset"]), 0)
+
+    term.resetColor()
+    removeDirTree(iso)
+}
+
+test "router task-profile tags, explain chain, fallback toggle, JSON output, and MCP integration" {
+    iso = makeRouterSandbox("tags_explain")
+    mockGemini = mockAgentPath(iso, "mock_gemini")
+    mockClaude = mockAgentPath(iso, "mock_claude")
+    writeMockAgent(mockGemini, "gemini-fast", 0)
+    writeMockAgent(mockClaude, "claude-review", 0)
+
+    os.setEnv("UPPED_AGENT_BIN_CLAUDE", mockClaude)
+    os.setEnv("UPPED_AGENT_BIN_GEMINI", mockGemini)
+    os.setEnv("UPPED_AGENT_BIN_CODEX", path.join(iso, "missing_codex_bin"))
+    term.setColor(false)
+
+    # Configure tags, priority, budgets, and disabled rules via CLI
+    assertEq(cmdDispatch(["route", "set", "claude", "--priority", "1", "--budget", "1000", "--tag", "review,code"]), 0)
+    assertEq(cmdDispatch(["route", "set", "gemini", "--priority", "2", "--budget", "5000", "--tag", "#fast", "--tag", "review"]), 0)
+    assertEq(cmdDispatch(["route", "set", "codex", "--priority", "3", "--budget", "5000", "--tag", "code"]), 0)
+    assertEq(cmdDispatch(["route", "disable", "copilot"]), 0)
+    assertEq(cmdDispatch(["route", "fallback", "off"]), 0)
+    assertFalse(routeLoadConfig().fallbackOnError)
+    assertEq(cmdDispatch(["route", "fallback", "on"]), 0)
+    assertTrue(routeLoadConfig().fallbackOnError)
+    assertEq(cmdDispatch(["route", "fallback"]), 1)
+    assertEq(cmdDispatch(["route", "fallback", "maybe"]), 1)
+    assertFalse(routeSetTags("unknown-agent", ["fast"]))
+
+    # Table and JSON route list show configured tags
+    tbl = routeFormatTable(routeLoadConfig())
+    assertTrue(tbl.contains("#review,#code"))
+    assertTrue(tbl.contains("#fast,#review"))
+    jCfg = json.parse(routeFormatJson(routeLoadConfig()))
+    assertTrue(jCfg.isValid())
+    assertEq(jCfg.get("rules").at(0).get("agent").asStr(), "claude")
+    assertEq(jCfg.get("rules").at(0).get("tags").at(0).asStr(), "review")
+    assertEq(cmdDispatch(["route", "--json"]), 0)
+
+    # Tag-filtered routing selects gemini for #fast and claude for #review
+    rFast = routeExecuteTagged("quick summary", "", "", "", "fast", List<str>(), true)
+    assertTrue(rFast.ok)
+    assertEq(rFast.agent, "gemini")
+
+    rRev = routeExecuteTagged("audit auth", "", "", "", "#review", List<str>(), false)
+    assertTrue(rRev.ok)
+    assertEq(rRev.agent, "claude")
+
+    # Unknown tag fails cleanly with actionable message
+    rNone = routeExecuteTagged("hello", "", "", "", "nonexistent-tag", List<str>(), true)
+    assertFalse(rNone.ok)
+    assertTrue(rNone.message.contains("nonexistent-tag"))
+
+    # Exhaust claude budget so explain shows exhausted + spillover to gemini for #review
+    assertEq(cmdDispatch(["usage", "add", "claude", "claude-sonnet-4", "1500", "0"]), 0)
+
+    expRev = routeExplain(routeLoadConfig(), "audit auth", "", "", "sandbox", "review", true)
+    assertTrue(expRev.ok)
+    assertEq(expRev.selectedAgent, "gemini")
+    expTxt = routeFormatExplain(expRev)
+    assertTrue(expTxt.contains("exhausted"))
+    assertTrue(expTxt.contains("selected"))
+    assertTrue(expTxt.contains("tag-mismatch"))
+    assertTrue(expTxt.contains("disabled"))
+
+    expJson = json.parse(routeFormatExplainJson(expRev))
+    assertTrue(expJson.isValid())
+    assertEq(expJson.get("selectedAgent").asStr(), "gemini")
+    assertEq(expJson.get("tag").asStr(), "review")
+
+    # Explain with forced agent and missing binary check
+    expCodex = routeExplain(routeLoadConfig(), "build", "codex", "gpt-5-codex", "auto", "", true)
+    assertFalse(expCodex.ok)
+    expCodexTxt = routeFormatExplain(expCodex)
+    assertTrue(expCodexTxt.contains("no-bin"))
+
+    # CLI route explain and tagged run
+    assertEq(cmdDispatch(["route", "explain", "--tag", "review", "--mode", "sandbox", "--check-bins", "audit auth"]), 0)
+    assertEq(cmdDispatch(["route", "explain", "--tag", "review", "--json", "audit auth"]), 0)
+    assertEq(cmdDispatch(["route", "explain", "--tag", "missing-tag"]), 1)
+    assertEq(cmdDispatch(["run", "--tag", "fast", "--dry-run", "summarize"]), 0)
+
+    # Clear tags via CLI
+    assertEq(cmdDispatch(["route", "set", "gemini", "--clear-tags"]), 0)
+    rFastAfter = routeExecuteTagged("quick summary", "", "", "", "fast", List<str>(), true)
+    assertFalse(rFastAfter.ok)
+
+    # MCP upped_route (json + explain) and upped_run (with tag)
+    assertTrue(routeSetTags("gemini", ["fast"]))
+    mRouteJson = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"upped_route","arguments":{"format":"json"}}}"""))
+    assertTrue(mRouteJson.get("result").get("content").at(0).get("text").asStr().contains("gemini"))
+    mRouteExp = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"upped_route","arguments":{"explain":true,"tag":"fast","prompt":"hi","format":"json"}}}"""))
+    assertTrue(mRouteExp.get("result").get("content").at(0).get("text").asStr().contains("\"selectedAgent\":\"gemini\""))
+    mRouteExpTxt = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":103,"method":"tools/call","params":{"name":"upped_route","arguments":{"explain":true,"tag":"fast","mode":"auto"}}}"""))
+    assertTrue(mRouteExpTxt.get("result").get("content").at(0).get("text").asStr().contains("upped route explain"))
+    mRunTag = json.parse(mcpHandleRequest("""{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"upped_run","arguments":{"prompt":"summarize","tag":"fast","dryRun":true}}}"""))
+    assertTrue(mRunTag.get("result").get("content").at(0).get("text").asStr().contains("gemini"))
 
     term.resetColor()
     removeDirTree(iso)

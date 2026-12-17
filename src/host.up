@@ -2,8 +2,6 @@
 
 import os
 import json
-import process
-import errNullRedir from paths
 
 func hostCurrent() -> str {
     ov = os.env("UPPED_HOST").trim()
@@ -12,7 +10,7 @@ func hostCurrent() -> str {
     if h != "" { return h }
     c = os.env("COMPUTERNAME").trim()
     if c != "" { return c }
-    raw = process.capture("hostname" + errNullRedir()).trim()
+    raw = os.hostname().trim()
     if raw != "" { return raw }
     return "unknown"
 }

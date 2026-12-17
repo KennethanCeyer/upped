@@ -247,7 +247,7 @@ export func AgentCoordinationScroll() {
                                 <text x="435" y="141" textAnchor="middle" className="coord-svg-val">Agent B</text>
 
                                 <text x="12" y="182" className="coord-svg-label">Same-machine sessions auto-upgrade to AF_UNIX; remote machines bridge over E2EE TCP.</text>
-                                <text x="12" y="200" className="coord-svg-val">0 network ports (with --local) | 0% idle CPU | 200 IPC msgs in &lt;95 ms</text>
+                                <text x="12" y="200" className="coord-svg-val">0 network ports (with --local) | 0% idle CPU | 200 IPC msgs in {"<95 ms"}</text>
                             </svg>
                         </div>}
 

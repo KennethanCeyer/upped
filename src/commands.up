@@ -1,12 +1,12 @@
 # Shared minimal CLI & interactive shell command dispatcher
 
 import term
-import storeInit, storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames, storePluginNames, storeSetHosts from store
+import storeInit, storeLoadManifest, storeSortedKeys, storeSetHosts from store
 import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches from host
 import scannerScanAll, scannerDetectAgents from scanner
 import applyToAgents from apply
 import syncPush, syncPull, syncTag, syncHistory, syncRollback from sync
-import extGet, extRemove from extensions
+import extGetWithOpts, extRemove, extUpdatePack, extUpdateAll, extFormatList, extFormatInfo from extensions
 import memAdd, memList, memFind, memRemove, memTotalTokens, memExportMarkdown from memory
 import usageRecord, usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
@@ -14,7 +14,7 @@ import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import plugAttach, plugDetach from plug
 import mcpServeStdio from mcp
-import routeLoadConfig, routeSaveConfig, routeDefaultConfig, routeUpsertRule, routeSetEnabled, routeSetWindow, routeExecute, routeFormatTable from router
+import routeLoadConfig, routeSaveConfig, routeDefaultConfig, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags, routeExecuteTagged, routeExplain, routeFormatTable, routeFormatJson, routeFormatExplain, routeFormatExplainJson from router
 import cmdComm from comm
 import cmdCert from cert_transfer
 import cmdTwoFactor, uppedRequireTwoFactor from totp
@@ -35,7 +35,8 @@ func cmdPrintHelp() {
     print(uiRow("plug [agent]", "", "attach upped skill + local MCP in one line"))
     print(uiRow("host [ls|set|clear]", "", "restrict skills, MCP, plugins, or packs to specific hosts"))
     print(uiSection("extensions & versions"))
-    print(uiRow("get <owner/repo>", "", "pull a public upped community extension"))
+    print(uiRow("get <owner/repo>", "", "pull a public upped community extension (--hosts, --no-apply)"))
+    print(uiRow("pack [ls|info|update]", "", "inspect or update installed extension packs"))
     print(uiRow("rm <pack>", "", "remove an installed community pack"))
     print(uiRow("tag <ver>", "", "create a version snapshot tag"))
     print(uiRow("history", "", "show kit version history"))
@@ -62,27 +63,32 @@ func cmdTruncate(s: str, maxLen: int) -> str {
     return s.readN(0, maxLen - 3).toStr() + "..."
 }
 
-func cmdHostBadge(entry: Json) -> str {
+func cmdHostBadgeFor(entry: Json, curHost: str) -> str {
     hs = hostEntryHosts(entry)
     if len(hs) == 0 { return "" }
     st = "active"
-    if !hostEntryActive(entry) { st = "inactive" }
+    if !hostMatches(hs, curHost) { st = "inactive" }
     return " [hosts: " + hs.join(",") + " · " + st + "]"
 }
 
 func cmdList() -> int {
     doc = storeLoadManifest()
-    skills = storeSkillNames()
-    mcps = storeMcpNames()
-    plugins = storePluginNames()
-    packs = storePackNames()
+    skObj = doc.get("skills")
+    mObj = doc.get("mcp")
+    plObj = doc.get("plugins")
+    pObj = doc.get("packs")
+    skills = storeSortedKeys(skObj)
+    mcps = storeSortedKeys(mObj)
+    plugins = storeSortedKeys(plObj)
+    packs = storeSortedKeys(pObj)
     mems = memList()
     agents = scannerDetectAgents()
+    curHost = hostCurrent()
 
     repo = doc.get("repo").asStr()
     if repo == "" { repo = "local only" }
     print(uiHeader("upped kit", repo))
-    print(uiKv("host", term.bold(hostShort(hostCurrent())) + " " + term.dim("(" + hostCurrent() + ")")))
+    print(uiKv("host", term.bold(hostShort(curHost)) + " " + term.dim("(" + curHost + ")")))
     print(uiKv("agents", term.cyan(agents.join(", "))))
     print(uiKv("memory", term.bold(str(len(mems)) + " item(s)") + " " + term.dim("(~" + str(memTotalTokens()) + " tokens)")))
 
@@ -90,11 +96,10 @@ func cmdList() -> int {
     if len(skills) == 0 {
         print("  " + term.dim("none"))
     } else {
-        skObj = doc.get("skills")
         for i in range(len(skills)) {
             sn = skills[i]
             ent = skObj.get(sn)
-            print(uiRow(sn, ent.get("source").asStr(), cmdTruncate(ent.get("description").asStr(), 64) + cmdHostBadge(ent)))
+            print(uiRow(sn, ent.get("source").asStr(), cmdTruncate(ent.get("description").asStr(), 64) + cmdHostBadgeFor(ent, curHost)))
         }
     }
 
@@ -102,25 +107,23 @@ func cmdList() -> int {
     if len(mcps) == 0 {
         print("  " + term.dim("none"))
     } else {
-        mObj = doc.get("mcp")
         for i in range(len(mcps)) {
             mn = mcps[i]
             ent = mObj.get(mn)
             mode = term.green("eager")
             if ent.has("lazy") && ent.get("lazy").asBool() { mode = term.yellow("lazy") }
-            print(uiRow(mn, mode, ent.get("command").asStr() + cmdHostBadge(ent)))
+            print(uiRow(mn, mode, ent.get("command").asStr() + cmdHostBadgeFor(ent, curHost)))
         }
     }
 
     if len(plugins) > 0 {
         print(uiSection("plugins (" + str(len(plugins)) + ")"))
-        plObj = doc.get("plugins")
         for i in range(len(plugins)) {
             pn = plugins[i]
             ent = plObj.get(pn)
-            st = term.green("active")
-            if !hostEntryActive(ent) { st = term.yellow("inactive") }
             hs = hostEntryHosts(ent)
+            st = term.green("active")
+            if !hostMatches(hs, curHost) { st = term.yellow("inactive") }
             desc = "all hosts"
             if len(hs) > 0 { desc = "hosts: " + hs.join(", ") }
             print(uiRow(pn, st, desc))
@@ -129,11 +132,10 @@ func cmdList() -> int {
 
     if len(packs) > 0 {
         print(uiSection("packs (" + str(len(packs)) + ")"))
-        pObj = doc.get("packs")
         for i in range(len(packs)) {
             pn = packs[i]
             ent = pObj.get(pn)
-            print(uiRow(pn, "installed", ent.get("url").asStr() + cmdHostBadge(ent)))
+            print(uiRow(pn, "installed", ent.get("url").asStr() + cmdHostBadgeFor(ent, curHost)))
         }
     }
     return 0
@@ -339,10 +341,64 @@ func cmdUsage(args: List<str>) -> int {
 
 func cmdRoute(args: List<str>) -> int {
     sub = "ls"
-    if len(args) >= 2 { sub = args[1] }
+    if len(args) >= 2 {
+        if args[1] == "--json" { sub = "ls" }
+        else { sub = args[1] }
+    }
     if sub == "ls" || sub == "list" || sub == "status" {
+        asJson = false
+        for i in range(1, len(args)) {
+            if args[i] == "--json" { asJson = true }
+        }
         cfg = routeLoadConfig()
-        print(routeFormatTable(cfg).trimEnd())
+        if asJson {
+            print(routeFormatJson(cfg))
+        } else {
+            print(routeFormatTable(cfg).trimEnd())
+        }
+        return 0
+    }
+    if sub == "explain" {
+        forceAg = ""
+        modelOv = ""
+        modeOv = ""
+        tagFlt = ""
+        asJson = false
+        checkBins = false
+        promptParts = List<str>()
+        i = 2
+        while i < len(args) {
+            a = args[i]
+            if (a == "--agent" || a == "-g") && i + 1 < len(args) { forceAg = args[i + 1]; i += 2 }
+            else if (a == "--model" || a == "-m") && i + 1 < len(args) { modelOv = args[i + 1]; i += 2 }
+            else if a == "--mode" && i + 1 < len(args) { modeOv = args[i + 1]; i += 2 }
+            else if (a == "--tag" || a == "-t") && i + 1 < len(args) { tagFlt = args[i + 1]; i += 2 }
+            else if a == "--json" { asJson = true; i += 1 }
+            else if a == "--check-bins" { checkBins = true; i += 1 }
+            else { promptParts.push(a); i += 1 }
+        }
+        cfg = routeLoadConfig()
+        rep = routeExplain(cfg, promptParts.join(" "), forceAg, modelOv, modeOv, tagFlt, checkBins)
+        if asJson {
+            print(routeFormatExplainJson(rep))
+        } else {
+            print(routeFormatExplain(rep).trimEnd())
+        }
+        if !rep.ok { return 1 }
+        return 0
+    }
+    if sub == "fallback" {
+        if len(args) < 3 {
+            print(uiErr("usage: upped route fallback on|off"))
+            return 1
+        }
+        v = args[2].toLower()
+        if v != "on" && v != "off" {
+            print(uiErr("usage: upped route fallback on|off"))
+            return 1
+        }
+        routeSetFallback(v == "on")
+        print(uiOk("updated fallback-on-error to " + v))
         return 0
     }
     if sub == "reset" {
@@ -377,7 +433,7 @@ func cmdRoute(args: List<str>) -> int {
     }
     if sub == "set" {
         if len(args) < 3 {
-            print(uiErr("usage: upped route set <agent> [--priority n] [--budget tokens] [--model m] [--mode safe|auto|sandbox|yolo] [--arg flag]"))
+            print(uiErr("usage: upped route set <agent> [--priority n] [--budget tokens] [--model m] [--mode safe|auto|sandbox|yolo] [--tag t] [--arg flag]"))
             return 1
         }
         ag = args[2]
@@ -388,6 +444,8 @@ func cmdRoute(args: List<str>) -> int {
         binP = ""
         extra = List<str>()
         clearEx = false
+        tags = List<str>()
+        clearTags = false
         i = 3
         while i < len(args) {
             a = args[i]
@@ -398,11 +456,18 @@ func cmdRoute(args: List<str>) -> int {
             else if a == "--bin" && i + 1 < len(args) { binP = args[i + 1]; i += 2 }
             else if a == "--arg" && i + 1 < len(args) { extra.push(args[i + 1]); i += 2 }
             else if a == "--clear-args" { clearEx = true; i += 1 }
+            else if (a == "--tag" || a == "-t" || a == "--tags") && i + 1 < len(args) { tags.push(args[i + 1]); i += 2 }
+            else if a == "--clear-tags" { clearTags = true; i += 1 }
             else { i += 1 }
         }
         if !routeUpsertRule(ag, prio, budget, mdl, md, extra, clearEx, binP) {
             print(uiErr("failed to update route " + ag))
             return 1
+        }
+        if clearTags {
+            routeSetTags(ag, List<str>())
+        } else if len(tags) > 0 {
+            routeSetTags(ag, tags)
         }
         print(uiOk("updated route " + ag))
         return 0
@@ -415,6 +480,7 @@ func cmdRun(args: List<str>) -> int {
     forceAg = ""
     modelOv = ""
     modeOv = ""
+    tagFlt = ""
     dry = false
     promptParts = List<str>()
     passthrough = List<str>()
@@ -435,6 +501,7 @@ func cmdRun(args: List<str>) -> int {
         if (a == "--agent" || a == "-g") && i + 1 < len(args) { forceAg = args[i + 1]; i += 2 }
         else if (a == "--model" || a == "-m") && i + 1 < len(args) { modelOv = args[i + 1]; i += 2 }
         else if a == "--mode" && i + 1 < len(args) { modeOv = args[i + 1]; i += 2 }
+        else if (a == "--tag" || a == "-t") && i + 1 < len(args) { tagFlt = args[i + 1]; i += 2 }
         else if a == "--auto" || a == "-a" { modeOv = "auto"; i += 1 }
         else if a == "--sandbox" || a == "-s" { modeOv = "sandbox"; i += 1 }
         else if a == "--yolo" { modeOv = "yolo"; i += 1 }
@@ -446,7 +513,7 @@ func cmdRun(args: List<str>) -> int {
         }
     }
     prompt = promptParts.join(" ").trim()
-    rr = routeExecute(prompt, forceAg, modelOv, modeOv, passthrough, dry)
+    rr = routeExecuteTagged(prompt, forceAg, modelOv, modeOv, tagFlt, passthrough, dry)
     if !rr.ok {
         print(uiErr(rr.message))
         if rr.output != "" { print(rr.output) }
@@ -463,6 +530,57 @@ func cmdRun(args: List<str>) -> int {
     if rr.output != "" { print(rr.output) }
     print(uiOk(rr.message + ", recorded ~" + str(rr.recordedTokens) + " tokens"))
     return 0
+}
+
+func cmdPack(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 2 { sub = args[1].toLower() }
+    if sub == "ls" || sub == "list" {
+        print(extFormatList().trimEnd())
+        return 0
+    }
+    if sub == "info" || sub == "show" {
+        if len(args) < 3 {
+            print(uiErr("usage: upped pack info <packId>"))
+            return 1
+        }
+        txt = extFormatInfo(args[2])
+        if txt == "" {
+            print(uiErr("pack not found: " + args[2]))
+            return 1
+        }
+        print(txt.trimEnd())
+        return 0
+    }
+    if sub == "update" || sub == "upgrade" {
+        doAp = true
+        target = ""
+        for i in range(2, len(args)) {
+            if args[i] == "--no-apply" { doAp = false }
+            else if args[i] == "--all" { target = "" }
+            else if !args[i].startsWith("-") && target == "" { target = args[i] }
+        }
+        if target != "" {
+            er = extUpdatePack(target, doAp)
+            if !er.ok { print(uiErr(er.message)); return 1 }
+            print(uiOk(er.message))
+            return 0
+        }
+        results = extUpdateAll(doAp)
+        if len(results) == 0 {
+            print(uiInfo("no installed packs to update"))
+            return 0
+        }
+        anyErr = false
+        for i in range(len(results)) {
+            if results[i].ok { print(uiOk(results[i].message)) }
+            else { print(uiErr(results[i].message)); anyErr = true }
+        }
+        if anyErr { return 1 }
+        return 0
+    }
+    print(uiErr("unknown pack subcommand: " + sub + " (use: ls, info, update)"))
+    return 1
 }
 
 func cmdLearn(args: List<str>) -> int {
@@ -666,14 +784,27 @@ func cmdDispatchInner(args: List<str>) -> int {
         }
         doAp = true
         spec = ""
-        for i in range(1, len(args)) {
-            if args[i] == "--no-apply" { doAp = false }
-            else if !args[i].startsWith("-") { spec = args[i] }
+        hosts = List<str>()
+        i = 1
+        while i < len(args) {
+            if args[i] == "--no-apply" { doAp = false; i += 1 }
+            else if args[i] == "--hosts" && i + 1 < len(args) {
+                hosts = hostParseList(args[i + 1])
+                i += 2
+            } else if !args[i].startsWith("-") {
+                spec = args[i]
+                i += 1
+            } else {
+                i += 1
+            }
         }
-        er = extGet(spec, doAp)
+        er = extGetWithOpts(spec, doAp, hosts)
         if !er.ok { print(uiErr(er.message)); return 1 }
         print(uiOk(er.message))
         return 0
+    }
+    if cmd == "pack" || cmd == "packs" {
+        return cmdPack(args)
     }
     if cmd == "rm" || cmd == "remove" {
         if len(args) < 2 {

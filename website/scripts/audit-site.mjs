@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { verifyEntities } from "./verify-entities.mjs";
 
 const websiteDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const repoRoot = path.resolve(websiteDir, "..");
@@ -25,6 +26,8 @@ const VALID_UPPED_SUBCMDS = new Set([
   "mcp",
   "mem",
   "memory",
+  "pack",
+  "packs",
   "plug",
   "pull",
   "rm",
@@ -219,8 +222,14 @@ async function main() {
     }
   }
 
+  // 7. Verify zero literal or double-escaped HTML entities in .upx sources, built HTML, and JS bundles
+  const entityRes = verifyEntities();
+  for (const ef of entityRes.failures) {
+    fail(`HTML entity check: ${ef}`);
+  }
+
   console.log(
-    `[audit-site] checked ${cssFiles.length} CSS file(s), ${htmlFiles.length} HTML route(s), ${checkedJson} JSON snippet(s), ${checkedCmds} CLI snippet(s), ${textFiles.length} doc/source file(s).`
+    `[audit-site] checked ${cssFiles.length} CSS file(s), ${htmlFiles.length} HTML route(s), ${checkedJson} JSON snippet(s), ${checkedCmds} CLI snippet(s), ${textFiles.length} doc/source file(s), ${entityRes.jsCount} JS bundle/SSR file(s).`
   );
   reportAndExit();
 }

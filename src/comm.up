@@ -7,6 +7,7 @@ import term
 import signal
 import time
 import crypto
+import asyncio
 import JoinCode, codeDecode, codeIsIpv6, codeFormatHostPort from upcom.core.code
 import net6LocalIpv6 from upcom.transport.net6
 import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip, protoBuildPresenceJson from upcom.core.protocol
@@ -495,6 +496,23 @@ func commResolvePassphrase(explicitPass: str) -> str {
     return os.env("UPPED_FED_PASS")
 }
 
+# Reactively drains the initial post-handshake peers/presence frames without
+# stalling for the full timeout when no chat inbox message arrives.
+func commSyncInitialPeers(cli: GroupClient, maxWaitMs: int) -> nil {
+    if !cli.isConnected() || cli.loopId == 0 { return }
+    if cli.channel.rxFrames > 0 { return }
+    n = asyncio.loopWait(cli.loopId, maxWaitMs)
+    if n > 0 {
+        _ = cli.drainReadable()
+    }
+}
+
+func commFlushBeforeDisconnect(cli: GroupClient) -> nil {
+    if !cli.channel.fastPlain && os.platform() == "windows" {
+        time.sleepMs(5)
+    }
+}
+
 func commHost(args: List<str>) -> int {
     name = os.hostname()
     bindHost = "0.0.0.0"
@@ -645,7 +663,7 @@ func commJoin(args: List<str>) -> int {
         }
         return 1
     }
-    cli.waitReactive(80)
+    commSyncInitialPeers(cli, 80)
     print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer + " via " + cli.channel.transport))
     print(uiKv("peers", cli.peers.join(", ")))
     io.flush()
@@ -720,7 +738,7 @@ func commSend(args: List<str>) -> int {
         return 1
     }
     ok = cli.sendMessage(target, msg)
-    time.sleepMs(20)
+    commFlushBeforeDisconnect(cli)
     cli.disconnect()
     if !ok {
         print(uiErr("failed to send message"))
@@ -762,7 +780,7 @@ func commFile(args: List<str>) -> int {
         return 1
     }
     n = cli.sendFile(target, fp)
-    time.sleepMs(30)
+    commFlushBeforeDisconnect(cli)
     cli.disconnect()
     if n == 0 {
         print(uiErr("failed to send file: " + fp))
@@ -811,7 +829,7 @@ func commClip(args: List<str>) -> int {
         return 1
     }
     ok = cli.sendClipboard(target, txt)
-    time.sleepMs(20)
+    commFlushBeforeDisconnect(cli)
     cli.disconnect()
     if !ok {
         print(uiErr("failed pushing clipboard"))
@@ -912,7 +930,7 @@ func commPeers(args: List<str>) -> int {
         print(uiErr(cli.channel.err))
         return 1
     }
-    cli.waitReactive(80)
+    commSyncInitialPeers(cli, 80)
     print(uiInfo("peers (" + str(len(cli.peers)) + "): " + cli.peers.join(", ")))
     cli.disconnect()
     return 0
@@ -1147,7 +1165,7 @@ func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json
             msg = state.client.channel.err + "\n" + steps.join("\n")
             return commMcpTextResult(msg, true)
         }
-        state.client.waitReactive(80)
+        commSyncInitialPeers(state.client, 80)
         state.mode = "client"
         out = json.object()
         out.setStr("role", "client")

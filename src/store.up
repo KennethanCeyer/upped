@@ -286,12 +286,19 @@ func storeRemoveMcp(rawName: str) -> bool {
     return storeSaveManifest(doc)
 }
 
-func storeRecordPack(packId: str, url: str, skillNames: List<str>, mcpNames: List<str>) -> bool {
+func storeRecordPackWithRef(packId: str, url: str, refName: str, skillNames: List<str>, mcpNames: List<str>) -> bool {
     doc = storeLoadManifest()
     packs = doc.get("packs")
+    prevHosts = List<str>()
+    if packs.has(packId) {
+        prevHosts = hostEntryHosts(packs.get(packId))
+    }
     p = json.object()
     p.setStr("id", packId)
     p.setStr("url", url)
+    if refName.trim() != "" {
+        p.setStr("ref", refName.trim())
+    }
     p.setInt("installedAt", time.nowSec())
     sj = json.array()
     for i in range(len(skillNames)) { sj.pushStr(skillNames[i]) }
@@ -299,9 +306,16 @@ func storeRecordPack(packId: str, url: str, skillNames: List<str>, mcpNames: Lis
     for i in range(len(mcpNames)) { mj.pushStr(mcpNames[i]) }
     p.set("skills", sj)
     p.set("mcp", mj)
+    if len(prevHosts) > 0 {
+        p.set("hosts", hostListToJson(prevHosts))
+    }
     packs.set(packId, p)
     doc.set("packs", packs)
     return storeSaveManifest(doc)
+}
+
+func storeRecordPack(packId: str, url: str, skillNames: List<str>, mcpNames: List<str>) -> bool {
+    return storeRecordPackWithRef(packId, url, "", skillNames, mcpNames)
 }
 
 func storeRemovePack(packId: str) -> bool {
@@ -309,25 +323,61 @@ func storeRemovePack(packId: str) -> bool {
     packs = doc.get("packs")
     if !packs.has(packId) { return false }
     p = packs.get(packId)
+
+    rmSkills = Map<str, bool>()
     pskills = p.get("skills")
     for i in range(pskills.len()) {
-        storeRemoveSkill(pskills.at(i).asStr())
+        sn = sanitizeName(pskills.at(i).asStr())
+        rmSkills[sn] = true
+        sp = path.join(path.join(uppedSkillsDir(), sn), "SKILL.md")
+        if file.exists(sp) { file.remove(sp) }
     }
+
+    rmMcps = Map<str, bool>()
     pmcps = p.get("mcp")
     for i in range(pmcps.len()) {
-        storeRemoveMcp(pmcps.at(i).asStr())
+        mn = sanitizeName(pmcps.at(i).asStr())
+        rmMcps[mn] = true
+        mp = path.join(uppedMcpDir(), mn + ".json")
+        if file.exists(mp) { file.remove(mp) }
     }
-    doc2 = storeLoadManifest()
-    packs2 = doc2.get("packs")
-    newPacks = json.object()
-    ks = packs2.keys()
-    for i in range(len(ks)) {
-        if ks[i] != packId {
-            newPacks.set(ks[i], packs2.get(ks[i]))
+
+    skills = doc.get("skills")
+    newSkills = json.object()
+    sks = skills.keys()
+    for i in range(len(sks)) {
+        if !rmSkills.has(sks[i]) {
+            newSkills.set(sks[i], skills.get(sks[i]))
         }
     }
-    doc2.set("packs", newPacks)
-    return storeSaveManifest(doc2)
+    doc.set("skills", newSkills)
+
+    mcps = doc.get("mcp")
+    newMcps = json.object()
+    mks = mcps.keys()
+    for i in range(len(mks)) {
+        if !rmMcps.has(mks[i]) {
+            newMcps.set(mks[i], mcps.get(mks[i]))
+        }
+    }
+    doc.set("mcp", newMcps)
+
+    newPacks = json.object()
+    pks = packs.keys()
+    for i in range(len(pks)) {
+        if pks[i] != packId {
+            newPacks.set(pks[i], packs.get(pks[i]))
+        }
+    }
+    doc.set("packs", newPacks)
+    return storeSaveManifest(doc)
+}
+
+func storeSortedKeys(obj: Json) -> List<str> {
+    if !obj.isValid() || obj.kind() != "object" { return List<str>() }
+    ks = obj.keys()
+    ks.sort()
+    return ks
 }
 
 func storeSkillNames() -> List<str> {

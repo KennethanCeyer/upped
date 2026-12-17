@@ -5,11 +5,13 @@ import file
 import path
 import json
 import process
+import term
 import uppedRoot, shellQuote, sanitizeName, isAbsPath, nullRedir, execBin, removeDirTree, copyDirTree from paths
-import storeInit, storeSaveSkill, storeSaveMcp, storeSetHosts, storeRecordPack, storeRemovePack, storePackDir from store
-import hostEntryHosts from host
+import storeInit, storeLoadManifest, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeSetHosts, storeRecordPackWithRef, storeRemovePack, storePackDir, storeSortedKeys from store
+import hostEntryHosts, hostEntryActive from host
 import applyToAgents from apply
 import syncGitBin from sync
+import uiHeader, uiSection, uiKv, uiRow from ui
 
 class ExtResult {
     ok: bool
@@ -55,6 +57,52 @@ func extNormalizeSpec(spec: str) -> List<str> {
     return [s, url, refName]
 }
 
+func extImportMcpObject(nm: str, packId: str, doc: Json, res: ExtResult) {
+    cmd = ""
+    if doc.has("command") { cmd = doc.get("command").asStr() }
+    if cmd == "" && doc.has("url") { cmd = doc.get("url").asStr() }
+    if cmd == "" && doc.has("serverUrl") { cmd = doc.get("serverUrl").asStr() }
+    if cmd == "" { return }
+    args = List<str>()
+    if doc.has("args") && doc.get("args").kind() == "array" {
+        aj = doc.get("args")
+        for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
+    }
+    eks = List<str>()
+    evs = List<str>()
+    if doc.has("env") && doc.get("env").kind() == "object" {
+        ej = doc.get("env")
+        ks = ej.keys()
+        ks.sort()
+        for k in range(len(ks)) {
+            eks.push(ks[k])
+            evs.push(ej.get(ks[k]).asStr())
+        }
+    }
+    hks = List<str>()
+    hvs = List<str>()
+    if doc.has("headers") && doc.get("headers").kind() == "object" {
+        hj = doc.get("headers")
+        hk = hj.keys()
+        hk.sort()
+        for k in range(len(hk)) {
+            hks.push(hk[k])
+            hvs.push(hj.get(hk[k]).asStr())
+        }
+    }
+    lazy = false
+    if doc.has("lazy") { lazy = doc.get("lazy").asBool() }
+    storeSaveMcp(nm, "pack:" + packId, cmd, args, eks, evs, lazy)
+    if len(hks) > 0 {
+        storeSaveMcpHeaders(nm, hks, hvs)
+    }
+    mHosts = hostEntryHosts(doc)
+    if len(mHosts) > 0 {
+        storeSetHosts("mcp", nm, mHosts)
+    }
+    res.mcpsAdded.push(sanitizeName(nm))
+}
+
 func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
     # 1. Check skills/ directory
     skDir = path.join(srcDir, "skills")
@@ -87,7 +135,7 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
         }
     }
 
-    # 2. Check mcp/ directory (individual JSON files)
+    # 2. Check mcp/ directory (individual JSON files; supports stdio command and HTTP/SSE url + headers)
     mDir = path.join(srcDir, "mcp")
     if file.isDir(mDir) {
         entries = file.listDir(mDir)
@@ -102,33 +150,7 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
             if doc.has("name") && doc.get("name").asStr() != "" {
                 nm = doc.get("name").asStr()
             }
-            cmd = ""
-            if doc.has("command") { cmd = doc.get("command").asStr() }
-            if cmd == "" { continue }
-            args = List<str>()
-            if doc.has("args") && doc.get("args").kind() == "array" {
-                aj = doc.get("args")
-                for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
-            }
-            eks = List<str>()
-            evs = List<str>()
-            if doc.has("env") && doc.get("env").kind() == "object" {
-                ej = doc.get("env")
-                ks = ej.keys()
-                ks.sort()
-                for k in range(len(ks)) {
-                    eks.push(ks[k])
-                    evs.push(ej.get(ks[k]).asStr())
-                }
-            }
-            lazy = false
-            if doc.has("lazy") { lazy = doc.get("lazy").asBool() }
-            storeSaveMcp(nm, "pack:" + packId, cmd, args, eks, evs, lazy)
-            mHosts = hostEntryHosts(doc)
-            if len(mHosts) > 0 {
-                storeSetHosts("mcp", nm, mHosts)
-            }
-            res.mcpsAdded.push(sanitizeName(nm))
+            extImportMcpObject(nm, packId, doc, res)
         }
     }
 
@@ -149,36 +171,14 @@ func extImportFromDir(srcDir: str, packId: str, res: ExtResult) {
                 }
                 if already { continue }
                 srv = mcps.get(mn)
-                if srv.kind() != "object" || !srv.has("command") { continue }
-                cmd = srv.get("command").asStr()
-                if cmd == "" { continue }
-                args = List<str>()
-                if srv.has("args") && srv.get("args").kind() == "array" {
-                    aj = srv.get("args")
-                    for k in range(aj.len()) { args.push(aj.at(k).asStr()) }
-                }
-                eks = List<str>()
-                evs = List<str>()
-                if srv.has("env") && srv.get("env").kind() == "object" {
-                    ej = srv.get("env")
-                    ek = ej.keys()
-                    for k in range(len(ek)) {
-                        eks.push(ek[k])
-                        evs.push(ej.get(ek[k]).asStr())
-                    }
-                }
-                storeSaveMcp(mn, "pack:" + packId, cmd, args, eks, evs, false)
-                mHosts2 = hostEntryHosts(srv)
-                if len(mHosts2) > 0 {
-                    storeSetHosts("mcp", mn, mHosts2)
-                }
-                res.mcpsAdded.push(sanitizeName(mn))
+                if srv.kind() != "object" { continue }
+                extImportMcpObject(mn, packId, srv, res)
             }
         }
     }
 }
 
-func extGet(spec: str, doApply: bool) -> ExtResult {
+func extGetWithOpts(spec: str, doApply: bool, hosts: List<str>) -> ExtResult {
     storeInit()
     if spec.trim() == "" {
         return ExtResult(false, "extension spec required (example: upped get owner/repo)")
@@ -187,6 +187,13 @@ func extGet(spec: str, doApply: bool) -> ExtResult {
     packId = parts[0]
     cloneUrl = parts[1]
     refName = parts[2]
+
+    # Preserve existing pack host rule if re-installing/updating without explicit override
+    prevHosts = List<str>()
+    existingDoc = storeLoadManifest()
+    if existingDoc.get("packs").has(packId) {
+        prevHosts = hostEntryHosts(existingDoc.get("packs").get(packId))
+    }
 
     dstDir = storePackDir(packId)
     if file.isDir(dstDir) {
@@ -215,21 +222,32 @@ func extGet(spec: str, doApply: bool) -> ExtResult {
         removeDirTree(dstDir)
         return ExtResult(false, "no upped skills or MCP entries found in " + spec)
     }
-    storeRecordPack(packId, cloneUrl, res.skillsAdded, res.mcpsAdded)
-    mf = path.join(dstDir, "upped.json")
-    if !file.exists(mf) { mf = path.join(dstDir, "plugins/claude-plugin.json") }
-    if file.exists(mf) {
-        pdoc = json.parse(file.readAll(mf))
-        pHosts = hostEntryHosts(pdoc)
-        if len(pHosts) > 0 {
-            storeSetHosts("pack", packId, pHosts)
+    storeRecordPackWithRef(packId, cloneUrl, refName, res.skillsAdded, res.mcpsAdded)
+
+    effectiveHosts = hosts
+    if len(effectiveHosts) == 0 {
+        mf = path.join(dstDir, "upped.json")
+        if !file.exists(mf) { mf = path.join(dstDir, "plugins/claude-plugin.json") }
+        if file.exists(mf) {
+            pdoc = json.parse(file.readAll(mf))
+            effectiveHosts = hostEntryHosts(pdoc)
         }
+    }
+    if len(effectiveHosts) == 0 {
+        effectiveHosts = prevHosts
+    }
+    if len(effectiveHosts) > 0 {
+        storeSetHosts("pack", packId, effectiveHosts)
     }
     if doApply {
         applyToAgents("all", false)
     }
     res.message = "installed " + packId + " (" + str(len(res.skillsAdded)) + " skill, " + str(len(res.mcpsAdded)) + " mcp)"
     return res
+}
+
+func extGet(spec: str, doApply: bool) -> ExtResult {
+    return extGetWithOpts(spec, doApply, List<str>())
 }
 
 func extRemove(packId: str) -> ExtResult {
@@ -244,4 +262,112 @@ func extRemove(packId: str) -> ExtResult {
     res = ExtResult(true, "removed pack " + pid)
     res.packId = pid
     return res
+}
+
+func extUpdatePack(packId: str, doApply: bool) -> ExtResult {
+    pid = packId.trim()
+    if pid == "" { return ExtResult(false, "pack id required") }
+    doc = storeLoadManifest()
+    packs = doc.get("packs")
+    if !packs.has(pid) {
+        return ExtResult(false, "pack not found: " + pid)
+    }
+    p = packs.get(pid)
+    url = p.get("url").asStr().trim()
+    if url == "" {
+        return ExtResult(false, "pack '" + pid + "' has no recorded source URL")
+    }
+    refName = ""
+    if p.has("ref") { refName = p.get("ref").asStr().trim() }
+    spec = url
+    if refName != "" { spec = url + "@" + refName }
+    prevHosts = hostEntryHosts(p)
+    res = extGetWithOpts(spec, doApply, prevHosts)
+    if res.ok {
+        res.message = "updated " + res.packId + " (" + str(len(res.skillsAdded)) + " skill, " + str(len(res.mcpsAdded)) + " mcp)"
+    }
+    return res
+}
+
+func extUpdateAll(doApply: bool) -> List<ExtResult> {
+    out = List<ExtResult>()
+    doc = storeLoadManifest()
+    pks = storeSortedKeys(doc.get("packs"))
+    for i in range(len(pks)) {
+        out.push(extUpdatePack(pks[i], false))
+    }
+    if doApply && len(pks) > 0 {
+        applyToAgents("all", false)
+    }
+    return out
+}
+
+func extFormatList() -> str {
+    doc = storeLoadManifest()
+    packs = doc.get("packs")
+    pks = storeSortedKeys(packs)
+    sb = StrBuf()
+    sb.append(uiHeader("upped packs", str(len(pks)) + " installed") + "\n")
+    if len(pks) == 0 {
+        sb.append("  " + term.dim("no extension packs installed. install with: upped get <owner/repo>") + "\n")
+        return sb.str()
+    }
+    for i in range(len(pks)) {
+        pid = pks[i]
+        p = packs.get(pid)
+        skCount = 0
+        if p.has("skills") && p.get("skills").kind() == "array" { skCount = p.get("skills").len() }
+        mcCount = 0
+        if p.has("mcp") && p.get("mcp").kind() == "array" { mcCount = p.get("mcp").len() }
+        refTag = ""
+        if p.has("ref") && p.get("ref").asStr() != "" { refTag = "@" + p.get("ref").asStr() }
+        hs = hostEntryHosts(p)
+        hostNote = ""
+        if len(hs) > 0 {
+            st = "active"
+            if !hostEntryActive(p) { st = "inactive" }
+            hostNote = " [hosts: " + hs.join(",") + " · " + st + "]"
+        }
+        badge = str(skCount) + "sk/" + str(mcCount) + "mcp"
+        sb.append(uiRow(pid + refTag, badge, p.get("url").asStr() + hostNote) + "\n")
+    }
+    return sb.str()
+}
+
+func extFormatInfo(packId: str) -> str {
+    pid = packId.trim()
+    doc = storeLoadManifest()
+    packs = doc.get("packs")
+    if !packs.has(pid) { return "" }
+    p = packs.get(pid)
+    refVal = "default"
+    if p.has("ref") && p.get("ref").asStr() != "" { refVal = p.get("ref").asStr() }
+    sks = List<str>()
+    if p.has("skills") && p.get("skills").kind() == "array" {
+        sa = p.get("skills")
+        for i in range(sa.len()) { sks.push(sa.at(i).asStr()) }
+    }
+    mcs = List<str>()
+    if p.has("mcp") && p.get("mcp").kind() == "array" {
+        ma = p.get("mcp")
+        for i in range(ma.len()) { mcs.push(ma.at(i).asStr()) }
+    }
+    hs = hostEntryHosts(p)
+    hostStr = "all hosts"
+    if len(hs) > 0 {
+        st = "active"
+        if !hostEntryActive(p) { st = "inactive" }
+        hostStr = hs.join(", ") + " (" + st + ")"
+    }
+    skVal = "none"
+    if len(sks) > 0 { skVal = sks.join(", ") }
+    mcVal = "none"
+    if len(mcs) > 0 { mcVal = mcs.join(", ") }
+    return uiHeader("upped pack", pid) + "\n" +
+        uiKv("source", p.get("url").asStr()) + "\n" +
+        uiKv("ref", refVal) + "\n" +
+        uiKv("hosts", hostStr) + "\n" +
+        uiKv("path", storePackDir(pid)) + "\n" +
+        uiKv("skills", skVal) + "\n" +
+        uiKv("mcp", mcVal) + "\n"
 }

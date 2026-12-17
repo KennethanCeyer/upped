@@ -5,18 +5,18 @@ import io
 import json
 import os
 import term
-import storeLoadManifest, storeSkillNames, storeMcpNames, storePackNames, storeSetHosts from store
+import storeLoadManifest, storeSortedKeys, storeSetHosts from store
 import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches from host
 import scannerScanAll, scannerDetectAgents from scanner
 import applyToAgents from apply
 import syncPush, syncCheckPrivateTier from sync
-import extGet from extensions
+import extGetWithOpts from extensions
 import memAdd, memFind, memList, memTotalTokens from memory
 import usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
 import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
-import routeLoadConfig, routeFormatTable, routeExecute from router
+import routeLoadConfig, routeFormatTable, routeFormatJson, routeExplain, routeFormatExplain, routeFormatExplainJson, routeExecuteTagged from router
 import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
 import certAppendMcpTools, certIsMcpTool, certDispatchMcpTool from cert_transfer
 import totpAppendMcpTools, totpIsMcpTool, totpDispatchMcpTool from totp
@@ -86,6 +86,7 @@ func mcpBuildToolsList() -> Json {
 
     pGet = json.object()
     pGet.set("spec", mcpProp("string", "Public extension repo slug (owner/repo) or URL"))
+    pGet.set("hosts", mcpProp("string", "Optional comma-separated host patterns to scope the installed pack"))
     tools.push(mcpMakeTool("upped_get", "Pull and install a public upped community extension", pGet, ["spec"]))
 
     pMemSave = json.object()
@@ -109,15 +110,22 @@ func mcpBuildToolsList() -> Json {
     pTune.set("apply", mcpProp("boolean", "Apply safe context and token optimizations"))
     tools.push(mcpMakeTool("upped_tune", "Analyze and optimize context token overhead across MCPs, skills, and memory", pTune, List<str>()))
 
-    tools.push(mcpMakeTool("upped_route", "Inspect agent routing priorities, token budgets, modes, and remaining quota", json.object(), List<str>()))
+    pRoute = json.object()
+    pRoute.set("explain", mcpProp("boolean", "Explain full candidate priority evaluation and skip reasons"))
+    pRoute.set("tag", mcpProp("string", "Optional task profile tag filter (e.g. fast, review, code)"))
+    pRoute.set("prompt", mcpProp("string", "Optional sample prompt for command preview when explain=true"))
+    pRoute.set("mode", mcpProp("string", "Optional portable execution mode override for explain"))
+    pRoute.set("format", mcpProp("string", "Output format: text (default) or json"))
+    tools.push(mcpMakeTool("upped_route", "Inspect or explain agent routing priorities, tags, token budgets, modes, and remaining quota", pRoute, List<str>()))
 
     pRun = json.object()
     pRun.set("prompt", mcpProp("string", "Prompt to route and execute"))
     pRun.set("agent", mcpProp("string", "Optional explicit agent override"))
     pRun.set("model", mcpProp("string", "Optional model override"))
     pRun.set("mode", mcpProp("string", "Portable execution mode: safe, auto, sandbox, or yolo"))
+    pRun.set("tag", mcpProp("string", "Optional task profile tag filter (e.g. fast, review, code)"))
     pRun.set("dryRun", mcpProp("boolean", "Preview chosen route and native CLI flags without executing"))
-    tools.push(mcpMakeTool("upped_run", "Route and execute a prompt across configured agents by priority and token quota", pRun, ["prompt"]))
+    tools.push(mcpMakeTool("upped_run", "Route and execute a prompt across configured agents by priority, tags, and token quota", pRun, ["prompt"]))
 
     commAppendMcpTools(tools)
     certAppendMcpTools(tools)
@@ -173,9 +181,10 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         return mcpToolTextResult(learnFormat(rep).trim(), rep.status == "blocked" || rep.status == "failed")
     }
     if name == "upped_list" {
-        skills = storeSkillNames()
-        mcps = storeMcpNames()
-        packs = storePackNames()
+        doc = storeLoadManifest()
+        skills = storeSortedKeys(doc.get("skills"))
+        mcps = storeSortedKeys(doc.get("mcp"))
+        packs = storeSortedKeys(doc.get("packs"))
         mems = memList()
         agents = scannerDetectAgents()
         out = "agents: " + agents.join(", ") + "\n" +
@@ -333,8 +342,10 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
     }
     if name == "upped_get" {
         spec = ""
+        hosts = List<str>()
         if args.has("spec") { spec = args.get("spec").asStr() }
-        er = extGet(spec, true)
+        if args.has("hosts") { hosts = hostParseList(args.get("hosts").asStr()) }
+        er = extGetWithOpts(spec, true, hosts)
         return mcpToolTextResult(er.message, !er.ok)
     }
     if name == "upped_memory_save" {
@@ -382,6 +393,22 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
     }
     if name == "upped_route" {
         cfg = routeLoadConfig()
+        doExplain = false
+        tagFlt = ""
+        pr = ""
+        md = ""
+        fmt = "text"
+        if args.has("explain") { doExplain = args.get("explain").asBool() }
+        if args.has("tag") { tagFlt = args.get("tag").asStr() }
+        if args.has("prompt") { pr = args.get("prompt").asStr() }
+        if args.has("mode") { md = args.get("mode").asStr() }
+        if args.has("format") && args.get("format").asStr() != "" { fmt = args.get("format").asStr().toLower() }
+        if doExplain || tagFlt != "" {
+            rep = routeExplain(cfg, pr, "", "", md, tagFlt, false)
+            if fmt == "json" { return mcpToolTextResult(routeFormatExplainJson(rep), !rep.ok) }
+            return mcpToolTextResult(routeFormatExplain(rep).trim(), !rep.ok)
+        }
+        if fmt == "json" { return mcpToolTextResult(routeFormatJson(cfg), false) }
         return mcpToolTextResult(routeFormatTable(cfg).trim(), false)
     }
     if name == "upped_run" {
@@ -389,13 +416,15 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         ag = ""
         mdl = ""
         md = ""
+        tagFlt = ""
         dry = false
         if args.has("prompt") { pr = args.get("prompt").asStr() }
         if args.has("agent") { ag = args.get("agent").asStr() }
         if args.has("model") { mdl = args.get("model").asStr() }
         if args.has("mode") { md = args.get("mode").asStr() }
+        if args.has("tag") { tagFlt = args.get("tag").asStr() }
         if args.has("dryRun") { dry = args.get("dryRun").asBool() }
-        rr = routeExecute(pr, ag, mdl, md, List<str>(), dry)
+        rr = routeExecuteTagged(pr, ag, mdl, md, tagFlt, List<str>(), dry)
         if !rr.ok { return mcpToolTextResult(rr.message, true) }
         if dry {
             return mcpToolTextResult(rr.message + "\ncommand: " + rr.commandLine, false)

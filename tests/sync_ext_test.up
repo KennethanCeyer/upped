@@ -3,11 +3,15 @@
 import os
 import file
 import path
+import json
 import process
-import shellQuote, isWindows, removeDirTree from paths
+import term
+import shellQuote, isWindows, hasCommand, removeDirTree from paths
 import storeInit, storeSaveSkill, storeSkillNames, storeMcpNames, storePackNames, storeLoadManifest from store
 import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncHistory, syncRollback, syncScanStoreSecrets from sync
-import extNormalizeSpec, extGet, extRemove from extensions
+import extNormalizeSpec, extGet, extGetWithOpts, extRemove, extUpdatePack, extUpdateAll, extFormatList, extFormatInfo from extensions
+import cmdDispatch from commands
+import mcpHandleRequest from mcp
 
 func syncMockPath(iso: str, name: str) -> str {
     if isWindows() { return path.join(iso, name + ".cmd") }
@@ -304,5 +308,83 @@ test "one-line public community extension pull and remove" {
     assertTrue(rm1.ok)
     assertFalse(extRemove("missing-pack").ok)
 
+    removeDirTree(iso)
+}
+
+test "extension pack lifecycle: HTTP/SSE MCP headers, --hosts scoping, pack ls/info/update, and MCP" {
+    iso = makeSyncSandbox("pack_lifecycle")
+    term.setColor(false)
+    os.setEnv("UPPED_HOST", "gpu-node-1.internal")
+
+    # Empty pack list & missing info/update error paths
+    assertTrue(extFormatList().contains("no extension packs installed"))
+    assertEq(extFormatInfo("missing-pack"), "")
+    assertFalse(extUpdatePack("", false).ok)
+    assertFalse(extUpdatePack("missing-pack", false).ok)
+    assertEq(cmdDispatch(["pack", "ls"]), 0)
+    assertEq(cmdDispatch(["pack", "info"]), 1)
+    assertEq(cmdDispatch(["pack", "info", "missing-pack"]), 1)
+    assertEq(cmdDispatch(["pack", "update"]), 0)
+    assertEq(cmdDispatch(["pack", "badsub"]), 1)
+
+    # Create a local extension pack containing a skill, an HTTP/SSE MCP with secret header, and an inline serverUrl MCP
+    extDir = path.join(iso, "remote-kit.upped")
+    file.mkdirAll(path.join(extDir, "skills/gpu-tune"))
+    file.writeAll(path.join(extDir, "skills/gpu-tune/SKILL.md"), "---\ndescription: GPU tuning v1\n---\n# GPU Tune v1\n")
+    file.mkdirAll(path.join(extDir, "mcp"))
+    file.writeAll(
+        path.join(extDir, "mcp/cloud-api.json"),
+        """{"name":"cloud-api","url":"https://mcp.example.com/sse","headers":{"Authorization":"Bearer tok_secret_1234567890"}}"""
+    )
+    file.writeAll(
+        path.join(extDir, "upped.json"),
+        """{"schema":"upped/v1","mcp":{"sse-alt":{"serverUrl":"https://alt.example.com/mcp","headers":{"X-Api-Key":"sk-secret-key-999"}}}}"""
+    )
+
+    # Install via CLI with --hosts scoping
+    assertEq(cmdDispatch(["get", extDir, "--hosts", "gpu-*", "--no-apply"]), 0)
+    doc1 = storeLoadManifest()
+    assertTrue(doc1.get("packs").has("remote-kit"))
+    assertEq(doc1.get("mcp").get("cloud-api").get("command").asStr(), "https://mcp.example.com/sse")
+    assertTrue(doc1.get("mcp").get("cloud-api").get("headers").get("Authorization").asStr().contains("${"))
+    assertEq(doc1.get("mcp").get("sse-alt").get("command").asStr(), "https://alt.example.com/mcp")
+    assertTrue(doc1.get("mcp").get("sse-alt").get("headers").get("X-Api-Key").asStr().contains("${"))
+    assertEq(doc1.get("packs").get("remote-kit").get("hosts").at(0).asStr(), "gpu-*")
+
+    # Inspect via pack ls and pack info
+    lsOut = extFormatList()
+    assertTrue(lsOut.contains("remote-kit"))
+    assertTrue(lsOut.contains("1sk/2mcp"))
+    assertTrue(lsOut.contains("gpu-*"))
+    infoOut = extFormatInfo("remote-kit")
+    assertTrue(infoOut.contains("gpu-tune"))
+    assertTrue(infoOut.contains("cloud-api"))
+    assertTrue(infoOut.contains("gpu-*"))
+    assertEq(cmdDispatch(["packs", "ls"]), 0)
+    assertEq(cmdDispatch(["pack", "info", "remote-kit"]), 0)
+
+    # Modify source pack v2 and run pack update (must pull v2 AND preserve host rules!)
+    file.writeAll(path.join(extDir, "skills/gpu-tune/SKILL.md"), "---\ndescription: GPU tuning v2\n---\n# GPU Tune v2\n")
+    assertEq(cmdDispatch(["pack", "update", "remote-kit", "--no-apply"]), 0)
+    doc2 = storeLoadManifest()
+    assertEq(doc2.get("skills").get("gpu-tune").get("description").asStr(), "GPU tuning v2")
+    assertEq(doc2.get("packs").get("remote-kit").get("hosts").at(0).asStr(), "gpu-*")
+
+    # Update all installed packs via CLI
+    assertEq(cmdDispatch(["pack", "update", "--all", "--no-apply"]), 0)
+    assertEq(cmdDispatch(["pack", "update", "missing-pack"]), 1)
+
+    # MCP upped_get with hosts parameter
+    mGet = json.parse(mcpHandleRequest("{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_get\",\"arguments\":{\"spec\":\"" + extDir.replace("\\", "\\\\") + "\",\"hosts\":\"gpu-*,workstation-*\"}}}"))
+    assertTrue(mGet.get("result").get("content").at(0).get("text").asStr().contains("installed remote-kit"))
+    assertEq(storeLoadManifest().get("packs").get("remote-kit").get("hosts").len(), 2)
+
+    # Check hasCommand fast PATH resolution on relative and missing commands
+    assertFalse(hasCommand(""))
+    assertFalse(hasCommand("definitely_missing_upped_cmd_xyz_999"))
+    assertFalse(hasCommand("./definitely_missing_rel_bin_999"))
+
+    os.setEnv("UPPED_HOST", "")
+    term.resetColor()
     removeDirTree(iso)
 }
