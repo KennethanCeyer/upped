@@ -3,7 +3,7 @@
 import file
 import path
 import json
-import uppedMemoryFile, removeDirTree from paths
+import upHomeDir, uppedMemoryFile, removeDirTree from paths
 import storeLoadManifest, storeReadSkill from store
 import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
 import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
@@ -110,6 +110,42 @@ func applyCollectInactivePluginAssets(plugins: Json, blockedSkills: List<str>, b
     }
 }
 
+func applyExpandHome(val: str) -> str {
+    if val == "~" { return upHomeDir() }
+    if val.startsWith("~/") {
+        rest = val.readN(2, len(val) - 2).toStr()
+        return path.join(upHomeDir(), rest)
+    }
+    return val
+}
+
+func applyLooksLikeLocalPath(p: str) -> bool {
+    if p == "" { return false }
+    if p.startsWith("/") || p.startsWith("./") || p.startsWith("../") {
+        return true
+    }
+    if len(p) >= 3 {
+        c1 = p.readN(1, 2).toStr()
+        if c1 == ":\\" || c1 == ":/" {
+            return true
+        }
+    }
+    return false
+}
+
+func applyMcpMissingLocalTarget(cmd: str, args: Json) -> bool {
+    if applyLooksLikeLocalPath(cmd) && !file.exists(cmd) {
+        return true
+    }
+    if args.isValid() && args.kind() == "array" && args.len() > 0 {
+        first = args.at(0).asStr()
+        if applyLooksLikeLocalPath(first) && !file.exists(first) {
+            return true
+        }
+    }
+    return false
+}
+
 func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryRun: bool, rep: ApplyReport) {
     ks = mcpsDoc.keys()
     ks.sort()
@@ -142,21 +178,45 @@ func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryR
             continue
         }
         entry = json.object()
-        cmd = src.get("command").asStr()
+        cmd = applyExpandHome(src.get("command").asStr())
         if cmd.startsWith("http://") || cmd.startsWith("https://") {
             entry.setStr("url", cmd)
             if src.has("headers") && src.get("headers").kind() == "object" {
                 entry.set("headers", src.get("headers"))
             }
         } else {
-            entry.setStr("command", cmd)
+            expandedArgs = json.array()
             if src.has("args") && src.get("args").kind() == "array" {
-                entry.set("args", src.get("args"))
-            } else {
-                entry.set("args", json.array())
+                rawArgs = src.get("args")
+                for ai in range(rawArgs.len()) {
+                    expandedArgs.pushStr(applyExpandHome(rawArgs.at(ai).asStr()))
+                }
             }
+            if applyMcpMissingLocalTarget(cmd, expandedArgs) {
+                rep.mcpsSkipped += 1
+                rep.actions.push("skip mcp " + name + " (missing local target on host)")
+                excluded.push(name)
+                if !dryRun && spec.id == "codex" {
+                    plugRemoveCodexMcp(path.join(spec.rootDir, "config.toml"), name)
+                }
+                continue
+            }
+            entry.setStr("command", cmd)
+            entry.set("args", expandedArgs)
             if src.has("env") && src.get("env").kind() == "object" {
-                entry.set("env", src.get("env"))
+                rawEnv = src.get("env")
+                expandedEnv = json.object()
+                eks = rawEnv.keys()
+                for ei in range(len(eks)) {
+                    ek = eks[ei]
+                    ev = rawEnv.get(ek)
+                    if ev.kind() == "string" {
+                        expandedEnv.setStr(ek, applyExpandHome(ev.asStr()))
+                    } else {
+                        expandedEnv.set(ek, ev)
+                    }
+                }
+                entry.set("env", expandedEnv)
             }
         }
         servers.set(name, entry)

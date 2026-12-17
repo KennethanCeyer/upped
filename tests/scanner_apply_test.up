@@ -128,3 +128,71 @@ test "apply propagates skills, merges MCP safely, and manages memory block idemp
 
     removeDirTree(iso)
 }
+
+test "apply expands tilde paths and prunes MCP servers with missing local targets" {
+    iso = setupMultiAgentSandbox("apply-portable")
+    home = path.join(iso, "home")
+    file.mkdirAll(path.join(home, "tools"))
+    realBin = path.join(home, "tools/local-mcp")
+    realScript = path.join(home, "tools/bridge.js")
+    file.writeAll(realBin, "#!/bin/sh\n")
+    file.writeAll(realScript, "console.log('ok')\n")
+
+    # Seed existing agent config with a stale cross-OS entry that must be pruned
+    file.writeAll(path.join(home, ".gemini/config/mcp_config.json"), """{
+  "mcpServers": {
+    "stale-linux": { "command": "/nonexistent/linux/bin", "args": [] }
+  }
+}""")
+
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+
+    # 1. Portable tilde entry that exists on this host
+    mPortable = json.object()
+    mPortable.setStr("command", "~/tools/local-mcp")
+    pArgs = json.array()
+    pArgs.pushStr("~/tools/bridge.js")
+    mPortable.set("args", pArgs)
+    pEnv = json.object()
+    pEnv.setStr("CERT_PATH", "~/tools/bridge.js")
+    mPortable.set("env", pEnv)
+    mcps.set("portable-mcp", mPortable)
+
+    # 2. Missing binary entry from another OS
+    mMissingBin = json.object()
+    mMissingBin.setStr("command", "/nonexistent/linux/bin")
+    mMissingBin.set("args", json.array())
+    mcps.set("stale-linux", mMissingBin)
+
+    # 3. Existing command with missing script arg[0]
+    mMissingScript = json.object()
+    mMissingScript.setStr("command", realBin)
+    msArgs = json.array()
+    msArgs.pushStr("/nonexistent/other-host/index.js")
+    mMissingScript.set("args", msArgs)
+    mcps.set("missing-script", mMissingScript)
+
+    # 4. Remote HTTPS MCP always stays active
+    mRemote = json.object()
+    mRemote.setStr("command", "https://mcp.cloudflare.com/mcp")
+    mRemote.set("args", json.array())
+    mcps.set("cloudflare", mRemote)
+
+    doc.set("mcp", mcps)
+    storeSaveManifest(doc)
+
+    rep = applyToAgents("gemini", false)
+    assertEq(rep.mcpsSkipped, 2)
+    applied = json.parse(file.readAll(path.join(home, ".gemini/config/mcp_config.json")))
+    srvs = applied.get("mcpServers")
+    assertTrue(srvs.has("portable-mcp"))
+    assertEq(srvs.get("portable-mcp").get("command").asStr(), realBin)
+    assertEq(srvs.get("portable-mcp").get("args").at(0).asStr(), realScript)
+    assertEq(srvs.get("portable-mcp").get("env").get("CERT_PATH").asStr(), realScript)
+    assertTrue(srvs.has("cloudflare"))
+    assertFalse(srvs.has("stale-linux"))
+    assertFalse(srvs.has("missing-script"))
+
+    removeDirTree(iso)
+}
