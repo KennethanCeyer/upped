@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  UP_VERSION: "0.3.0"
+
 jobs:
   release-linux:
     runs-on: ubuntu-latest
@@ -15,21 +18,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Zig 0.13.0
+      - name: Install standalone up v0.3.0
+        shell: bash
         run: |
-          mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
-          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
-            | tar -xJ -C "$HOME/.local/opt"
-          ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/up" version --verbose
+          "$HOME/.local/bin/up" env
 
-      - name: Install up compiler
+      - name: Fetch sibling upcom and uplift dependencies
         run: |
-          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
-          up version
+          git clone --depth 1 --branch main https://github.com/KennethanCeyer/upcom.git ../upcom
+          git clone --depth 1 --branch main https://github.com/KennethanCeyer/uplift.git ../uplift
 
       - name: Build and package release archive
         run: |
+          set -euo pipefail
           mkdir -p dist
           up build -O2 -o dist/upped src/main.up
           ./dist/upped version

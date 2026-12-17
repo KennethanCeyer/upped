@@ -15,7 +15,6 @@ import extGet from extensions
 import memAdd, memRemove, memList from memory
 import usageRecord from usage
 import doctorRun, doctorFormat from doctor
-import tuneAnalyze from tune
 import routeLoadConfig, routeModeArgs, routeBinaryAvailable, routeSortedIndices, routeExecute, routeUpsertRule, routeSetWindow, routeDefaultConfig, routeSaveConfig from router
 import mcpHandleRequest from mcp
 import cmdDispatch, cmdTruncate from commands

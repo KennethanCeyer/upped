@@ -683,7 +683,7 @@ func uppedUpdBuildFromSource(targetTag: str, installDir: str, osName: str) -> st
             _ = process.exec("git clone -q --depth 1 --branch main " + uppedUpdShellQuote(upcomUrl) + " " + uppedUpdShellQuote(path.join(tmpDir, "upcom")) + " >/dev/null 2>&1")
         }
         if !file.exists(path.join(path.join(tmpDir, "uplift"), "src")) {
-            _ = process.exec("git clone -q --depth 1 --branch v0.1.0 " + uppedUpdShellQuote(upliftUrl) + " " + uppedUpdShellQuote(path.join(tmpDir, "uplift")) + " >/dev/null 2>&1")
+            _ = process.exec("git clone -q --depth 1 --branch main " + uppedUpdShellQuote(upliftUrl) + " " + uppedUpdShellQuote(path.join(tmpDir, "uplift")) + " >/dev/null 2>&1")
         }
     }
     outBin = path.join(tmpDir, uppedUpdBinName(osName))

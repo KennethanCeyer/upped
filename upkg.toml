@@ -1,8 +1,12 @@
 [package]
 name = "upped"
 version = "0.1.0"
+edition = "2026"
 description = "AI dev extension kit: unified skills, local MCP, prompt memory, built-in upcom agent communication, GitHub sync, usage tracking, doctor, and tune"
 license = "Apache-2.0"
+
+[toolchain]
+up = "0.3.0"
 
 [dependencies]
 upcom = "../upcom"

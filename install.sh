@@ -11,7 +11,7 @@ REPO_REF="${UPPED_REF:-main}"
 UPCOM_REPO_URL="${UPCOM_REPO_URL:-https://github.com/KennethanCeyer/upcom.git}"
 UPCOM_REF="${UPCOM_REF:-main}"
 UPLIFT_REPO_URL="${UPLIFT_REPO_URL:-https://github.com/KennethanCeyer/uplift.git}"
-UPLIFT_REF="${UPLIFT_REF:-v0.1.0}"
+UPLIFT_REF="${UPLIFT_REF:-main}"
 FROM_SOURCE=0
 
 for arg in "$@"; do

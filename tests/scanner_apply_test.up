@@ -6,7 +6,7 @@ import path
 import json
 import process
 import removeDirTree from paths
-import storeInit, storeSkillNames, storeMcpNames, storeLoadManifest from store
+import storeInit, storeSkillNames, storeMcpNames, storeLoadManifest, storeSaveManifest from store
 import scannerAllAgents, scannerFindAgent, scannerDetectAgents, scannerScanAll from scanner
 import applyToAgents, mergeManagedBlock, renderMemoryMarkdown from apply
 import memAdd from memory
