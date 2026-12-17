@@ -4,53 +4,352 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to package and publish (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
 
 permissions:
   contents: write
-
-env:
-  UP_VERSION: "0.3.0"
+  id-token: write
+  attestations: write
 
 jobs:
-  release-linux:
-    runs-on: ubuntu-latest
+  build-binaries:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install standalone up v0.3.0
-        shell: bash
+      - name: Resolve release tag and semver
+        id: meta
         run: |
-          set -euo pipefail
-          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install Zig 0.13.0
+        run: |
+          mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
+            | tar -xJ -C "$HOME/.local/opt"
+          ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/up" version --verbose
-          "$HOME/.local/bin/up" env
 
-      - name: Fetch sibling upcom and uplift dependencies
+      - name: Install up compiler
         run: |
-          git clone --depth 1 --branch main https://github.com/KennethanCeyer/upcom.git ../upcom
-          git clone --depth 1 --branch main https://github.com/KennethanCeyer/uplift.git ../uplift
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/up" version
 
-      - name: Build and package release archive
+      - name: Fetch sibling dependencies
+        run: |
+          git clone --depth 1 --branch main https://github.com/KennethanCeyer/uplift.git ../uplift
+          git clone --depth 1 --branch main https://github.com/KennethanCeyer/upcom.git ../upcom
+
+      - name: Cross-compile all platform binaries and package Linux installers
         run: |
           set -euo pipefail
-          mkdir -p dist
-          up build -O2 -o dist/upped src/main.up
-          ./dist/upped version
-          tar -czf "dist/upped-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" -C dist upped
-          (cd dist && sha256sum "upped-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" > SHA256SUMS.txt)
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
 
-      - name: Publish GitHub Release
+          up build -O2 --no-cache -o /tmp/upped-linux-x86_64 src/main.up
+          /tmp/upped-linux-x86_64 version || true
+
+          up build -O2 --no-cache --target aarch64-linux-gnu -o /tmp/upped-linux-aarch64 src/main.up
+          up build -O2 --no-cache --target aarch64-macos -o /tmp/upped-darwin-arm64 src/main.up
+          up build -O2 --no-cache --target x86_64-macos -o /tmp/upped-darwin-x86_64 src/main.up
+          up build -O2 --no-cache --target x86_64-windows-gnu -o /tmp/upped-windows-x86_64.exe src/main.up
+
+          mkdir -p dist/release \
+            dist/staging/darwin-arm64/bin \
+            dist/staging/darwin-x86_64/bin \
+            dist/staging/windows-x86_64/bin
+
+          pkg_linux() {
+            local stage="$1"
+            local deb_stage="$2"
+            local bin_src="$3"
+            local arch_label="$4"
+            local deb_arch="$5"
+            mkdir -p "$stage/bin" "$deb_stage/DEBIAN" "$deb_stage/usr/local/bin"
+            cp "$bin_src" "$stage/bin/upped"
+            chmod 755 "$stage/bin/upped"
+
+            tar -czf "dist/release/upped-${TAG}-${arch_label}.tar.gz" -C "$stage" bin
+            cp "$bin_src" "$deb_stage/usr/local/bin/upped"
+            chmod 755 "$deb_stage/usr/local/bin/upped"
+
+            cat > "$deb_stage/DEBIAN/control" <<EOF
+          Package: upped
+          Version: ${VER}
+          Section: utils
+          Priority: optional
+          Architecture: ${deb_arch}
+          Maintainer: Up Language <dev@uplang.dev>
+          Homepage: https://upped.uplang.dev
+          Description: AI dev extension kit CLI and local MCP server for portable agent setups
+          EOF
+            dpkg-deb --build --root-owner-group "$deb_stage" "dist/release/upped-${TAG}-${arch_label}.deb"
+          }
+
+          pkg_linux dist/pkg-linux-x86_64 dist/deb-amd64 /tmp/upped-linux-x86_64 linux-x86_64 amd64
+          pkg_linux dist/pkg-linux-aarch64 dist/deb-arm64 /tmp/upped-linux-aarch64 linux-aarch64 arm64
+
+          cp /tmp/upped-darwin-arm64 dist/staging/darwin-arm64/bin/upped
+          chmod 755 dist/staging/darwin-arm64/bin/upped
+          cp /tmp/upped-darwin-x86_64 dist/staging/darwin-x86_64/bin/upped
+          chmod 755 dist/staging/darwin-x86_64/bin/upped
+          cp /tmp/upped-windows-x86_64.exe dist/staging/windows-x86_64/bin/upped.exe
+          ls -lh dist/release/
+
+      - name: Upload Linux release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/release/*
+
+      - name: Upload macOS staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-macos
+          path: |
+            dist/staging/darwin-arm64
+            dist/staging/darwin-x86_64
+
+      - name: Upload Windows staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-windows
+          path: dist/staging/windows-x86_64
+
+  package-macos-dmg:
+    needs: build-binaries
+    runs-on: macos-latest
+    steps:
+      - name: Download macOS staging
+        uses: actions/download-artifact@v4
+        with:
+          name: staging-macos
+          path: staging
+
+      - name: Package macOS .tar.gz and .dmg installers
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.build-binaries.outputs.tag }}"
+          chmod +x staging/darwin-arm64/bin/upped staging/darwin-x86_64/bin/upped
+          staging/darwin-arm64/bin/upped version || true
+
+          SIGN_READY=0
+          if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            echo "$APPLE_CERT_P12_BASE64" | base64 --decode > /tmp/devid.p12
+            security create-keychain -p "build-temp" build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p "build-temp" build.keychain
+            security import /tmp/devid.p12 -k build.keychain -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "build-temp" build.keychain
+            SIGN_READY=1
+          fi
+
+          mkdir -p out
+          for ARCH in arm64 x86_64; do
+            STAGE="dmg-${ARCH}"
+            mkdir -p "$STAGE/bin"
+            cp "staging/darwin-${ARCH}/bin/upped" "$STAGE/bin/upped"
+            chmod 755 "$STAGE/bin/upped"
+            tar -czf "out/upped-${TAG}-darwin-${ARCH}.tar.gz" -C "$STAGE" bin
+            if [ "$SIGN_READY" = "1" ]; then
+              codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$STAGE/bin/upped"
+            fi
+
+            cat > "$STAGE/Install upped.command" <<'INSTALL_EOF'
+          #!/bin/bash
+          set -euo pipefail
+          SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+          TARGET_BIN="$HOME/.local/bin"
+          mkdir -p "$TARGET_BIN"
+          cp -f "$SRC_DIR/bin/upped" "$TARGET_BIN/upped"
+          chmod 755 "$TARGET_BIN/upped"
+          echo "Installed upped to $TARGET_BIN/upped"
+          if [[ ":$PATH:" != *":$TARGET_BIN:"* ]]; then
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
+          fi
+          "$TARGET_BIN/upped" version || true
+          INSTALL_EOF
+            chmod 755 "$STAGE/Install upped.command"
+
+            DMG_PATH="out/upped-${TAG}-darwin-${ARCH}.dmg"
+            hdiutil create \
+              -volname "upped ${TAG} (${ARCH})" \
+              -srcfolder "$STAGE" \
+              -ov \
+              -format UDZO \
+              "$DMG_PATH"
+
+            if [ "$SIGN_READY" = "1" ]; then
+              codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_PATH"
+              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+                xcrun notarytool submit "$DMG_PATH" \
+                  --apple-id "$APPLE_ID" \
+                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                  --team-id "$APPLE_TEAM_ID" \
+                  --wait
+                xcrun stapler staple "$DMG_PATH"
+              fi
+            fi
+          done
+          ls -lh out/
+
+      - name: Upload macOS release packages (.tar.gz + .dmg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: out/*
+
+  package-windows-msi:
+    needs: build-binaries
+    runs-on: windows-latest
+    steps:
+      - name: Checkout packaging assets
+        uses: actions/checkout@v4
+
+      - name: Download Windows staging
+        uses: actions/download-artifact@v4
+        with:
+          name: staging-windows
+          path: staging
+
+      - name: Build Windows .zip, branded WiX v4 .msi
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ needs.build-binaries.outputs.tag }}"
+          $Ver = "${{ needs.build-binaries.outputs.version }}"
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+
+          & ".\staging\bin\upped.exe" version
+
+          $SignTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          $PfxPath = "$env:TEMP\upped-codesign.pfx"
+          $CanSign = $false
+          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD -and $SignTool) {
+            [IO.File]::WriteAllBytes($PfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $CanSign = $true
+            & $SignTool.FullName sign /f $PfxPath /p $env:WINDOWS_CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 "staging\bin\upped.exe"
+          }
+
+          Compress-Archive -Path "staging\bin" -DestinationPath "out\upped-$Tag-windows-x86_64.zip" -Force
+
+          dotnet tool install --global wix --version 4.0.5
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix extension add -g WixToolset.UI.wixext/4.0.5
+
+          $Wxs = @(
+            '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">',
+            "  <Package Name=`"upped`" Manufacturer=`"Up Language`" Version=`"$Ver`" UpgradeCode=`"5E1C36A8-0F71-4D52-9C65-9A28F6E1B705`" Scope=`"perMachine`">",
+            '    <MajorUpgrade DowngradeErrorMessage="A newer version of upped is already installed." />',
+            '    <MediaTemplate EmbedCab="yes" />',
+            '    <Icon Id="AppIcon.ico" SourceFile="packaging\windows\upped.ico" />',
+            '    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />',
+            '    <Property Id="ARPURLINFOABOUT" Value="https://upped.uplang.dev" />',
+            '    <WixVariable Id="WixUIBannerBmp" Value="packaging\windows\banner.bmp" />',
+            '    <WixVariable Id="WixUIDialogBmp" Value="packaging\windows\dialog.bmp" />',
+            '    <WixVariable Id="WixUILicenseRtf" Value="packaging\windows\License.rtf" />',
+            '    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />',
+            '    <StandardDirectory Id="ProgramFiles64Folder">',
+            '      <Directory Id="INSTALLFOLDER" Name="upped">',
+            '        <Directory Id="BINDIR" Name="bin" />',
+            '      </Directory>',
+            '    </StandardDirectory>',
+            '    <ComponentGroup Id="AppFiles">',
+            '      <Component Id="MainExeComp" Directory="BINDIR" Guid="6F2D47B9-1A82-4E63-8D76-0B39A7F2C806">',
+            '        <File Id="MainExe" Source="staging\bin\upped.exe" KeyPath="yes" />',
+            '        <Environment Id="AppPath" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="yes" />',
+            '      </Component>',
+            '    </ComponentGroup>',
+            '    <Feature Id="MainFeature" Title="upped" Level="1">',
+            '      <ComponentGroupRef Id="AppFiles" />',
+            '    </Feature>',
+            '  </Package>',
+            '</Wix>'
+          ) -join "`n"
+
+          Set-Content -Path "upped.wxs" -Value $Wxs -Encoding UTF8
+          wix build -arch x64 -ext WixToolset.UI.wixext -o "out\upped-$Tag-windows-x86_64.msi" "upped.wxs"
+
+          if ($CanSign) {
+            & $SignTool.FullName sign /f $PfxPath /p $env:WINDOWS_CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 "out\upped-$Tag-windows-x86_64.msi"
+            Remove-Item $PfxPath -Force -ErrorAction SilentlyContinue
+          }
+
+          $MsiPath = (Resolve-Path "out\upped-$Tag-windows-x86_64.msi").Path
+          $p2 = Start-Process msiexec.exe -ArgumentList "/i `"$MsiPath`" /qn /l*v msi_test.log" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) {
+            Get-Content msi_test.log | Select-Object -Last 60
+            throw "msiexec silent install failed with exit code $($p2.ExitCode)"
+          }
+          & "C:\Program Files\upped\bin\upped.exe" version
+          Get-ChildItem out\
+
+      - name: Upload Windows release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            out/*.zip
+            out/*.msi
+
+  publish-release:
+    needs: [build-binaries, package-macos-dmg, package-windows-msi]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: collected
+
+      - name: Generate SHA256SUMS.txt and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          ARCHIVE="dist/upped-${TAG}-linux-x86_64.tar.gz"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ARCHIVE" dist/SHA256SUMS.txt --clobber
+          TAG="${{ needs.build-binaries.outputs.tag }}"
+          mkdir -p final
+          find collected -type f -exec mv {} final/ \;
+          (cd final && sha256sum upped-* | sort -k2 > SHA256SUMS.txt)
+          cat final/SHA256SUMS.txt
+          ls -lh final/
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" final/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" "$ARCHIVE" dist/SHA256SUMS.txt \
+            gh release create "$TAG" final/* \
+              --repo "${{ github.repository }}" \
               --title "upped ${TAG}" \
               --generate-notes
           fi
+
+      - name: Attest build provenance for all release packages
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'final/upped-*'
