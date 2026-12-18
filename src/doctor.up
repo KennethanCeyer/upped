@@ -3,28 +3,30 @@
 import file
 import path
 import json
-import process
 import term
-import uppedRoot, uppedManifestPath, uppedMcpDir, uppedCertAuditFile, shellQuote, hasCommand from paths
+import uppedRoot, uppedManifestPath, uppedMcpDir, uppedCertAuditFile, hasCommand from paths
 import parameterizeEnv, scanTextForSecrets from secrets
-import certIsLockdown, certLockdownReason, certList from cert_policy
+import CERT_EXPIRING_SOON_SEC, certDiagnose, certFixUnsafePerms from cert_policy
 import certAuditVerify from cert_audit
 import storeInit, storeLoadManifest, storeSaveManifest, storeReadSkill from store
 import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
 import scannerAllAgents, scannerAgentPresent from scanner
 import syncCheckPrivateTier, syncGitBin from sync
 import memTotalTokens from memory
-import uiHeader, uiOk, uiWarn, uiErr, uiKv from ui
+import routeLoadConfig, routeValidateConfig from router
+import uiHeader, uiPadRight, uiKv from ui
 
 class DoctorFinding {
     level: str
     code: str
     message: str
+    fixCmd: str
 
-    func init(level: str, code: str, message: str) {
+    func init(level: str, code: str, message: str, fixCmd: str) {
         this.level = level
         this.code = code
         this.message = message
+        this.fixCmd = fixCmd
     }
 }
 
@@ -39,11 +41,15 @@ class UppedDoctorReport {
         this.fixedCount = 0
     }
 
-    func add(level: str, code: str, msg: str) {
-        this.findings.push(DoctorFinding(level, code, msg))
+    func addFix(level: str, code: str, msg: str, fixCmd: str) {
+        this.findings.push(DoctorFinding(level, code, msg, fixCmd))
         if level == "err" { this.score -= 18 }
         else if level == "warn" { this.score -= 7 }
         if this.score < 0 { this.score = 0 }
+    }
+
+    func add(level: str, code: str, msg: str) {
+        this.addFix(level, code, msg, "")
     }
 }
 
@@ -101,13 +107,13 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
             rep.fixedCount += 1
             rep.add("ok", "store", "initialized canonical store at " + uppedRoot())
         } else {
-            rep.add("warn", "store", "canonical store not initialized (run `upped init`)")
+            rep.addFix("warn", "store", "canonical store not initialized", "upped init")
         }
     } else {
         raw = file.readAll(mp)
         parsed = json.parse(raw)
         if !parsed.isValid() {
-            rep.add("err", "manifest", "corrupt upped.json in " + uppedRoot())
+            rep.addFix("err", "manifest", "corrupt upped.json in " + uppedRoot(), "upped init")
         } else {
             rep.add("ok", "manifest", "upped.json valid")
         }
@@ -125,13 +131,13 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
             if raw != "" {
                 jd = json.parse(raw)
                 if !jd.isValid() {
-                    rep.add("err", "agent-json", sp.id + ": invalid JSON in " + sp.mcpFile)
+                    rep.addFix("err", "agent-json", sp.id + ": invalid JSON in " + sp.mcpFile, "upped apply " + sp.id)
                 }
             }
         }
     }
     if detected == 0 {
-        rep.add("warn", "agents", "no local AI agents detected")
+        rep.addFix("warn", "agents", "no local AI agents detected", "upped plug <agent>")
     } else {
         rep.add("ok", "agents", str(detected) + " local agent environment(s) detected")
     }
@@ -142,6 +148,11 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
         if rf > 0 {
             rep.fixedCount += rf
             rep.add("ok", "secrets-fix", "parameterized " + str(rf) + " raw secret env value(s)")
+        }
+        pf = certFixUnsafePerms()
+        if pf > 0 {
+            rep.fixedCount += pf
+            rep.add("ok", "cert-perms", "repaired 0600 permissions on " + str(pf) + " certificate file(s)")
         }
     }
 
@@ -160,7 +171,7 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
             hostSkippedMcps += 1
         } else if !doctorCommandAvailable(cmd) {
             missingCmds += 1
-            rep.add("warn", "mcp-bin", "mcp '" + mn + "' command not found: " + cmd)
+            rep.addFix("warn", "mcp-bin", "mcp '" + mn + "' command not found: " + cmd, "upped ls")
         }
         if srv.has("env") && srv.get("env").kind() == "object" {
             ej = srv.get("env")
@@ -170,7 +181,7 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
                 ev = ej.get(ek).asStr()
                 if parameterizeEnv(ek, ev) != ev {
                     secretLeaks += 1
-                    rep.add("err", "secret", "raw secret in mcp '" + mn + "' env " + ek + " (run `upped doctor --fix`)")
+                    rep.addFix("err", "secret", "raw secret in mcp '" + mn + "' env " + ek, "upped doctor --fix")
                 }
             }
         }
@@ -194,12 +205,12 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
         fmHosts = hostExtractFrontmatterHosts(content)
         skillActive = hostEntryActive(skills.get(sn)) && hostMatches(fmHosts, curHost)
         if skillActive && len(content) > 12000 {
-            rep.add("warn", "skill-size", "skill '" + sn + "' is " + str(len(content)) + " bytes; consider splitting")
+            rep.addFix("warn", "skill-size", "skill '" + sn + "' is " + str(len(content)) + " bytes; consider splitting", "upped tune")
         }
         hits = scanTextForSecrets(content)
         if len(hits) > 0 {
             secretLeaks += len(hits)
-            rep.add("err", "skill-secret", "potential secret in skill '" + sn + "' (" + hits[0] + ")")
+            rep.addFix("err", "skill-secret", "potential secret in skill '" + sn + "' (" + hits[0] + ")", "upped audit --public --fix")
         }
     }
     if secretLeaks == 0 {
@@ -209,44 +220,48 @@ func doctorRun(autoFix: bool) -> UppedDoctorReport {
     # 5. Memory footprint check
     memTok = memTotalTokens()
     if memTok > 2000 {
-        rep.add("warn", "memory-size", "prompt memory is ~" + str(memTok) + " tokens; run `upped tune`")
+        rep.addFix("warn", "memory-size", "prompt memory is ~" + str(memTok) + " tokens", "upped tune --apply")
     } else {
         rep.add("ok", "memory", "prompt memory footprint ~" + str(memTok) + " tokens")
     }
 
-    # 6. Certificate security & audit log integrity check
-    if certIsLockdown() {
-        rep.add("warn", "cert-lockdown", "certificate emergency lockdown is ACTIVE (" + certLockdownReason() + ")")
-    }
+    # 6. Certificate security (lockdown, expiry, expiring-soon, 0600 perms, audit chain)
     if file.exists(uppedCertAuditFile()) {
         avr = certAuditVerify()
         if !avr.ok {
-            rep.add("err", "cert-audit", "certificate audit log tampering detected: " + avr.message)
+            rep.addFix("err", "cert-audit", "certificate audit log tampering detected: " + avr.message, "upped cert audit verify")
         } else {
             rep.add("ok", "cert-audit", "certificate " + avr.message)
         }
     }
-    allCerts = certList(false)
-    expiredCerts = 0
-    for i in range(len(allCerts)) {
-        if allCerts[i].status == "expired" { expiredCerts += 1 }
-    }
-    if expiredCerts > 0 {
-        rep.add("warn", "cert-expired", str(expiredCerts) + " expired certificate(s) in ~/.upped/certs; run `upped cert rotate`")
+    cDiags = certDiagnose("", "", CERT_EXPIRING_SOON_SEC)
+    for i in range(len(cDiags)) {
+        cd = cDiags[i]
+        rep.addFix(cd.level, cd.code.toLower().replace("_", "-"), cd.message, cd.fixCmd)
     }
 
-    # 7. Git & GitHub sync readiness
+    # 7. Router & host-rule conflict check
+    rDiags = routeValidateConfig(routeLoadConfig())
+    for i in range(len(rDiags)) {
+        rd = rDiags[i]
+        rep.addFix(rd.level, rd.code.toLower().replace("_", "-"), rd.message, rd.fixCmd)
+    }
+    if len(rDiags) == 0 {
+        rep.add("ok", "routes", "routing priorities and host rules conflict-free")
+    }
+
+    # 8. Git & GitHub sync readiness
     git = syncGitBin()
     if !doctorCommandAvailable(git) {
-        rep.add("err", "git", "git binary not available")
+        rep.addFix("err", "git", "git binary not available", "install git and ensure it is on PATH")
     } else {
         tier = syncCheckPrivateTier()
         if !tier.ok {
-            rep.add("warn", "github", tier.reason)
+            rep.addFix("warn", "github", tier.reason, "gh auth login")
         } else if tier.canPrivate {
             rep.add("ok", "github", "gh authenticated as " + tier.login + " (private repo available)")
         } else {
-            rep.add("warn", "github", "gh authenticated as " + tier.login + " (private repo unavailable; public requires consent)")
+            rep.addFix("warn", "github", "gh authenticated as " + tier.login + " (private repo unavailable; public requires consent)", "upped audit --public")
         }
     }
 
@@ -260,14 +275,33 @@ func doctorFormat(rep: UppedDoctorReport) -> str {
     if rep.score < 50 { scStyled = term.bold(term.red(scTxt)) }
     else if rep.score < 80 { scStyled = term.bold(term.yellow(scTxt)) }
     sb.append(uiHeader("upped doctor", scStyled) + "\n")
+    sb.append("  " + term.dim(uiPadRight("STATUS", 8) + " " + uiPadRight("CHECK", 18) + " DETAIL") + "\n")
+    sb.append("  " + term.gray(term.hr(50)) + "\n")
+
+    nPass = 0
+    nWarn = 0
+    nFail = 0
     for i in range(len(rep.findings)) {
         f = rep.findings[i]
-        if f.level == "ok" { sb.append("  " + uiOk(f.message) + "\n") }
-        else if f.level == "warn" { sb.append("  " + uiWarn(f.message) + "\n") }
-        else { sb.append("  " + uiErr(f.message) + "\n") }
+        badge = term.bold(term.green("[PASS]"))
+        if f.level == "ok" {
+            nPass += 1
+        } else if f.level == "warn" {
+            nWarn += 1
+            badge = term.bold(term.yellow("[WARN]"))
+        } else {
+            nFail += 1
+            badge = term.bold(term.red("[FAIL]"))
+        }
+        sb.append("  " + uiPadRight(badge, 8) + " " + uiPadRight(term.cyan(f.code), 18) + " " + f.message + "\n")
+        if f.fixCmd != "" {
+            sb.append("                              " + term.dim("fix: ") + term.cyan(f.fixCmd) + "\n")
+        }
     }
+    sb.append("  " + term.gray(term.hr(50)) + "\n")
+    sb.append(uiKv("summary", term.green(str(nPass) + " pass") + " · " + term.yellow(str(nWarn) + " warn") + " · " + term.red(str(nFail) + " fail")) + "\n")
     if rep.fixedCount > 0 {
-        sb.append("\n" + uiKv("fixed", term.green(str(rep.fixedCount) + " issue(s)")) + "\n")
+        sb.append(uiKv("fixed", term.green(str(rep.fixedCount) + " issue(s)")) + "\n")
     }
     return sb.str()
 }

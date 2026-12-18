@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.4.1"
+  UP_VERSION: "0.4.2"
 
 jobs:
   test-and-lint:
@@ -31,23 +31,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout upped repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: upped
 
       - name: Checkout sibling upcom dependency
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/upcom
           path: upcom
 
       - name: Checkout sibling uplift dependency
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/uplift
           path: uplift
 
-      - name: Install standalone up v0.4.1 (Unix)
+      - name: Install standalone up v0.4.2 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -57,7 +57,7 @@ jobs:
           "$HOME/.local/bin/up" version --verbose
           "$HOME/.local/bin/up" env
 
-      - name: Install standalone up v0.4.1 (Windows)
+      - name: Install standalone up v0.4.2 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -96,9 +96,15 @@ jobs:
           up build -O2 -o upped src/main.up
           ./upped version
           ./upped help --no-color
+          NO_COLOR=1 ./upped route check
+          ./upped completion bash >/dev/null
+          ./upped completion zsh >/dev/null
+          ./upped completion fish >/dev/null
+          ./upped completion pwsh >/dev/null
           ./upped comm help --no-color
           ./upped comm doctor --no-color
           ./upped cert help --no-color
+          ./upped cert doctor --no-color
 
       - name: Build binary and smoke test (Windows)
         if: runner.os == 'Windows'
@@ -113,12 +119,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "upped.exe version failed" }
           & .\upped.exe help --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe help failed" }
+          & .\upped.exe route check --no-color
+          if ($LASTEXITCODE -ne 0) { throw "upped.exe route check failed" }
+          & .\upped.exe completion pwsh | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "upped.exe completion pwsh failed" }
           & .\upped.exe comm help --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe comm help failed" }
           & .\upped.exe comm doctor --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe comm doctor failed" }
           & .\upped.exe cert help --no-color
           if ($LASTEXITCODE -ne 0) { throw "upped.exe cert help failed" }
+          & .\upped.exe cert doctor --no-color
+          if ($LASTEXITCODE -ne 0) { throw "upped.exe cert doctor failed" }
 
       - name: Run test suite with >=95% coverage gate (Unix)
         if: runner.os != 'Windows'

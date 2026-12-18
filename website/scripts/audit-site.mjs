@@ -15,6 +15,8 @@ const VALID_UPPED_SUBCMDS = new Set([
   "cert",
   "com",
   "comm",
+  "completion",
+  "completions",
   "doctor",
   "get",
   "help",
@@ -92,6 +94,9 @@ async function main() {
     if (imports && imports.length > 0) {
       fail(`Unresolved @import in ${path.relative(websiteDir, cssFile)}: ${imports.join(", ")}`);
     }
+    if (!css.includes("prefers-reduced-motion")) {
+      fail(`Missing prefers-reduced-motion rule in ${path.relative(websiteDir, cssFile)}`);
+    }
     const urlMatches = css.matchAll(/url\(\s*['"]?(\/[^'")]+)['"]?\s*\)/g);
     for (const m of urlMatches) {
       const target = path.join(distDir, m[1].split("?")[0].split("#")[0]);
@@ -111,6 +116,12 @@ async function main() {
     const rel = path.relative(websiteDir, htmlFile);
     if (html.includes("<!--SSR_OUTLET-->")) {
       fail(`Unreplaced <!--SSR_OUTLET--> marker in ${rel}`);
+    }
+    if (!html.includes('class="skip-link"')) {
+      fail(`Missing Skip-to-Content link in ${rel}`);
+    }
+    if (!html.includes('aria-live="polite"')) {
+      fail(`Missing aria-live="polite" region in ${rel}`);
     }
     const assetMatches = html.matchAll(/\b(?:href|src)="(\/(?:assets\/|favicon|apple-touch-icon|og-image)[^"]+)"/g);
     for (const m of assetMatches) {

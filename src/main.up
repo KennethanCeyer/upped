@@ -2,22 +2,16 @@
 
 import os
 import term
-import cmdDispatch from commands
+import cmdDispatch, cmdApplyColorFlags from commands
 import shellRun from shell
 
 func main() {
     rawArgs = os.args()
-    filtered = List<str>()
+    sliceArgs = List<str>()
     for i in range(1, len(rawArgs)) {
-        a = rawArgs[i]
-        if a == "--no-color" {
-            term.setColor(false)
-        } else if a == "--color" {
-            term.setColor(true)
-        } else {
-            filtered.push(a)
-        }
+        sliceArgs.push(rawArgs[i])
     }
+    filtered = cmdApplyColorFlags(sliceArgs)
 
     rc = 0
     if len(filtered) == 0 || filtered[0] == "shell" {

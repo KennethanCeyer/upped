@@ -530,7 +530,7 @@ export func PlaygroundPage({ navigate }) {
                 </div>
 
                 <div className="sim-panel">
-                    <div className="decision-card">
+                    <div className="decision-card" aria-live="polite">
                         <div className="decision-head">
                             <div>
                                 <p className="section-eyebrow" style={{ marginBottom: "4px" }}>Selected Route</p>

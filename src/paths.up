@@ -123,6 +123,44 @@ func setPrivateFilePerms(filePath: str) {
     }
 }
 
+func setFileMode(filePath: str, modeInt: int32) -> bool {
+    if isWindows() || !file.exists(filePath) { return true }
+    if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
+        return pathsPosixChmod(filePath, modeInt) == 0
+    }
+    return false
+}
+
+func fileModeOctal(filePath: str) -> str {
+    if isWindows() || !file.exists(filePath) { return "" }
+    plat = os.platform().toLower()
+    cmd = "stat -c '%a' " + shellQuote(filePath) + " 2>/dev/null"
+    if plat == "macos" || plat == "darwin" {
+        cmd = "stat -f '%Lp' " + shellQuote(filePath) + " 2>/dev/null"
+    }
+    raw = process.capture(cmd).trim()
+    sb = StrBuf()
+    for i in range(len(raw)) {
+        b = raw.byteAt(i)
+        if b >= 48 && b <= 55 { sb.appendByte(byte(b)) }
+    }
+    return sb.str()
+}
+
+func fileModeIsPrivate(modeOctal: str) -> bool {
+    m = modeOctal.trim()
+    if m == "" { return true }
+    n = len(m)
+    if n < 3 { return false }
+    return m.byteAt(n - 2) == 48 && m.byteAt(n - 1) == 48
+}
+
+func fileModeUnsafe(filePath: str) -> str {
+    m = fileModeOctal(filePath)
+    if fileModeIsPrivate(m) { return "" }
+    return m
+}
+
 func uppedEnsureDirs() -> bool {
     root = uppedRoot()
     ok1 = file.mkdirAll(root)

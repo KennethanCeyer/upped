@@ -1,0 +1,335 @@
+# Strict quality & UX audit tests:
+# - Certificate expiry, expiring-soon, SAN mismatch, and 0600 key permission enforcement
+# - Router & host-rule conflict validation with error codes and recovery commands
+# - CLI NO_COLOR/--no-color, shell completions (bash/zsh/fish/pwsh), typo suggestions, and doctor checklist table
+
+import os
+import file
+import path
+import json
+import time
+import term
+import isWindows, removeDirTree, fileModeOctal, fileModeIsPrivate, fileModeUnsafe, setFileMode, setPrivateFilePerms, uppedCertRegistryFile, uppedCertPolicyFile, uppedManifestPath from paths
+import storeInit, storeSaveSkill, storeLoadManifest, storeSaveManifest from store
+import hostFindConflicts, hostListToJson from host
+import CERT_EXPIRING_SOON_SEC, certIssueDevice, certRegisterFile, certFind, certSetSans, certExtractSansFromText, certSanPatternMatches, certSanMatchesHost, certIsExpiringSoon, certRemainingSec, certDiagnose, certFixUnsafePerms, certEvaluateAccess, certLoadRegistry, certSaveRegistry, certRevoke, certSetLockdown from cert_policy
+import CertShareSession, certBuildBundlePayload, certInstallReceivedBundle from cert_transfer
+import RouteRule, RouteConfig, RouteDiag, routeDefaultConfig, routeSaveConfig, routeLoadConfig, routeValidateConfig, routeFormatValidation, routeTagsOverlap from router
+import doctorRun, doctorFormat from doctor
+import cmdDispatch, cmdApplyColorFlags, cmdEditDistance, cmdSuggest, cmdUnknownMessage, cmdCompletionScript from commands
+
+func makeQaSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_qa_" + tag + "_" + str(os.pid()))
+    removeDirTree(root)
+    file.mkdirAll(path.join(root, "home/.claude"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_NO_UPDATE_CHECK", "1")
+    return root
+}
+
+test "cert diagnostics detect expiring-soon, expired, SAN mismatch, 0600 key perms, and guide recovery" {
+    iso = makeQaSandbox("cert")
+    term.setColor(false)
+    storeInit()
+
+    # Pure permission & SAN matching checks (cross-platform including Windows)
+    assertTrue(fileModeIsPrivate("600"))
+    assertTrue(fileModeIsPrivate("400"))
+    assertTrue(fileModeIsPrivate("0600"))
+    assertTrue(fileModeIsPrivate(""))
+    assertFalse(fileModeIsPrivate("644"))
+    assertFalse(fileModeIsPrivate("640"))
+    assertFalse(fileModeIsPrivate("666"))
+    assertFalse(fileModeIsPrivate("77"))
+
+    assertTrue(certSanPatternMatches("api.internal", "API.INTERNAL"))
+    assertTrue(certSanPatternMatches("*.dev.local", "web.dev.local"))
+    assertFalse(certSanPatternMatches("*.dev.local", "dev.local"))
+    assertFalse(certSanPatternMatches("*.dev.local", "a.b.dev.local"))
+    assertFalse(certSanPatternMatches("", "api.internal"))
+
+    assertTrue(certSanMatchesHost(["api.internal", "*.dev.local"], "svc", "app.dev.local"))
+    assertFalse(certSanMatchesHost(["api.internal", "*.dev.local"], "svc", "other.example.com"))
+    assertTrue(certSanMatchesHost(List<str>(), "api.example.com", "api.example.com"))
+    assertFalse(certSanMatchesHost(List<str>(), "api.example.com", "wrong.example.com"))
+    assertTrue(certSanMatchesHost(List<str>(), "plain-name", "any-peer"))
+
+    pemWithSans = "-----BEGIN CERTIFICATE-----\nSAN: DNS:api.internal, DNS:*.dev.local\n{\"sans\":[\"extra.dev.local\"]}\n-----END CERTIFICATE-----\n"
+    extracted = certExtractSansFromText(pemWithSans)
+    assertGe(len(extracted), 3)
+
+    # Issue expiring-soon cert (TTL = 3600s < 7 days) with SANs via CLI
+    assertEq(cmdDispatch(["cert", "issue", "soon-svc", "--ttl", "3600", "--san", "api.internal,*.dev.local"]), 0)
+    soon = certFind("soon-svc")
+    assertTrue(soon.id != "")
+    assertEq(len(soon.sans), 2)
+    assertTrue(certIsExpiringSoon(soon, time.nowSec(), CERT_EXPIRING_SOON_SEC))
+    assertGt(certRemainingSec(soon, time.nowSec()), 0)
+
+    # SAN evaluation: matching host allowed, mismatched host denied with remediation
+    dOk = certEvaluateAccess("api.internal", "127.0.0.1", soon.id, "", false, false)
+    assertTrue(dOk.allowed)
+    dSanBad = certEvaluateAccess("evil.example.com", "127.0.0.1", soon.id, "", false, true)
+    assertFalse(dSanBad.allowed)
+    assertEq(dSanBad.code, "san-mismatch")
+    assertTrue(dSanBad.remediation.contains("upped cert issue"))
+    assertEq(cmdDispatch(["cert", "check", "evil.example.com", "127.0.0.1", soon.id]), 1)
+
+    # cert doctor detects expiring-soon warning and SAN mismatch error
+    diagsSoon = certDiagnose(soon.id, "wrong.host.local", CERT_EXPIRING_SOON_SEC)
+    hasSoon = false
+    hasSanErr = false
+    for i in range(len(diagsSoon)) {
+        if diagsSoon[i].code == "CERT_EXPIRING_SOON" {
+            hasSoon = true
+            assertTrue(diagsSoon[i].fixCmd.contains("upped cert rotate"))
+        }
+        if diagsSoon[i].code == "CERT_SAN_MISMATCH" {
+            hasSanErr = true
+            assertTrue(diagsSoon[i].fixCmd.contains("upped cert issue"))
+        }
+    }
+    assertTrue(hasSoon)
+    assertTrue(hasSanErr)
+    assertEq(cmdDispatch(["cert", "doctor", soon.id, "--host", "wrong.host.local"]), 1)
+    assertEq(cmdDispatch(["cert", "info", soon.id]), 0)
+
+    # Bundle payload preserves SANs on receive
+    rawHex = file.readHex(soon.filePath)
+    wire = certBuildBundlePayload(soon, rawHex)
+    bDoc = json.parse(wire.slice(len("UPPED_CERT_V1:"), len(wire)))
+    inst = certInstallReceivedBundle(bDoc, "", "peer-a", "127.0.0.1")
+    assertTrue(inst.ok)
+    assertEq(len(inst.record.sans), 2)
+
+    # Key permission (0600 violation) detection & remediation on Unix
+    if !isWindows() {
+        assertTrue(setFileMode(soon.filePath, 420))
+        assertTrue(setFileMode(uppedCertRegistryFile(), 420))
+        assertTrue(setFileMode(uppedCertPolicyFile(), 420))
+        assertTrue(fileModeOctal(soon.filePath).endsWith("644"))
+        assertTrue(fileModeUnsafe(soon.filePath) != "")
+
+        # Access evaluation refuses unsafe key permissions with remediation
+        dPerm = certEvaluateAccess("api.internal", "127.0.0.1", soon.id, "", false, true)
+        assertFalse(dPerm.allowed)
+        assertEq(dPerm.code, "key-perms-unsafe")
+        assertTrue(dPerm.remediation.contains("chmod 600"))
+
+        # CertShareSession refuses to share key with unsafe 0644 permissions
+        sess = CertShareSession()
+        assertFalse(sess.start(soon.id, "host", "127.0.0.1", "", 0, "", true, 60, 1, false))
+        assertTrue(sess.err.contains("CERT_KEY_PERMS_UNSAFE"))
+        assertTrue(sess.err.contains("chmod 600"))
+
+        # cert doctor & upped doctor detect unsafe perms and --fix repairs them to 0600
+        assertEq(cmdDispatch(["cert", "doctor"]), 1)
+        docBad = doctorRun(false)
+        assertTrue(doctorFormat(docBad).contains("cert-key-perms-unsafe"))
+        assertTrue(doctorFormat(docBad).contains("chmod 600"))
+
+        assertEq(cmdDispatch(["cert", "doctor", "--fix"]), 0)
+        assertEq(fileModeUnsafe(soon.filePath), "")
+        assertEq(fileModeUnsafe(uppedCertRegistryFile()), "")
+        assertEq(fileModeUnsafe(uppedCertPolicyFile()), "")
+
+        # Also verify doctor --fix repairs unsafe perms directly
+        assertTrue(setFileMode(soon.filePath, 420))
+        docFix = doctorRun(true)
+        assertGe(docFix.fixedCount, 1)
+        assertEq(fileModeUnsafe(soon.filePath), "")
+    }
+
+    # Backdate cert to expired and verify error code + recovery command
+    regDoc = certLoadRegistry()
+    cs = regDoc.get("certs")
+    ent = cs.get(soon.id)
+    ent.setInt("expiresAt", time.nowSec() - 120)
+    cs.set(soon.id, ent)
+    regDoc.set("certs", cs)
+    certSaveRegistry(regDoc)
+
+    expRec = certFind(soon.id)
+    assertEq(expRec.status, "expired")
+    assertEq(certRemainingSec(expRec, time.nowSec()), 0)
+    dExp = certEvaluateAccess("api.internal", "127.0.0.1", soon.id, "", false, true)
+    assertFalse(dExp.allowed)
+    assertEq(dExp.code, "expired")
+    assertTrue(dExp.remediation.contains("upped cert rotate"))
+
+    sessExp = CertShareSession()
+    assertFalse(sessExp.start(soon.id, "host", "127.0.0.1", "", 0, "", true, 60, 1, false))
+    assertTrue(sessExp.err.contains("CERT_EXPIRED"))
+    assertTrue(sessExp.err.contains("upped cert rotate"))
+    assertEq(cmdDispatch(["cert", "doctor", soon.id]), 1)
+
+    # Not-found, revoked, lockdown, and missing-file diagnostics
+    nf = certDiagnose("nonexistent-cert-xyz", "", 0)
+    assertEq(len(nf), 1)
+    assertEq(nf[0].code, "CERT_NOT_FOUND")
+    assertFalse(certSetSans("nonexistent-cert-xyz", ["a.local"]))
+
+    pemTmp = path.join(iso, "sample.pem")
+    file.writeAll(pemTmp, "-----BEGIN CERTIFICATE-----\nSAN: DNS:node.local\n-----END CERTIFICATE-----\n")
+    assertEq(cmdDispatch(["cert", "add", pemTmp, "--name", "node-pem", "--san", "node.local"]), 0)
+    np = certFind("node-pem")
+    file.remove(np.filePath)
+    missDiags = certDiagnose(np.id, "", 0)
+    assertEq(missDiags[0].code, "CERT_FILE_MISSING")
+
+    certRevoke(np.id, "test-rev", false, false, false)
+    revDiags = certDiagnose(np.id, "", 0)
+    assertEq(revDiags[0].code, "CERT_REVOKED")
+
+    certSetLockdown(true, "audit-drill")
+    lockDiags = certDiagnose("", "", 0)
+    foundLock = false
+    for i in range(len(lockDiags)) {
+        if lockDiags[i].code == "CERT_LOCKDOWN" { foundLock = true }
+    }
+    assertTrue(foundLock)
+    certSetLockdown(false, "end")
+
+    term.resetColor()
+    removeDirTree(iso)
+}
+
+test "router and host-rule conflict validation reports clear error codes and recovery commands" {
+    iso = makeQaSandbox("route")
+    term.setColor(false)
+    storeInit()
+
+    # Host rule conflict detection
+    assertEq(len(hostFindConflicts(["mac-*", "!mac-old"])), 0)
+    c1 = hostFindConflicts(["build-vm", "!build-vm"])
+    assertEq(len(c1), 1)
+    assertTrue(c1[0].contains("contradictory"))
+    c2 = hostFindConflicts(["!*"])
+    assertEq(len(c2), 1)
+    assertTrue(c2[0].contains("blocks every host"))
+    c3 = hostFindConflicts(["!"])
+    assertEq(len(c3), 1)
+
+    # CLI host set rejects contradictory rules
+    storeSaveSkill("demo-skill", "claude", "# Demo skill\n")
+    assertEq(cmdDispatch(["host", "set", "skill", "demo-skill", "build-vm,!build-vm"]), 1)
+    assertEq(cmdDispatch(["host", "set", "skill", "demo-skill", "build-vm"]), 0)
+
+    # Clean default router passes route check
+    routeSaveConfig(routeDefaultConfig())
+    assertEq(cmdDispatch(["route", "check"]), 0)
+    assertTrue(routeFormatValidation(List<RouteDiag>()).contains("conflict-free"))
+
+    # Disjoint tags at same priority do NOT conflict
+    assertTrue(routeTagsOverlap(List<str>(), List<str>()))
+    assertFalse(routeTagsOverlap(["fast"], List<str>()))
+    assertFalse(routeTagsOverlap(["fast"], ["review"]))
+    assertTrue(routeTagsOverlap(["fast", "code"], ["code"]))
+
+    # Plant duplicate agent, priority collision, invalid mode, and manifest host conflict
+    badRules = List<RouteRule>()
+    badRules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "broken-mode", List<str>(), ""))
+    badRules.push(RouteRule("codex", "gpt-5-codex", 1, 500000, true, "safe", List<str>(), ""))
+    badRules.push(RouteRule("claude", "claude-opus-4", 2, 500000, true, "safe", List<str>(), ""))
+    badCfg = RouteConfig(1, true, badRules)
+    routeSaveConfig(badCfg)
+
+    # Also plant contradictory host rule directly in manifest
+    doc = storeLoadManifest()
+    sk = doc.get("skills").get("demo-skill")
+    sk.set("hosts", hostListToJson(["srv-1", "!srv-1"]))
+    doc.get("skills").set("demo-skill", sk)
+    storeSaveManifest(doc)
+
+    diags = routeValidateConfig(routeLoadConfig())
+    fmt = routeFormatValidation(diags)
+    assertTrue(fmt.contains("ROUTE_INVALID_MODE"))
+    assertTrue(fmt.contains("ROUTE_DUPLICATE_AGENT"))
+    assertTrue(fmt.contains("ROUTE_PRIORITY_CONFLICT"))
+    assertTrue(fmt.contains("ROUTE_HOST_CONFLICT"))
+    assertTrue(fmt.contains("fix"))
+    assertEq(cmdDispatch(["route", "check"]), 1)
+
+    # All-disabled router triggers ROUTE_NONE_ENABLED
+    disRules = List<RouteRule>()
+    disRules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, false, "safe", List<str>(), ""))
+    disDiags = routeValidateConfig(RouteConfig(1, true, disRules))
+    hasNone = false
+    for i in range(len(disDiags)) {
+        if disDiags[i].code == "ROUTE_NONE_ENABLED" { hasNone = true }
+    }
+    assertTrue(hasNone)
+
+    # Doctor also surfaces routing & host conflicts in checklist table
+    docRep = doctorRun(false)
+    docTxt = doctorFormat(docRep)
+    assertTrue(docTxt.contains("STATUS"))
+    assertTrue(docTxt.contains("[FAIL]"))
+    assertTrue(docTxt.contains("route-host-conflict"))
+    assertTrue(docTxt.contains("fix:"))
+    assertTrue(docTxt.contains("summary"))
+
+    term.resetColor()
+    removeDirTree(iso)
+}
+
+test "CLI NO_COLOR, shell completions, typo suggestions, and comm error hints" {
+    iso = makeQaSandbox("cli")
+    storeInit()
+
+    # NO_COLOR env disables ANSI escape sequences
+    os.setEnv("NO_COLOR", "1")
+    cleaned = cmdApplyColorFlags(["doctor"])
+    assertEq(len(cleaned), 1)
+    assertFalse(doctorFormat(doctorRun(false)).contains("\x1b["))
+
+    # Explicit --color overrides NO_COLOR, and --no-color disables color
+    _ = cmdApplyColorFlags(["--color", "doctor"])
+    assertTrue(doctorFormat(doctorRun(false)).contains("\x1b["))
+    cleaned2 = cmdApplyColorFlags(["--no-color", "doctor"])
+    assertEq(len(cleaned2), 1)
+    assertFalse(doctorFormat(doctorRun(false)).contains("\x1b["))
+    os.setEnv("NO_COLOR", "")
+
+    # Shell completions: bash, zsh, fish, pwsh, powershell, and error handling
+    assertTrue(cmdCompletionScript("bash").contains("complete -F _upped_completions upped"))
+    assertTrue(cmdCompletionScript("zsh").contains("#compdef upped"))
+    assertTrue(cmdCompletionScript("fish").contains("complete -c upped"))
+    assertTrue(cmdCompletionScript("pwsh").contains("Register-ArgumentCompleter"))
+    assertTrue(cmdCompletionScript("powershell").contains("Register-ArgumentCompleter"))
+    assertEq(cmdCompletionScript("csh"), "")
+
+    assertEq(cmdDispatch(["completion", "bash"]), 0)
+    assertEq(cmdDispatch(["completion", "zsh"]), 0)
+    assertEq(cmdDispatch(["completion", "fish"]), 0)
+    assertEq(cmdDispatch(["completion", "pwsh"]), 0)
+    assertEq(cmdDispatch(["completion"]), 1)
+    assertEq(cmdDispatch(["completion", "zshh"]), 1)
+
+    # Levenshtein typo suggestions ("Did you mean?")
+    assertEq(cmdEditDistance("doctor", "doctor"), 0)
+    assertEq(cmdEditDistance("doctro", "doctor"), 2)
+    assertEq(cmdEditDistance("", "abc"), 3)
+    assertEq(cmdEditDistance("abc", ""), 3)
+    assertEq(cmdSuggest("doctro", ["doctor", "route", "cert"]), "doctor")
+    assertEq(cmdSuggest("rpute", ["doctor", "route", "cert"]), "route")
+    assertEq(cmdSuggest("zzzzzz", ["doctor", "route", "cert"]), "")
+    assertTrue(cmdUnknownMessage("command", "doctro", "upped ", ["doctor", "route"], "upped help").contains("did you mean `upped doctor`"))
+    assertFalse(cmdUnknownMessage("command", "zzzzzz", "upped ", ["doctor", "route"], "upped help").contains("did you mean"))
+
+    assertEq(cmdDispatch(["doctro"]), 1)
+    assertEq(cmdDispatch(["host", "st"]), 1)
+    assertEq(cmdDispatch(["mem", "ad"]), 1)
+    assertEq(cmdDispatch(["route", "chek"]), 1)
+    assertEq(cmdDispatch(["pack", "inf"]), 1)
+
+    # comm doctor & missing join-code hints
+    assertEq(cmdDispatch(["comm", "doctor", "--no-color"]), 0)
+    assertEq(cmdDispatch(["comm", "peers", "--no-color"]), 1)
+    assertEq(cmdDispatch(["comm", "send", "all", "hi", "--no-color"]), 1)
+
+    term.resetColor()
+    removeDirTree(iso)
+}

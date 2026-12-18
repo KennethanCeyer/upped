@@ -9,6 +9,8 @@ import term
 import uppedRouterFile, uppedEnsureDirs, shellQuote, isWindows, hasCommand from paths
 import estimateTokens from memory
 import usageSummarize, usageRecord, formatTokensShort from usage
+import storeLoadManifest from store
+import hostEntryHosts, hostFindConflicts from host
 import uiHeader, uiSection, uiKv, uiRow, uiMeter, uiOk, uiWarn, uiErr, uiInfo from ui
 
 class RouteRule {
@@ -154,6 +156,20 @@ class RunResult {
         this.fallbackUsed = false
         this.recordedTokens = 0
         this.message = message
+    }
+}
+
+class RouteDiag {
+    level: str
+    code: str
+    message: str
+    fixCmd: str
+
+    func init(level: str, code: str, message: str, fixCmd: str) {
+        this.level = level
+        this.code = code
+        this.message = message
+        this.fixCmd = fixCmd
     }
 }
 
@@ -849,6 +865,81 @@ func routeFormatTable(cfg: RouteConfig) -> str {
         label = term.bold(term.cyan("#" + str(r.priority))) + " " + term.bold(r.agent)
         detail = term.magenta(r.model) + " " + term.yellow("[" + r.defaultMode + "]") + tagStr + " " + statusStyled + " " + term.dim(quotaStr)
         sb.append(uiMeter(label, ratio, detail) + "\n")
+    }
+    return sb.str()
+}
+
+func routeTagsOverlap(a: List<str>, b: List<str>) -> bool {
+    if len(a) == 0 && len(b) == 0 { return true }
+    if len(a) == 0 || len(b) == 0 { return false }
+    for i in range(len(a)) {
+        for j in range(len(b)) {
+            if a[i] == b[j] { return true }
+        }
+    }
+    return false
+}
+
+func routeValidateHostSection(kind: str, obj: Json, out: List<RouteDiag>) {
+    if !obj.isValid() || obj.kind() != "object" { return }
+    ks = obj.keys()
+    ks.sort()
+    for i in range(len(ks)) {
+        nm = ks[i]
+        hs = hostEntryHosts(obj.get(nm))
+        if len(hs) == 0 { continue }
+        confs = hostFindConflicts(hs)
+        for ci in range(len(confs)) {
+            out.push(RouteDiag("err", "ROUTE_HOST_CONFLICT", kind + " '" + nm + "': " + confs[ci], "upped host clear " + kind + " " + nm))
+        }
+    }
+}
+
+func routeValidateConfig(cfg: RouteConfig) -> List<RouteDiag> {
+    out = List<RouteDiag>()
+    enabledCount = 0
+    for i in range(len(cfg.rules)) {
+        r = cfg.rules[i]
+        if r.enabled { enabledCount += 1 }
+        m = r.defaultMode.toLower().trim()
+        if m != "safe" && m != "auto" && m != "sandbox" && m != "yolo" {
+            out.push(RouteDiag("err", "ROUTE_INVALID_MODE", "route '" + r.agent + "' has invalid mode '" + r.defaultMode + "'", "upped route set " + r.agent + " --mode safe"))
+        }
+        for j in range(i + 1, len(cfg.rules)) {
+            r2 = cfg.rules[j]
+            if r.agent == r2.agent {
+                out.push(RouteDiag("err", "ROUTE_DUPLICATE_AGENT", "duplicate route rule for agent '" + r.agent + "'", "upped route reset"))
+            } else if r.enabled && r2.enabled && r.priority == r2.priority && routeTagsOverlap(r.tags, r2.tags) {
+                out.push(RouteDiag("warn", "ROUTE_PRIORITY_CONFLICT", "routes '" + r.agent + "' and '" + r2.agent + "' share priority #" + str(r.priority), "upped route set " + r2.agent + " --priority " + str(r2.priority + 1)))
+            }
+        }
+    }
+    if enabledCount == 0 {
+        out.push(RouteDiag("err", "ROUTE_NONE_ENABLED", "all agent routes are disabled; `upped run` will fail", "upped route enable claude"))
+    }
+    doc = storeLoadManifest()
+    routeValidateHostSection("skill", doc.get("skills"), out)
+    routeValidateHostSection("mcp", doc.get("mcp"), out)
+    routeValidateHostSection("plugin", doc.get("plugins"), out)
+    routeValidateHostSection("pack", doc.get("packs"), out)
+    return out
+}
+
+func routeFormatValidation(diags: List<RouteDiag>) -> str {
+    sb = StrBuf()
+    sb.append(uiHeader("upped route check", str(len(diags)) + " issue(s)") + "\n")
+    if len(diags) == 0 {
+        sb.append("  " + uiOk("all routing priorities, modes, and host rules are conflict-free") + "\n")
+        return sb.str()
+    }
+    for i in range(len(diags)) {
+        d = diags[i]
+        line = "[" + d.code + "] " + d.message
+        if d.level == "err" { sb.append("  " + uiErr(line) + "\n") }
+        else { sb.append("  " + uiWarn(line) + "\n") }
+        if d.fixCmd != "" {
+            sb.append("  " + uiKv("fix", term.cyan(d.fixCmd)) + "\n")
+        }
     }
     return sb.str()
 }

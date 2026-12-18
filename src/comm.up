@@ -17,6 +17,7 @@ import storeLoadSession, storeResolveCode, storeResolvePassphrase, storeReadInbo
 import filePrepareEnvelopes from upcom.transfer.files
 import clipRead from upcom.platform.clipboard
 import fwRunDoctor, fwFallbackSteps from upcom.platform.firewall
+import fileModeUnsafe from paths
 import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
 
 func commChatLine(fromPeer: str, toPeer: str, kind: str, body: str) -> str {
@@ -655,7 +656,8 @@ func commJoin(args: List<str>) -> int {
 
     cli = GroupClient()
     if !cli.connect(codeStr, name, passphrase, toMs) {
-        print(uiErr(cli.channel.err))
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor " + codeStr)))
         jc = codeDecode(codeStr)
         steps = fwFallbackSteps(jc.host, jc.port, cli.channel.errKind)
         for s in range(len(steps)) {
@@ -728,13 +730,15 @@ func commSend(args: List<str>) -> int {
 
     rc = commResolveCode(codeStr)
     if rc == "" {
-        print(uiErr("no active join code; pass --code <code>"))
+        print(uiErr("[COMM_NO_JOIN_CODE] no active join code; pass --code <code>"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
         return 1
     }
     passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, name, passphrase, 2500) {
-        print(uiErr(cli.channel.err))
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor")))
         return 1
     }
     ok = cli.sendMessage(target, msg)
@@ -869,14 +873,29 @@ func commDoctor(args: List<str>) -> int {
     rep = fwRunDoctor(codeStr, 1500)
     print(uiHeader("upped comm doctor", "built-in upcom network check"))
     print(uiKv("local ip", rep.localIp))
-    if rep.tcpBindOk { print(uiOk("tcp listener bind")) } else { print(uiErr("tcp listener bind")) }
-    if rep.udpBindOk { print(uiOk("udp probe bind")) } else { print(uiErr("udp probe bind")) }
+    if rep.tcpBindOk { print(uiOk("tcp listener bind")) }
+    else {
+        print(uiErr("[COMM_TCP_BIND_FAILED] tcp listener bind failed"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
+    }
+    if rep.udpBindOk { print(uiOk("udp probe bind")) }
+    else {
+        print(uiErr("[COMM_UDP_BIND_FAILED] udp probe bind failed"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
+    }
     print(uiKv("clipboard", rep.clipBackend))
+    histPath = storeHistoryFile()
+    badHist = fileModeUnsafe(histPath)
+    if badHist != "" {
+        print(uiWarn("[COMM_PERMS_UNSAFE] comm history mode is " + badHist + " (expected 0600)"))
+        print(uiKv("fix", term.cyan("chmod 600 " + histPath)))
+    }
     if rep.targetChecked {
         if rep.targetReachable {
             print(uiOk("reachable " + rep.targetHost + ":" + str(rep.targetPort)))
         } else {
-            print(uiWarn("unreachable " + rep.targetHost + ":" + str(rep.targetPort)))
+            print(uiWarn("[COMM_TARGET_UNREACHABLE] unreachable " + rep.targetHost + ":" + str(rep.targetPort)))
+            print(uiKv("fix", term.cyan("upped comm host --local")))
         }
     }
     for i in range(len(rep.notes)) {
@@ -921,13 +940,15 @@ func commPeers(args: List<str>) -> int {
     }
     rc = commResolveCode(codeStr)
     if rc == "" {
-        print(uiErr("no active join code; pass --code <code>"))
+        print(uiErr("[COMM_NO_JOIN_CODE] no active join code; pass --code <code>"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
         return 1
     }
     passphrase = storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase))
     cli = GroupClient()
     if !cli.connect(rc, "probe", passphrase, 2500) {
-        print(uiErr(cli.channel.err))
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor")))
         return 1
     }
     commSyncInitialPeers(cli, 80)

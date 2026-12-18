@@ -5,10 +5,12 @@ import path
 import json
 import crypto
 import time
-import uppedCertFilesDir, uppedCertRegistryFile, uppedCertPolicyFile, uppedEnsureCertDirs, sanitizeName, setPrivateFilePerms from paths
-import hostCurrent, hostShort, hostMatches, hostListToJson, hostEntryHosts from host
+import uppedCertFilesDir, uppedCertRegistryFile, uppedCertPolicyFile, uppedEnsureCertDirs, sanitizeName, setPrivateFilePerms, fileModeUnsafe from paths
+import hostCurrent, hostShort, hostMatches, hostListToJson, hostJsonToList, hostEntryHosts, hostFindConflicts from host
 import IpRule, IpEvalResult, ipRuleFromJson, ipCidrIsValid, ipEvalRules, ipNormalize from cert_net
 import certAuditAppend from cert_audit
+
+const CERT_EXPIRING_SOON_SEC = 604800
 
 class CertRecord {
     id: str
@@ -24,6 +26,7 @@ class CertRecord {
     expiresAt: int
     issuedBy: str
     hosts: List<str>
+    sans: List<str>
     revokedAt: int
     revokedBy: str
     revokeReason: str
@@ -44,6 +47,7 @@ class CertRecord {
         this.expiresAt = 0
         this.issuedBy = ""
         this.hosts = List<str>()
+        this.sans = List<str>()
         this.revokedAt = 0
         this.revokedBy = ""
         this.revokeReason = ""
@@ -66,6 +70,7 @@ class CertRecord {
         if this.expiresAt > 0 { o.setInt("expiresAt", this.expiresAt) }
         if this.issuedBy != "" { o.setStr("issuedBy", this.issuedBy) }
         if len(this.hosts) > 0 { o.set("hosts", hostListToJson(this.hosts)) }
+        if len(this.sans) > 0 { o.set("sans", hostListToJson(this.sans)) }
         if this.revokedAt > 0 { o.setInt("revokedAt", this.revokedAt) }
         if this.revokedBy != "" { o.setStr("revokedBy", this.revokedBy) }
         if this.revokeReason != "" { o.setStr("revokeReason", this.revokeReason) }
@@ -136,6 +141,7 @@ class AccessDecision {
     code: str
     reason: str
     requestId: str
+    remediation: str
 
     func init(decision: str, allowed: bool, code: str, reason: str) {
         this.decision = decision
@@ -143,6 +149,23 @@ class AccessDecision {
         this.code = code
         this.reason = reason
         this.requestId = ""
+        this.remediation = ""
+    }
+}
+
+class CertDiagFinding {
+    level: str
+    code: str
+    certId: str
+    message: str
+    fixCmd: str
+
+    func init(level: str, code: str, certId: str, message: str, fixCmd: str) {
+        this.level = level
+        this.code = code
+        this.certId = certId
+        this.message = message
+        this.fixCmd = fixCmd
     }
 }
 
@@ -195,6 +218,7 @@ func certRecordFromJson(o: Json) -> CertRecord {
     if o.has("expiresAt") { r.expiresAt = o.get("expiresAt").asInt() }
     if o.has("issuedBy") { r.issuedBy = o.get("issuedBy").asStr() }
     r.hosts = hostEntryHosts(o)
+    if o.has("sans") { r.sans = hostJsonToList(o.get("sans")) }
     if o.has("revokedAt") { r.revokedAt = o.get("revokedAt").asInt() }
     if o.has("revokedBy") { r.revokedBy = o.get("revokedBy").asStr() }
     if o.has("revokeReason") { r.revokeReason = o.get("revokeReason").asStr() }
@@ -304,8 +328,9 @@ func certRegisterHex(rawHex: str, originalName: str, name: str, kind: str, subje
     dst = path.join(uppedCertFilesDir(), rec.id + ext)
     if file.writeHex(dst, rawHex) < 0 { return CertRecord() }
     setPrivateFilePerms(dst)
+    storedContent = file.readAll(dst)
     k = kind.trim().toLower()
-    if k == "" { k = certDetectKind(rec.originalName, file.readAll(dst)) }
+    if k == "" { k = certDetectKind(rec.originalName, storedContent) }
     rec.kind = k
     rec.subject = subject.trim()
     if rec.subject == "" { rec.subject = cleanName }
@@ -316,6 +341,7 @@ func certRegisterHex(rawHex: str, originalName: str, name: str, kind: str, subje
     if ttlSec > 0 { rec.expiresAt = now + ttlSec }
     rec.issuedBy = certActor()
     rec.hosts = hosts
+    rec.sans = certExtractSansFromText(storedContent)
     rec.replaces = replacesId
 
     doc = certLoadRegistry()
@@ -921,9 +947,177 @@ func certRecordPendingRequest(peerName: str, remoteIp: str, certId: str, fingerp
     return reqId
 }
 
+func certSanPatternMatches(pattern: str, host: str) -> bool {
+    p = pattern.trim().toLower()
+    h = host.trim().toLower()
+    if p == "" || h == "" { return false }
+    if p == h { return true }
+    if p.startsWith("*.") && len(p) > 2 {
+        suffix = p.readN(1, len(p) - 1).toStr()
+        if h.endsWith(suffix) && len(h) > len(suffix) {
+            label = h.readN(0, len(h) - len(suffix)).toStr()
+            if label != "" && !label.contains(".") { return true }
+        }
+    }
+    return false
+}
+
+func certSanMatchesHost(sans: List<str>, subject: str, targetHost: str) -> bool {
+    h = targetHost.trim().toLower()
+    if h == "" { return true }
+    if len(sans) > 0 {
+        for i in range(len(sans)) {
+            if certSanPatternMatches(sans[i], h) { return true }
+        }
+        return false
+    }
+    s = subject.trim().toLower()
+    if s.contains(".") {
+        return certSanPatternMatches(s, h)
+    }
+    return true
+}
+
+func certExtractSansFromText(content: str) -> List<str> {
+    out = List<str>()
+    lines = content.replace("\r\n", "\n").split("\n")
+    for i in range(len(lines)) {
+        tr = lines[i].trim()
+        if tr.startsWith("{") && tr.endsWith("}") && tr.contains("\"sans\"") {
+            jd = json.parse(tr)
+            if jd.isValid() && jd.has("sans") {
+                arr = hostJsonToList(jd.get("sans"))
+                for k in range(len(arr)) { out.push(arr[k]) }
+            }
+        } else if tr.contains("DNS:") || tr.toUpper().startsWith("SAN:") {
+            parts = tr.replace("SAN:", "").replace("san:", "").replace(",", " ").split(" ")
+            for k in range(len(parts)) {
+                tok = parts[k].trim()
+                if tok.startsWith("DNS:") || tok.startsWith("dns:") {
+                    tok = tok.readN(4, len(tok) - 4).toStr().trim()
+                }
+                if tok != "" && !tok.contains(":") { out.push(tok) }
+            }
+        }
+    }
+    return out
+}
+
+func certSetSans(idOrFp: str, sans: List<str>) -> bool {
+    rec = certFind(idOrFp)
+    if rec.id == "" { return false }
+    rec.sans = sans
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    certs.set(rec.id, rec.toJson())
+    doc.set("certs", certs)
+    return certSaveRegistry(doc)
+}
+
+func certRemainingSec(rec: CertRecord, nowSec: int) -> int {
+    if rec.expiresAt <= 0 { return -1 }
+    rem = rec.expiresAt - nowSec
+    if rem <= 0 { return 0 }
+    return rem
+}
+
+func certIsExpiringSoon(rec: CertRecord, nowSec: int, thresholdSec: int) -> bool {
+    if rec.status == "revoked" || rec.expiresAt <= 0 { return false }
+    rem = rec.expiresAt - nowSec
+    return rem > 0 && rem <= thresholdSec
+}
+
+func certFixUnsafePerms() -> int {
+    fixed = 0
+    reg = uppedCertRegistryFile()
+    if fileModeUnsafe(reg) != "" {
+        setPrivateFilePerms(reg)
+        fixed += 1
+    }
+    pol = uppedCertPolicyFile()
+    if fileModeUnsafe(pol) != "" {
+        setPrivateFilePerms(pol)
+        fixed += 1
+    }
+    certs = certList(true)
+    for i in range(len(certs)) {
+        fp = certs[i].filePath
+        if fp != "" && fileModeUnsafe(fp) != "" {
+            setPrivateFilePerms(fp)
+            fixed += 1
+        }
+    }
+    return fixed
+}
+
+func certDiagnose(idOrFp: str, targetHost: str, warnWindowSec: int) -> List<CertDiagFinding> {
+    out = List<CertDiagFinding>()
+    now = time.nowSec()
+    win = warnWindowSec
+    if win <= 0 { win = CERT_EXPIRING_SOON_SEC }
+
+    if idOrFp.trim() == "" {
+        if certIsLockdown() {
+            out.push(CertDiagFinding("warn", "CERT_LOCKDOWN", "", "emergency lockdown active: " + certLockdownReason(), "upped cert lockdown off"))
+        }
+        regMode = fileModeUnsafe(uppedCertRegistryFile())
+        if regMode != "" {
+            out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", "registry.json", "registry.json permissions are " + regMode + " (must be 0600)", "chmod 600 " + uppedCertRegistryFile()))
+        }
+        polMode = fileModeUnsafe(uppedCertPolicyFile())
+        if polMode != "" {
+            out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", "policy.json", "policy.json permissions are " + polMode + " (must be 0600)", "chmod 600 " + uppedCertPolicyFile()))
+        }
+    }
+
+    targets = List<CertRecord>()
+    if idOrFp.trim() != "" {
+        one = certFind(idOrFp)
+        if one.id == "" {
+            out.push(CertDiagFinding("err", "CERT_NOT_FOUND", idOrFp, "certificate not found: " + idOrFp, "upped cert ls --all"))
+            return out
+        }
+        targets.push(one)
+    } else {
+        targets = certList(false)
+    }
+
+    for i in range(len(targets)) {
+        r = targets[i]
+        if r.status == "revoked" {
+            out.push(CertDiagFinding("err", "CERT_REVOKED", r.id, "certificate '" + r.name + "' is revoked (" + r.revokeReason + ")", "upped cert rotate " + r.id))
+            continue
+        }
+        if r.filePath == "" || !file.exists(r.filePath) {
+            out.push(CertDiagFinding("err", "CERT_FILE_MISSING", r.id, "certificate file missing for '" + r.name + "'", "upped cert rotate " + r.id))
+        } else {
+            badMode = fileModeUnsafe(r.filePath)
+            if badMode != "" {
+                out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", r.id, "key/cert '" + r.name + "' has permissions " + badMode + " (expected 0600)", "chmod 600 " + r.filePath))
+            }
+        }
+        if r.status == "expired" {
+            out.push(CertDiagFinding("err", "CERT_EXPIRED", r.id, "certificate '" + r.name + "' (" + r.id + ") has expired", "upped cert rotate " + r.id + " --ttl 2592000"))
+        } else if certIsExpiringSoon(r, now, win) {
+            remHrs = (r.expiresAt - now + 3599) / 3600
+            out.push(CertDiagFinding("warn", "CERT_EXPIRING_SOON", r.id, "certificate '" + r.name + "' (" + r.id + ") expires in ~" + str(remHrs) + "h", "upped cert rotate " + r.id + " --ttl 2592000"))
+        }
+        hConf = hostFindConflicts(r.hosts)
+        for ci in range(len(hConf)) {
+            out.push(CertDiagFinding("err", "CERT_HOST_CONFLICT", r.id, r.name + ": " + hConf[ci], "upped cert issue " + r.name + " --hosts <pattern>"))
+        }
+        if targetHost.trim() != "" && !certSanMatchesHost(r.sans, r.subject, targetHost.trim()) {
+            expStr = r.subject
+            if len(r.sans) > 0 { expStr = r.sans.join(", ") }
+            out.push(CertDiagFinding("err", "CERT_SAN_MISMATCH", r.id, "SAN mismatch for host '" + targetHost.trim() + "' (allowed: " + expStr + ")", "upped cert issue " + r.name + " --san " + targetHost.trim()))
+        }
+    }
+    return out
+}
+
 # Unified Zero-Trust Access Control Evaluator:
 # 1. Lockdown kill-switch -> DENY
-# 2. Certificate revocation (CRL) or expiry -> DENY
+# 2. Certificate revocation (CRL), expiry, key perms (0600), SAN & host scope -> DENY
 # 3. Explicit Deny List (peer / host / fingerprint) -> DENY (always overrides approve)
 # 4. IP Rules (IPv4/IPv6 CIDR + priority + default policy) -> DENY if blocked
 # 5. Approve List (enforced in strict mode or when requireApproval=true) -> ALLOW or PENDING
@@ -937,13 +1131,14 @@ func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: 
     if certIsLockdown() {
         rsn = "emergency lockdown active: " + certLockdownReason()
         d = AccessDecision("deny", false, "lockdown", rsn)
+        d.remediation = "upped cert lockdown off"
         if logDecision {
             certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fingerprint, "deny", rsn, "stage=lockdown")
         }
         return d
     }
 
-    # 2. Certificate revocation & expiry check
+    # 2. Certificate revocation, expiry, key permission (0600), SAN & host-scope check
     fpCheck = fingerprint.trim()
     rec = CertRecord()
     if certId.trim() != "" {
@@ -954,23 +1149,51 @@ func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: 
         rsn = "certificate is revoked"
         if rec.revokeReason != "" { rsn = rsn + " (" + rec.revokeReason + ")" }
         d = AccessDecision("revoked", false, "revoked", rsn)
+        tgt = certId
+        if rec.id != "" { tgt = rec.id }
+        d.remediation = "upped cert rotate " + tgt + " --ttl 2592000"
         if logDecision {
             certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fpCheck, "revoked", rsn, "stage=crl")
         }
         return d
     }
     if rec.id != "" && rec.status == "expired" {
-        rsn = "certificate has expired"
+        rsn = "certificate '" + rec.name + "' has expired"
         d = AccessDecision("deny", false, "expired", rsn)
+        d.remediation = "upped cert rotate " + rec.id + " --ttl 2592000"
         if logDecision {
             certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=expiry")
         }
         return d
     }
+    if rec.id != "" && rec.filePath != "" {
+        badMode = fileModeUnsafe(rec.filePath)
+        if badMode != "" {
+            rsn = "certificate key file permissions are " + badMode + " (must be 0600)"
+            d = AccessDecision("deny", false, "key-perms-unsafe", rsn)
+            d.remediation = "chmod 600 " + rec.filePath
+            if logDecision {
+                certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=perms mode=" + badMode)
+            }
+            return d
+        }
+    }
+    if rec.id != "" && len(rec.sans) > 0 && peerName.trim() != "" {
+        if !certSanMatchesHost(rec.sans, rec.subject, peerName.trim()) {
+            rsn = "peer '" + peerName + "' does not match certificate SANs [" + rec.sans.join(", ") + "]"
+            d = AccessDecision("deny", false, "san-mismatch", rsn)
+            d.remediation = "upped cert issue " + rec.name + " --san " + peerName.trim()
+            if logDecision {
+                certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=san")
+            }
+            return d
+        }
+    }
     if rec.id != "" && len(rec.hosts) > 0 && peerName.trim() != "" {
         if !hostMatches(rec.hosts, peerName.trim()) {
             rsn = "peer '" + peerName + "' not in certificate host scope [" + rec.hosts.join(", ") + "]"
             d = AccessDecision("deny", false, "host-scope", rsn)
+            d.remediation = "upped cert issue " + rec.name + " --hosts " + peerName.trim()
             if logDecision {
                 certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=host-scope")
             }
@@ -984,6 +1207,7 @@ func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: 
     if deniedHit != "" {
         rsn = "blocked by deny list entry '" + deniedHit + "'"
         d = AccessDecision("deny", false, "deny-list", rsn)
+        d.remediation = "upped cert access rm " + deniedHit
         if logDecision {
             certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=deny-list")
         }
@@ -994,6 +1218,7 @@ func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: 
     ipRes = ipEvalRules(certIpLoadRules(), pol.get("ipDefaultPolicy").asStr(), ipNorm, now)
     if !ipRes.allowed {
         d = AccessDecision("deny", false, "ip-rule", ipRes.reason)
+        d.remediation = "upped cert ip allow " + ipNorm + "/32 --priority 10"
         if logDecision {
             certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", ipRes.reason, "stage=ip-rule rule=" + ipRes.matchedRuleId)
         }
@@ -1016,6 +1241,7 @@ func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: 
         rsn = "peer '" + peerName + "' requires approval (request " + reqId + "; run `upped cert approve " + peerName + "`)"
         d = AccessDecision("pending", false, "approval-required", rsn)
         d.requestId = reqId
+        d.remediation = "upped cert approve " + peerName
         if logDecision {
             certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "pending", rsn, "stage=approve-list req=" + reqId)
         }

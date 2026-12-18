@@ -146,6 +146,37 @@ func hostEntryActive(entry: Json) -> bool {
     return hostMatches(hostEntryHosts(entry), hostCurrent())
 }
 
+# Detects contradictory or impossible host-routing rule sets (e.g. `foo` + `!foo`, `!*`, bare `!`).
+func hostFindConflicts(patterns: List<str>) -> List<str> {
+    conflicts = List<str>()
+    pos = List<str>()
+    neg = List<str>()
+    for i in range(len(patterns)) {
+        raw = patterns[i].trim()
+        if raw == "" { continue }
+        if raw.startsWith("!") {
+            body = raw.readN(1, len(raw) - 1).toStr().trim().toLower()
+            if body == "" {
+                conflicts.push("invalid empty negation pattern '!'")
+            } else if body == "*" || body == "all" {
+                conflicts.push("exclusion pattern '" + raw + "' matches and blocks every host")
+            } else {
+                neg.push(body)
+            }
+        } else {
+            pos.push(raw.toLower())
+        }
+    }
+    for i in range(len(pos)) {
+        for j in range(len(neg)) {
+            if pos[i] == neg[j] {
+                conflicts.push("contradictory host rule: '" + pos[i] + "' is both included and excluded")
+            }
+        }
+    }
+    return conflicts
+}
+
 func hostExtractFrontmatterHosts(content: str) -> List<str> {
     out = List<str>()
     lines = content.replace("\r\n", "\n").split("\n")
