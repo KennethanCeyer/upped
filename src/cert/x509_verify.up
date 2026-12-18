@@ -6,7 +6,7 @@ import path
 import time
 import crypto
 import process
-import isWindows, hasCommand, shellQuote, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
+import isWindows, hasCommand, shellQuote, execBin, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
 import ipIsValid, ipNormalize, ipMatchesCidr from cert_net
 import X509ParsedCert, X509ParsedCsr, X509ParsedCrl, x509ParseCertPem, x509ParseCsrPem, x509ParseCrlPem from cert.x509_asn1
 import PkiPolicy, PkiPolicyEvalResult, pkiEvaluateCert, pkiLoadPolicy from cert.pki_policy
@@ -126,16 +126,19 @@ class MtlsBundle {
 }
 
 func x509FindOpenSsl() -> str {
-    if hasCommand("openssl") { return "openssl" }
     if isWindows() {
         cands = [
-            "C:\\Program Files\\Git\\usr\\bin\\openssl.exe",
-            "C:\\Program Files\\OpenSSL-Win64\\bin\\openssl.exe"
+            "C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe",
+            "C:\\Program Files\\OpenSSL-Win64\\bin\\openssl.exe",
+            "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"
         ]
         for i in range(len(cands)) {
             if file.exists(cands[i]) { return cands[i] }
         }
+        if hasCommand("openssl") { return "openssl" }
+        return ""
     }
+    if hasCommand("openssl") { return "openssl" }
     return ""
 }
 
@@ -144,14 +147,13 @@ func x509RunOpenSsl(args: str) -> int {
     if bin == "" { return 127 }
     redir = " >/dev/null 2>&1"
     if isWindows() { redir = " >NUL 2>&1" }
-    return process.exec(shellQuote(bin) + " " + args + redir)
+    return process.exec(execBin(bin) + " " + args + redir)
 }
 
 func x509CaptureOpenSsl(args: str) -> str {
     bin = x509FindOpenSsl()
     if bin == "" { return "" }
-    redir = " 2>&1"
-    return process.capture(shellQuote(bin) + " " + args + redir)
+    return process.capture(execBin(bin) + " " + args + " 2>&1")
 }
 
 func x509ListContains(items: List<str>, needle: str) -> bool {
@@ -478,11 +480,13 @@ func x509SignLeafFromCa(caCertPath: str, caKeyPath: str, outDir: str, prefix: st
     keyPath = path.join(outDir, prefix + ".key.pem")
     csrPath = path.join(outDir, prefix + ".csr.pem")
     certPath = path.join(outDir, prefix + ".crt.pem")
+    reqCnf = path.join(outDir, "." + prefix + ".req.cnf")
     extPath = path.join(outDir, "." + prefix + ".ext.cnf")
     if !x509GenPrivateKeyAtomic(keyPath, keyType, rsaBits) { return List<str>() }
-    if x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -subj " + shellQuote("/CN=" + cn) + " -out " + shellQuote(csrPath)) != 0 {
-        return List<str>()
-    }
+    _ = file.writeAll(reqCnf, "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = " + cn + "\n")
+    rcReq = x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -config " + shellQuote(reqCnf) + " -out " + shellQuote(csrPath))
+    _ = file.remove(reqCnf)
+    if rcReq != 0 { return List<str>() }
     sanLine = x509BuildSanExtLine(sans)
     ext = "[v3_leaf]\nbasicConstraints = CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n"
     if eku != "" { ext = ext + "extendedKeyUsage = " + eku + "\n" }

@@ -145,6 +145,25 @@ func setPrivateFilePerms(filePath: str) {
     }
 }
 
+func pathsRenameReplace(tmpPath: str, destPath: str) -> bool {
+    if !isWindows() {
+        if file.rename(tmpPath, destPath) { return true }
+        _ = file.remove(tmpPath)
+        return false
+    }
+    backup = destPath + ".bak." + str(os.pid())
+    if file.exists(backup) { _ = file.remove(backup) }
+    hadDest = file.exists(destPath)
+    if hadDest { _ = file.rename(destPath, backup) }
+    if file.rename(tmpPath, destPath) {
+        if hadDest && file.exists(backup) { _ = file.remove(backup) }
+        return true
+    }
+    if hadDest && file.exists(backup) { _ = file.rename(backup, destPath) }
+    _ = file.remove(tmpPath)
+    return false
+}
+
 func writePrivateFileAtomic(destPath: str, content: str) -> bool {
     parent = path.dir(destPath)
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
@@ -158,19 +177,11 @@ func writePrivateFileAtomic(destPath: str, content: str) -> bool {
             _ = file.remove(tmpPath)
             return false
         }
-        if !file.rename(tmpPath, destPath) {
-            _ = file.remove(tmpPath)
-            return false
-        }
-        return true
+        return pathsRenameReplace(tmpPath, destPath)
     }
     if file.writeAll(tmpPath, content) < 0 { return false }
     setPrivateFilePerms(tmpPath)
-    if !file.rename(tmpPath, destPath) {
-        _ = file.remove(tmpPath)
-        return false
-    }
-    return true
+    return pathsRenameReplace(tmpPath, destPath)
 }
 
 func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
@@ -186,19 +197,11 @@ func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
             _ = file.remove(tmpPath)
             return false
         }
-        if !file.rename(tmpPath, destPath) {
-            _ = file.remove(tmpPath)
-            return false
-        }
-        return true
+        return pathsRenameReplace(tmpPath, destPath)
     }
     if file.writeHex(tmpPath, rawHex) < 0 { return false }
     setPrivateFilePerms(tmpPath)
-    if !file.rename(tmpPath, destPath) {
-        _ = file.remove(tmpPath)
-        return false
-    }
-    return true
+    return pathsRenameReplace(tmpPath, destPath)
 }
 
 func setFileMode(filePath: str, modeInt: int32) -> bool {

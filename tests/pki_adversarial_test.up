@@ -57,7 +57,10 @@ func makeCaCert(dir: str, prefix: str, cn: str, pathLen: int, isCa: bool, keyTyp
         return [certP, keyP]
     }
     csrP = path.join(dir, prefix + ".csr.pem")
-    rc1 = x509RunOpenSsl("req -new -key " + shellQuote(keyP) + " -subj " + shellQuote("/CN=" + cn) + " -out " + shellQuote(csrP))
+    reqCnf = path.join(dir, "." + prefix + ".req.cnf")
+    file.writeAll(reqCnf, "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = " + cn + "\n")
+    rc1 = x509RunOpenSsl("req -new -key " + shellQuote(keyP) + " -config " + shellQuote(reqCnf) + " -out " + shellQuote(csrP))
+    file.remove(reqCnf)
     assertEq(rc1, 0)
     file.writeAll(cnfP, "[v3_ca]\nbasicConstraints = " + bc + "\nkeyUsage = " + ku + "\n")
     rc2 = x509RunOpenSsl("x509 -req -in " + shellQuote(csrP) + " -CA " + shellQuote(signCaCert) + " -CAkey " + shellQuote(signCaKey) + " -CAcreateserial -out " + shellQuote(certP) + " -days 30 -sha256 -extfile " + shellQuote(cnfP) + " -extensions v3_ca")
