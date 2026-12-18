@@ -2598,8 +2598,8 @@ html[data-theme="dark"] .theme-asset-dark {
 
 .install-cmd {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   white-space: nowrap;
 }
 
@@ -3147,4 +3147,40 @@ html[data-theme="dark"] .theme-asset-dark {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 540px) {
+  .docs-pager {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+  .docs-pager > span:empty {
+    display: none;
+  }
+  .docs-pager-btn {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 400px) {
+  .header-inner {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .header-actions {
+    gap: 2px;
+  }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 17px;
+  }
+  .search-trigger {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    padding: 0;
+  }
 }
