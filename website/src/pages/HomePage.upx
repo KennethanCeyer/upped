@@ -24,7 +24,7 @@ const UPPED_FAQ = [
     {
         id: "upped-ipc",
         title: "Does multi-agent communication bloat context windows or slow down local sessions?",
-        body: "No. Same-machine sessions automatically use owner-only (`0600`) Unix Domain Socket IPC with zero open network ports and epoll wakeup. Agents share lightweight out-of-band presence (`upped_comm_status`: worktree, branch, 1-line plan, claimed files) instead of dumping raw chat transcripts.",
+        body: "No. Same-machine sessions automatically use owner-only (`0600`) Unix Domain Socket IPC with zero open network ports and epoll wakeup. Agents share lightweight out-of-band presence (`upped_comm_status`: worktree, branch, 1 line plan, claimed files) instead of dumping raw chat transcripts.",
         docHref: "/docs/agent-comm",
         docLabel: "Show more in Docs"
     },
@@ -45,7 +45,7 @@ const UPPED_FAQ = [
     {
         id: "upped-routing",
         title: "How does quota-aware multi-agent routing work?",
-        body: "Configure priority order and rolling token budgets via `upped route set`. Running `upped run` drains higher-priority models first and spills over cleanly when a budget is exhausted, translating `--safe`, `--auto`, `--sandbox`, and `--yolo` into native CLI flags.",
+        body: "Configure priority order and rolling token budgets via `upped route set`. Running `upped run` drains higher-priority models first and spills over cleanly when a budget is exhausted, translating `--safe`, `--auto`, `--sandbox`, and `--yolo` into each agent's CLI flags.",
         docHref: "/playground",
         docLabel: "Show more in Router"
     }
@@ -120,7 +120,7 @@ const PREVIEW_TABS = [
         heading: "Drain budgets in priority order with portable safety modes",
         bullets: [
             "Set priority rank, rolling token budget, model, and default mode per agent",
-            "Translates --safe, --auto, --sandbox, and --yolo into native CLI flags",
+            "Translates --safe, --auto, --sandbox, and --yolo into each agent's CLI flags",
             "Forwards custom agent arguments verbatim after --"
         ],
         title: "shell",
@@ -133,7 +133,7 @@ const PREVIEW_TABS = [
         heading: "See active worktrees and file claims over zero-port Unix IPC",
         bullets: [
             "Same-machine sessions use 0600 AF_UNIX IPC with zero open ports and epoll wakeup",
-            "Out-of-band upped_comm_status shares worktree, branch, 1-line plan, and touched files",
+            "Out-of-band upped_comm_status shares worktree, branch, 1 line plan, and touched files",
             "Zero chat transcript bloat so every agent keeps full reasoning quality"
         ],
         title: "shell",
@@ -255,7 +255,7 @@ export func HomePage({ navigate, theme }) {
                     <span className="metric-label">Local AF_UNIX (0600) IPC for same-machine sessions</span>
                 </div>
                 <div className="metric-item">
-                    <span className="metric-value tnum">2-Stage</span>
+                    <span className="metric-value tnum">2 Stage</span>
                     <span className="metric-label">Rule audit + LLM review guard before public sync</span>
                 </div>
             </div>
@@ -341,7 +341,7 @@ export func HomePage({ navigate, theme }) {
                     <a href="/docs/routing-and-usage" className="feature-item" onClick={(e) => go(e, "/docs/routing-and-usage")}>
                         <i className="ri-equalizer-line feature-icon" aria-hidden="true" />
                         <h3 className="feature-title">Routing & Mode Translation</h3>
-                        <p className="feature-text">Inspect rolling token budgets, automatic failover chains, native CLI flags, and token spend dashboards.</p>
+                        <p className="feature-text">Inspect rolling token budgets, automatic failover chains, agent CLI flags, and token spend dashboards.</p>
                     </a>
                     <a href="/docs/cert-security" className="feature-item" onClick={(e) => go(e, "/docs/cert-security")}>
                         <i className="ri-key-2-line feature-icon" aria-hidden="true" />

@@ -57,7 +57,7 @@ export func InstallPage({ navigate }) {
             <p className="section-eyebrow">Install</p>
             <h1 className="section-title">Install upped</h1>
             <p className="section-lead">
-                Choose the setup path that matches how you work: install the single native binary, attach it to your AI agents as a plugin, or wire every file and command manually for direct control.
+                Choose the setup path that matches how you work: install the single binary, attach it to your AI agents as a plugin, or wire every file and command manually for direct control.
             </p>
 
             <section className="install-step">

@@ -19,13 +19,13 @@ const STAGES = [
         id: "presence",
         num: "03",
         title: "Share presence, never raw transcripts",
-        note: "Query active worktrees, branches, 1-line plans, and claimed files on demand without polluting context.",
+        note: "Query active worktrees, branches, 1 line plans, and claimed files on demand without polluting context.",
         code: "upped_comm_status(checkPath=\"src/auth.up\")"
     },
     {
         id: "safe-sync",
         num: "04",
-        title: "Private-first sync & 2-stage publish guard",
+        title: "Private-first sync & 2 stage publish guard",
         note: "Auto-redact MCP env/headers, run Stage 1 rule audit + Stage 2 LLM review, and require Autofix or Cancel.",
         code: "upped audit --public && upped sync"
     }
@@ -302,7 +302,7 @@ export func AgentCoordinationScroll() {
                                     <div className="coord-guard-title">Stage 1 Rule Audit + Stage 2 LLM Review</div>
                                     <div className="coord-guard-desc">Rules catch tokens, IPs, certs, emails, and home paths; LLM checks implicit private context.</div>
                                 </div>
-                                <span className="coord-guard-badge tnum">2-STAGE</span>
+                                <span className="coord-guard-badge tnum">2 STAGE</span>
                             </div>
                             <div className={step3Done ? "coord-guard-step is-lit" : "coord-guard-step"}>
                                 <span className="coord-guard-num tnum">03</span>
