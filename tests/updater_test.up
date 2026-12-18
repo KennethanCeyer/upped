@@ -3,7 +3,8 @@ import file
 import path
 import time
 import process
-import UppedReleaseInfo, UppedCacheState, uppedUpdShellQuote, uppedUpdIsDigits, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdParseSemverParts, uppedUpdCompareSemver, uppedUpdNormalizeOs, uppedUpdNormalizeArch, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdAssetName, uppedUpdBinName, uppedUpdHomeDir, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdIsCliTag, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache, uppedUpdShouldSkipAutoCheck, uppedUpdFormatNotice, uppedUpdFetchText, uppedUpdDownloadFile, uppedUpdRefreshCacheSync, uppedUpdMaybeNotify, uppedUpdRemoveTree, uppedUpdExtractArchive, uppedUpdLocateExtractedBin, uppedUpdAtomicInstallBin, uppedUpdPrintHelp, uppedUpdFormatJsonReport, uppedUpdCmdUpgrade from updater
+import UppedReleaseInfo, UppedCacheState, uppedUpdShellQuote, uppedUpdIsDigits, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdParseSemverParts, uppedUpdCompareSemver, uppedUpdNormalizeOs, uppedUpdNormalizeArch, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdAssetName, uppedUpdBinName, uppedUpdHomeDir, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdIsCliTag, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache from updater_meta
+import uppedUpdShouldSkipAutoCheck, uppedUpdFormatNotice, uppedUpdFetchText, uppedUpdDownloadFile, uppedUpdRefreshCacheSync, uppedUpdMaybeNotify, uppedUpdRemoveTree, uppedUpdExtractArchive, uppedUpdLocateExtractedBin, uppedUpdAtomicInstallBin, uppedUpdPrintHelp, uppedUpdFormatJsonReport, uppedUpdCmdUpgrade from updater
 import cmdDispatch from commands
 
 func uppedTestTmpDir(tag: str) -> str {

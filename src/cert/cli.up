@@ -1,0 +1,526 @@
+# CLI subcommand dispatcher for `upped cert` (certificates, E2EE transfer, revocation, rotation, doctor, and PKI)
+
+import os
+import io
+import file
+import term
+import time
+import signal
+import codeIsIpv6 from upcom.core.code
+import net6LocalIpv6 from upcom.transport.net6
+import fileModeUnsafe from paths
+import uppedRequireTwoFactor from totp
+import hostParseList from host
+import CERT_EXPIRING_SOON_SEC, certLoadRegistry, certRegisterFile, certIssueDevice, certList, certFind, certIsRevoked, certIsLockdown, certLockdownReason, certSetLockdown, certUnrevoke, certExportCrlJson, certImportCrlJson, certSetSans from cert.registry
+import certRevoke from cert.access
+import certIsExpiringSoon, certDiagnose, certFixUnsafePerms, certRotateGraceful from cert.lifecycle
+import CertShareSession, certReceiveFromHost, certSendToActiveGroup, certBroadcastRevocation from cert.transfer
+import cmdCertIp, cmdCertAccess, cmdCertApproveDeny, cmdCertPending, cmdCertCheck, cmdCertAudit, cmdCertVerifyX509, cmdCertCsr, cmdCertMtls, cmdCertPkiPolicy from cert.cli_pki
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
+
+func certPrintHelp() {
+    print(uiHeader("upped cert", "PKI X.509/mTLS/CSR, E2EE transfer (upcom), revocation, IP rules & tamper-evident audit"))
+    print(uiSection("certificates & transfer"))
+    print(uiRow("cert add <file>", "", "register an existing cert/key (.pem,.crt,.key,.p12) into ~/.upped/certs (--san, --hosts)"))
+    print(uiRow("cert issue <name>", "", "issue a managed device certificate (--subject, --ttl, --hosts, --san)"))
+    print(uiRow("cert ls [--all]", "", "list active certificates (--all includes revoked)"))
+    print(uiRow("cert info <id|fp>", "", "inspect certificate fingerprint, status, SANs, perms, and lineage"))
+    print(uiRow("cert doctor [id]", "", "check expiry, expiring-soon, SAN match (--host), and 0600 perms (--fix)"))
+    print(uiRow("cert share <id|f>", "", "host an E2EE upcom transfer (--pass, --ttl, --max-uses, --require-approval, --local)"))
+    print(uiRow("cert recv [code]", "", "receive and SHA-256 verify a certificate from a sharing host (--out, --pass)"))
+    print(uiRow("cert send <p> <id>", "", "push a certificate to an active upcom peer (--code, --pass)"))
+    print(uiSection("x.509, mTLS, CSR & PKI policy"))
+    print(uiRow("cert verify-x509", "", "verify X.509v3 chain, SAN/IP, EKU, pathLen, CRL, and PKI policy"))
+    print(uiRow("cert csr <cmd>", "", "create or inspect PKCS#10 CSRs with atomic 0600 keys"))
+    print(uiRow("cert mtls <cmd>", "", "issue or mutually verify mTLS CA + server + client bundles"))
+    print(uiRow("cert policy <cmd>", "", "declarative PKI policy: show, set, check <cert.pem>"))
+    print(uiSection("incident response & lifecycle"))
+    print(uiRow("cert revoke <id>", "", "revoke immediately (--reason, --cascade, --deny, --wipe, --broadcast, --code)"))
+    print(uiRow("cert unrevoke <id>", "", "restore a revoked certificate (--reason)"))
+    print(uiRow("cert rotate <id>", "", "zero-downtime rotation (--file, --ttl, --overlap, --reload-hook, --reason)"))
+    print(uiRow("cert crl [cmd]", "", "inspect, check, export, or import Certificate Revocation List"))
+    print(uiRow("cert lockdown [on|off]", "", "emergency kill-switch blocking all transfers (--reason)"))
+    print(uiSection("access control & audit"))
+    print(uiRow("cert ip <subcmd>", "", "IPv4/IPv6 CIDR rules: ls, allow, deny, rm, policy <allow|deny>, check <ip>"))
+    print(uiRow("cert access <subcmd>", "", "approve/deny lists: ls, mode <strict|open>, rm <target>"))
+    print(uiRow("cert approve|deny <t>", "", "approve or deny peer/host/fingerprint or pending req-id"))
+    print(uiRow("cert pending|check", "", "list pending requests or dry-run evaluate zero-trust policy"))
+    print(uiRow("cert audit <subcmd>", "", "hash-chained log: ls, verify, stats, export <file>, rotate, prune"))
+}
+
+func cmdCertAdd(args: List<str>) -> int {
+    if len(args) < 1 {
+        print(uiErr("usage: upped cert add <file> [--name N] [--kind K] [--subject S] [--ttl SEC] [--hosts h1,h2] [--san d1,d2]"))
+        return 1
+    }
+    fp = ""
+    nm = ""
+    kd = ""
+    subj = ""
+    ttl = 0
+    hosts = List<str>()
+    sans = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; nm = args[i] }
+        else if a == "--kind" && i + 1 < len(args) { i += 1; kd = args[i] }
+        else if a == "--subject" && i + 1 < len(args) { i += 1; subj = args[i] }
+        else if a == "--ttl" && i + 1 < len(args) { i += 1; ttl = args[i].toInt() }
+        else if a == "--hosts" && i + 1 < len(args) { i += 1; hosts = hostParseList(args[i]) }
+        else if (a == "--san" || a == "--sans") && i + 1 < len(args) { i += 1; sans = hostParseList(args[i]) }
+        else if !a.startsWith("-") && fp == "" { fp = a }
+        i += 1
+    }
+    rec = certRegisterFile(fp, nm, kd, subj, ttl, hosts)
+    if rec.id == "" { print(uiErr("failed to register certificate file: " + fp)); return 1 }
+    if len(sans) > 0 { certSetSans(rec.id, sans) }
+    print(uiOk("registered " + rec.id + " (" + rec.name + ", " + rec.kind + ", sha256=" + rec.fingerprint.slice(0, 12) + ")"))
+    return 0
+}
+
+func cmdCertIssue(args: List<str>) -> int {
+    if len(args) < 1 {
+        print(uiErr("usage: upped cert issue <name> [--subject S] [--ttl SEC] [--hosts h1,h2] [--san d1,d2]"))
+        return 1
+    }
+    nm = ""
+    subj = ""
+    ttl = 0
+    hosts = List<str>()
+    sans = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--subject" && i + 1 < len(args) { i += 1; subj = args[i] }
+        else if a == "--ttl" && i + 1 < len(args) { i += 1; ttl = args[i].toInt() }
+        else if a == "--hosts" && i + 1 < len(args) { i += 1; hosts = hostParseList(args[i]) }
+        else if (a == "--san" || a == "--sans") && i + 1 < len(args) { i += 1; sans = hostParseList(args[i]) }
+        else if !a.startsWith("-") && nm == "" { nm = a }
+        i += 1
+    }
+    if nm == "" { print(uiErr("certificate name is required")); return 1 }
+    rec = certIssueDevice(nm, subj, ttl, hosts)
+    if rec.id == "" { print(uiErr("failed to issue device certificate")); return 1 }
+    if len(sans) > 0 { certSetSans(rec.id, sans) }
+    print(uiOk("issued device cert " + rec.id + " (" + rec.name + ", sha256=" + rec.fingerprint.slice(0, 12) + ")"))
+    print(uiKv("file", rec.filePath))
+    return 0
+}
+
+func cmdCertList(args: List<str>) -> int {
+    incRev = false
+    for i in range(len(args)) {
+        if args[i] == "--all" || args[i] == "-a" { incRev = true }
+    }
+    items = certList(incRev)
+    hdrSub = str(len(items)) + " certificate(s)"
+    if certIsLockdown() { hdrSub = hdrSub + " — LOCKDOWN ACTIVE" }
+    print(uiHeader("upped certs", hdrSub))
+    if certIsLockdown() { print(uiErr("emergency lockdown active: " + certLockdownReason())) }
+    if len(items) == 0 {
+        print("  " + term.dim("none. add with: upped cert add <file> or upped cert issue <name>"))
+        return 0
+    }
+    for i in range(len(items)) {
+        r = items[i]
+        st = term.green(r.status)
+        if r.status == "revoked" { st = term.red(r.status) }
+        else if r.status == "expired" || r.status == "overlapping" { st = term.yellow(r.status) }
+        meta = r.name + " [" + r.kind + "] sha256:" + r.fingerprint.readN(0, 12).toStr()
+        if len(r.hosts) > 0 { meta = meta + " hosts:" + r.hosts.join(",") }
+        print(uiRow(r.id, st, meta))
+    }
+    return 0
+}
+
+func cmdCertInfo(args: List<str>) -> int {
+    if len(args) < 1 { print(uiErr("usage: upped cert info <id|name|fingerprint>")); return 1 }
+    r = certFind(args[0])
+    if r.id == "" { print(uiErr("certificate not found: " + args[0])); return 1 }
+    print(uiHeader("upped cert info", r.id))
+    print(uiKv("name", r.name))
+    print(uiKv("kind", r.kind))
+    print(uiKv("subject", r.subject))
+    print(uiKv("status", r.status))
+    print(uiKv("sha256", r.fingerprint))
+    print(uiKv("file", r.filePath))
+    print(uiKv("bytes", str(r.bytes)))
+    if len(r.hosts) > 0 { print(uiKv("hosts", r.hosts.join(", "))) }
+    if len(r.sans) > 0 { print(uiKv("sans", r.sans.join(", "))) }
+    badM = fileModeUnsafe(r.filePath)
+    if badM != "" { print(uiWarn("[CERT_KEY_PERMS_UNSAFE] key mode is " + badM + " (expected 0600) — fix: chmod 600 " + r.filePath)) }
+    if certIsExpiringSoon(r, time.nowSec(), CERT_EXPIRING_SOON_SEC) {
+        print(uiWarn("[CERT_EXPIRING_SOON] expires soon — fix: upped cert rotate " + r.id + " --ttl 2592000"))
+    }
+    if r.replaces != "" { print(uiKv("replaces", r.replaces)) }
+    if r.replacedBy != "" { print(uiKv("replacedBy", r.replacedBy)) }
+    if r.revokeReason != "" { print(uiKv("revoked", r.revokeReason + " (by " + r.revokedBy + ")")) }
+    return 0
+}
+
+func cmdCertShare(args: List<str>) -> int {
+    target = ""
+    name = os.hostname()
+    bindHost = "0.0.0.0"
+    advIp = ""
+    port = 0
+    passphrase = ""
+    localOnly = false
+    preferIpv6 = false
+    ttlSec = 300
+    maxUses = 1
+    reqApproval = false
+    serveMs = 0
+
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--bind" && i + 1 < len(args) { i += 1; bindHost = args[i] }
+        else if a == "--ip" && i + 1 < len(args) { i += 1; advIp = args[i] }
+        else if a == "--ipv6" || a == "-6" { preferIpv6 = true }
+        else if a == "--port" && i + 1 < len(args) { i += 1; port = args[i].toInt() }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--local" || a == "--ipc" { localOnly = true }
+        else if a == "--ttl" && i + 1 < len(args) { i += 1; ttlSec = args[i].toInt() }
+        else if a == "--max-uses" && i + 1 < len(args) { i += 1; maxUses = args[i].toInt() }
+        else if a == "--require-approval" { reqApproval = true }
+        else if a == "--serve-ms" && i + 1 < len(args) { i += 1; serveMs = args[i].toInt() }
+        else if !a.startsWith("-") && target == "" { target = a }
+        i += 1
+    }
+    if target == "" {
+        print(uiErr("usage: upped cert share <certId|file> [--pass S] [--ttl SEC] [--max-uses N] [--require-approval] [--local]"))
+        return 1
+    }
+    if preferIpv6 {
+        if bindHost == "0.0.0.0" { bindHost = "::" }
+        if advIp == "" {
+            v6 = net6LocalIpv6()
+            if v6 != "" { advIp = v6 }
+            else { advIp = "::1" }
+        }
+    } else if codeIsIpv6(advIp) && bindHost == "0.0.0.0" {
+        bindHost = "::"
+    }
+
+    sess = CertShareSession()
+    if !sess.start(target, name, bindHost, advIp, port, passphrase, localOnly, ttlSec, maxUses, reqApproval) {
+        print(uiErr(sess.err))
+        return 1
+    }
+    print(uiHeader("upped cert share", sess.cert.name + " (" + sess.cert.id + ")"))
+    if certIsExpiringSoon(sess.cert, time.nowSec(), CERT_EXPIRING_SOON_SEC) {
+        print(uiWarn("[CERT_EXPIRING_SOON] certificate expires soon — fix: upped cert rotate " + sess.cert.id + " --ttl 2592000"))
+    }
+    print(uiKv("code", term.bold(term.green(sess.hub.joinCode))))
+    print(uiKv("sha256", sess.cert.fingerprint.slice(0, 16) + "..."))
+    print(uiKv("receive", "upped cert recv " + sess.hub.joinCode))
+    print(uiKv("limits", "maxUses=" + str(sess.maxUses) + ", ttl=" + str(ttlSec) + "s, requireApproval=" + str(reqApproval)))
+    io.flush()
+
+    if serveMs > 0 {
+        endMs = time.nowMs() + serveMs
+        while time.nowMs() < endMs && sess.usesCount < sess.maxUses { sess.step(20) }
+        sess.stop()
+        print(uiInfo("share session finished: delivered=" + str(sess.usesCount) + ", denied=" + str(sess.deniedCount) + ", pending=" + str(sess.pendingCount)))
+        return 0
+    }
+    signal.watch(signal.sigInt())
+    signal.watch(signal.sigTerm())
+    while sess.active && sess.usesCount < sess.maxUses {
+        if signal.received(signal.sigInt()) || signal.received(signal.sigTerm()) { break }
+        if sess.expiresAt > 0 && time.nowSec() >= sess.expiresAt { break }
+        sess.step(100)
+    }
+    sess.stop()
+    print(uiInfo("share session closed: delivered=" + str(sess.usesCount) + ", denied=" + str(sess.deniedCount) + ", pending=" + str(sess.pendingCount)))
+    return 0
+}
+
+func cmdCertRecv(args: List<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    outDir = ""
+    toMs = 4000
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--out" && i + 1 < len(args) { i += 1; outDir = args[i] }
+        else if a == "--timeout" && i + 1 < len(args) { i += 1; toMs = args[i].toInt() }
+        else if !a.startsWith("-") && codeStr == "" { codeStr = a }
+        i += 1
+    }
+    rr = certReceiveFromHost(codeStr, name, passphrase, outDir, toMs)
+    if !rr.ok {
+        if rr.status == "pending" { print(uiWarn(rr.message)) }
+        else { print(uiErr(rr.message)) }
+        return 1
+    }
+    print(uiOk(rr.message))
+    return 0
+}
+
+func cmdCertSend(args: List<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    if len(pos) < 2 { print(uiErr("usage: upped cert send <peer|all> <certId|file> [--code C] [--pass S]")); return 1 }
+    sr = certSendToActiveGroup(codeStr, pos[0].stripPrefix("@"), pos[1], name, passphrase, 2500)
+    if !sr.ok { print(uiErr(sr.message)); return 1 }
+    print(uiOk(sr.message))
+    return 0
+}
+
+func cmdCertRevoke(args: List<str>) -> int {
+    target = ""
+    reason = ""
+    cascade = false
+    autoDeny = false
+    wipe = false
+    broadcast = false
+    codeStr = ""
+    passphrase = ""
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--reason" && i + 1 < len(args) { i += 1; reason = args[i] }
+        else if a == "--cascade" { cascade = true }
+        else if a == "--deny" { autoDeny = true }
+        else if a == "--wipe" { wipe = true }
+        else if a == "--broadcast" { broadcast = true }
+        else if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if !a.startsWith("-") && target == "" { target = a }
+        i += 1
+    }
+    if target == "" {
+        print(uiErr("usage: upped cert revoke <id|fingerprint> [--reason R] [--cascade] [--deny] [--wipe] [--broadcast]"))
+        return 1
+    }
+    pre = certFind(target)
+    rr = certRevoke(target, reason, cascade, autoDeny, wipe)
+    if !rr.ok { print(uiErr(rr.message)); return 1 }
+    print(uiOk(rr.message))
+    if len(rr.deniedTargets) > 0 { print(uiWarn("added to deny list: " + rr.deniedTargets.join(", "))) }
+    if rr.wipedFiles > 0 { print(uiWarn("wiped " + str(rr.wipedFiles) + " local key/cert file(s)")) }
+    if broadcast {
+        fp = pre.fingerprint
+        if fp == "" { fp = target }
+        if certBroadcastRevocation(codeStr, pre.id, fp, reason, os.hostname(), passphrase, 2000) {
+            print(uiOk("broadcasted revocation notice to active upcom group"))
+        } else {
+            print(uiWarn("local revocation succeeded, but no active upcom group reachable for broadcast"))
+        }
+    }
+    return 0
+}
+
+func cmdCertUnrevoke(args: List<str>) -> int {
+    if len(args) < 1 { print(uiErr("usage: upped cert unrevoke <id|fingerprint> [--reason R]")); return 1 }
+    target = ""
+    reason = ""
+    i = 0
+    while i < len(args) {
+        if args[i] == "--reason" && i + 1 < len(args) { i += 1; reason = args[i] }
+        else if !args[i].startsWith("-") && target == "" { target = args[i] }
+        i += 1
+    }
+    if !certUnrevoke(target, reason) { print(uiErr("certificate not found: " + target)); return 1 }
+    print(uiOk("restored certificate " + target))
+    return 0
+}
+
+func cmdCertRotate(args: List<str>) -> int {
+    if len(args) < 1 {
+        print(uiErr("usage: upped cert rotate <id|name> [--file PATH] [--ttl SEC] [--overlap SEC] [--reload-hook CMD] [--reason R]"))
+        return 1
+    }
+    target = ""
+    newFile = ""
+    ttl = 0
+    overlap = 0
+    hook = ""
+    reason = ""
+    i = 0
+    while i < len(args) {
+        if args[i] == "--file" && i + 1 < len(args) { i += 1; newFile = args[i] }
+        else if args[i] == "--ttl" && i + 1 < len(args) { i += 1; ttl = args[i].toInt() }
+        else if args[i] == "--overlap" && i + 1 < len(args) { i += 1; overlap = args[i].toInt() }
+        else if args[i] == "--reload-hook" && i + 1 < len(args) { i += 1; hook = args[i] }
+        else if args[i] == "--reason" && i + 1 < len(args) { i += 1; reason = args[i] }
+        else if !args[i].startsWith("-") && target == "" { target = args[i] }
+        i += 1
+    }
+    rr = certRotateGraceful(target, newFile, ttl, overlap, hook, reason)
+    if !rr.ok { print(uiErr(rr.message)); return 1 }
+    print(uiOk(rr.message + " (new sha256=" + rr.newRecord.fingerprint.slice(0, 12) + ")"))
+    return 0
+}
+
+func cmdCertCrl(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 1 { sub = args[0].toLower() }
+    if sub == "ls" || sub == "list" {
+        doc = certLoadRegistry()
+        crl = doc.get("crl")
+        ks = crl.keys()
+        ks.sort()
+        print(uiHeader("upped cert crl", str(len(ks)) + " revoked fingerprint(s)"))
+        if len(ks) == 0 { print("  " + term.dim("CRL is empty")); return 0 }
+        for i in range(len(ks)) {
+            ent = crl.get(ks[i])
+            cid = ent.get("certId").asStr()
+            if cid == "" { cid = ks[i].readN(0, 12).toStr() }
+            print(uiRow(cid, term.red("revoked"), ent.get("reason").asStr() + " (fp:" + ks[i].readN(0, 12).toStr() + ")"))
+        }
+        return 0
+    }
+    if sub == "check" {
+        if len(args) < 2 { print(uiErr("usage: upped cert crl check <id|fingerprint>")); return 1 }
+        if certIsRevoked(args[1]) { print(uiErr("REVOKED: " + args[1])); return 1 }
+        print(uiOk("NOT REVOKED: " + args[1]))
+        return 0
+    }
+    if sub == "export" {
+        raw = certExportCrlJson()
+        if len(args) >= 2 {
+            if file.writeAll(args[1], raw) < 0 { print(uiErr("failed writing CRL to " + args[1])); return 1 }
+            print(uiOk("exported CRL -> " + args[1]))
+            return 0
+        }
+        print(raw.trimEnd())
+        return 0
+    }
+    if sub == "import" {
+        if len(args) < 2 || !file.exists(args[1]) { print(uiErr("usage: upped cert crl import <file>")); return 1 }
+        cnt = certImportCrlJson(file.readAll(args[1]))
+        if cnt < 0 { print(uiErr("invalid CRL JSON file: " + args[1])); return 1 }
+        print(uiOk("imported " + str(cnt) + " new CRL entry(s)"))
+        return 0
+    }
+    print(uiErr("unknown crl subcommand: " + sub))
+    return 1
+}
+
+func cmdCertLockdown(args: List<str>) -> int {
+    sub = "status"
+    reason = ""
+    i = 0
+    while i < len(args) {
+        if args[i] == "--reason" && i + 1 < len(args) { i += 1; reason = args[i] }
+        else if !args[i].startsWith("-") && sub == "status" { sub = args[i].toLower() }
+        i += 1
+    }
+    if sub == "on" || sub == "enable" {
+        certSetLockdown(true, reason)
+        print(uiErr("EMERGENCY LOCKDOWN ENABLED — all certificate transfers blocked"))
+        return 0
+    }
+    if sub == "off" || sub == "disable" {
+        certSetLockdown(false, reason)
+        print(uiOk("emergency lockdown lifted"))
+        return 0
+    }
+    if certIsLockdown() { print(uiErr("lockdown: ACTIVE (" + certLockdownReason() + ")")); return 1 }
+    print(uiOk("lockdown: inactive"))
+    return 0
+}
+
+func cmdCertDoctor(args: List<str>) -> int {
+    targetId = ""
+    targetHost = ""
+    doFix = false
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if (a == "--host" || a == "--san") && i + 1 < len(args) { i += 1; targetHost = args[i] }
+        else if a == "--fix" { doFix = true }
+        else if !a.startsWith("-") && targetId == "" { targetId = a }
+        i += 1
+    }
+    fixed = 0
+    if doFix { fixed = certFixUnsafePerms() }
+    findings = certDiagnose(targetId, targetHost, CERT_EXPIRING_SOON_SEC)
+    sub = "all certificates"
+    if targetId != "" { sub = targetId }
+    print(uiHeader("upped cert doctor", sub))
+    if fixed > 0 { print(uiOk("repaired 0600 permissions on " + str(fixed) + " certificate/policy file(s)")) }
+    if len(findings) == 0 {
+        print(uiOk("all certificate policy, expiry, SAN, and 0600 permission checks passed"))
+        return 0
+    }
+    errs = 0
+    for k in range(len(findings)) {
+        f = findings[k]
+        line = "[" + f.code + "] " + f.message
+        if f.level == "err" { errs += 1; print(uiErr(line)) }
+        else { print(uiWarn(line)) }
+        if f.fixCmd != "" { print(uiKv("fix", term.cyan(f.fixCmd))) }
+    }
+    if errs > 0 { return 1 }
+    return 0
+}
+
+func cmdCert(args: List<str>) -> int {
+    if len(args) < 2 { certPrintHelp(); return 0 }
+    sub = args[1].toLower()
+    rest = List<str>()
+    for i in range(2, len(args)) { rest.push(args[i]) }
+    if sub == "help" || sub == "-h" || sub == "--help" { certPrintHelp(); return 0 }
+    if sub == "add" || sub == "register" { return cmdCertAdd(rest) }
+    if sub == "issue" { return cmdCertIssue(rest) }
+    if sub == "ls" || sub == "list" { return cmdCertList(rest) }
+    if sub == "info" || sub == "show" { return cmdCertInfo(rest) }
+    if sub == "share" || sub == "serve" {
+        if !uppedRequireTwoFactor(rest, "cert share") { return 1 }
+        return cmdCertShare(rest)
+    }
+    if sub == "recv" || sub == "receive" || sub == "pull" { return cmdCertRecv(rest) }
+    if sub == "send" || sub == "push" {
+        if !uppedRequireTwoFactor(rest, "cert send") { return 1 }
+        return cmdCertSend(rest)
+    }
+    if sub == "revoke" {
+        if !uppedRequireTwoFactor(rest, "cert revoke") { return 1 }
+        return cmdCertRevoke(rest)
+    }
+    if sub == "unrevoke" { return cmdCertUnrevoke(rest) }
+    if sub == "rotate" {
+        if !uppedRequireTwoFactor(rest, "cert rotate") { return 1 }
+        return cmdCertRotate(rest)
+    }
+    if sub == "crl" { return cmdCertCrl(rest) }
+    if sub == "lockdown" {
+        if !uppedRequireTwoFactor(rest, "cert lockdown") { return 1 }
+        return cmdCertLockdown(rest)
+    }
+    if sub == "ip" { return cmdCertIp(rest) }
+    if sub == "access" { return cmdCertAccess(rest) }
+    if sub == "approve" { return cmdCertApproveDeny(true, rest) }
+    if sub == "deny" { return cmdCertApproveDeny(false, rest) }
+    if sub == "pending" { return cmdCertPending() }
+    if sub == "check" { return cmdCertCheck(rest) }
+    if sub == "doctor" || sub == "verify" { return cmdCertDoctor(rest) }
+    if sub == "verify-x509" { return cmdCertVerifyX509(rest) }
+    if sub == "csr" { return cmdCertCsr(rest) }
+    if sub == "mtls" { return cmdCertMtls(rest) }
+    if sub == "policy" { return cmdCertPkiPolicy(rest) }
+    if sub == "audit" { return cmdCertAudit(rest) }
+    print(uiErr("unknown cert subcommand: " + sub + " (run `upped cert help`)"))
+    return 1
+}

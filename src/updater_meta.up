@@ -1,0 +1,389 @@
+# Release metadata resolution, semver comparison, SHA-256 verification, and update-check cache
+
+import os
+import file
+import path
+import json
+import process
+
+const UPPED_CURRENT_VERSION = "0.1.0"
+const UPPED_DEFAULT_REPO = "KennethanCeyer/upped"
+const UPPED_DEFAULT_TTL_SECS = 86400
+
+class UppedReleaseInfo {
+    ok: bool
+    tag: str
+    version: str
+    releaseUrl: str
+    assetName: str
+    assetUrl: str
+    checksumsUrl: str
+    err: str
+
+    func init() {
+        this.ok = false
+        this.tag = ""
+        this.version = ""
+        this.releaseUrl = ""
+        this.assetName = ""
+        this.assetUrl = ""
+        this.checksumsUrl = ""
+        this.err = ""
+    }
+}
+
+class UppedCacheState {
+    valid: bool
+    checkedAt: int
+    latest: str
+    tag: str
+    releaseUrl: str
+
+    func init() {
+        this.valid = false
+        this.checkedAt = 0
+        this.latest = ""
+        this.tag = ""
+        this.releaseUrl = ""
+    }
+}
+
+func uppedUpdShellQuote(s: str) -> str {
+    if os.platform() == "windows" {
+        return "\"" + s.replace("\"", "\\\"") + "\""
+    }
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+func uppedUpdIsDigits(s: str) -> bool {
+    if len(s) == 0 { return false }
+    for i in range(len(s)) {
+        ch = s.byteAt(i)
+        if ch < 48 || ch > 57 { return false }
+    }
+    return true
+}
+
+func uppedUpdNormalizeVersion(raw: str) -> str {
+    t = raw.trim()
+    if t.startsWith("v") || t.startsWith("V") { t = t.slice(1, len(t)) }
+    return t
+}
+
+func uppedUpdIsValidSemver(raw: str) -> bool {
+    v = uppedUpdNormalizeVersion(raw)
+    if v == "" { return false }
+    core = v
+    dashIdx = v.indexOf("-")
+    if dashIdx >= 0 {
+        pre = v.slice(dashIdx + 1, len(v))
+        if pre == "" { return false }
+        core = v.slice(0, dashIdx)
+    }
+    parts = core.split(".")
+    if len(parts) != 3 { return false }
+    return uppedUpdIsDigits(parts[0]) && uppedUpdIsDigits(parts[1]) && uppedUpdIsDigits(parts[2])
+}
+
+func uppedUpdParseSemverParts(raw: str) -> List<int> {
+    out = [0, 0, 0, 0]
+    if !uppedUpdIsValidSemver(raw) { return out }
+    v = uppedUpdNormalizeVersion(raw)
+    core = v
+    isPre = 0
+    dashIdx = v.indexOf("-")
+    if dashIdx >= 0 {
+        isPre = 1
+        core = v.slice(0, dashIdx)
+    }
+    parts = core.split(".")
+    out[0] = parts[0].toInt()
+    out[1] = parts[1].toInt()
+    out[2] = parts[2].toInt()
+    out[3] = isPre
+    return out
+}
+
+func uppedUpdCompareSemver(a: str, b: str) -> int {
+    pa = uppedUpdParseSemverParts(a)
+    pb = uppedUpdParseSemverParts(b)
+    for i in range(3) {
+        if pa[i] < pb[i] { return -1 }
+        if pa[i] > pb[i] { return 1 }
+    }
+    if pa[3] != pb[3] {
+        if pa[3] == 1 { return -1 }
+        return 1
+    }
+    return 0
+}
+
+func uppedUpdNormalizeOs(raw: str) -> str {
+    lo = raw.toLower().trim()
+    if lo == "darwin" || lo == "macos" { return "darwin" }
+    if lo == "windows" || lo == "win32" || lo == "win" { return "windows" }
+    return "linux"
+}
+
+func uppedUpdNormalizeArch(osName: str, raw: str) -> str {
+    lo = raw.toLower().trim()
+    if lo == "arm64" || lo == "aarch64" {
+        if osName == "darwin" { return "arm64" }
+        return "aarch64"
+    }
+    return "x86_64"
+}
+
+func uppedUpdDetectOs() -> str {
+    ov = os.env("UPPED_TEST_OS")
+    if ov != "" { return uppedUpdNormalizeOs(ov) }
+    return uppedUpdNormalizeOs(os.platform())
+}
+
+func uppedUpdDetectArch(osName: str) -> str {
+    ov = os.env("UPPED_TEST_ARCH")
+    if ov != "" { return uppedUpdNormalizeArch(osName, ov) }
+    if osName == "windows" {
+        pa = os.env("PROCESSOR_ARCHITECTURE")
+        if pa != "" { return uppedUpdNormalizeArch(osName, pa) }
+        return "x86_64"
+    }
+    raw = process.capture("uname -m 2>/dev/null").trim()
+    if raw == "" { return "x86_64" }
+    return uppedUpdNormalizeArch(osName, raw)
+}
+
+func uppedUpdAssetName(tag: str, osName: str, archName: str) -> str {
+    return "upped-" + tag + "-" + osName + "-" + archName + ".tar.gz"
+}
+
+func uppedUpdBinName(osName: str) -> str {
+    if osName == "windows" { return "upped.exe" }
+    return "upped"
+}
+
+func uppedUpdHomeDir() -> str {
+    h = os.env("HOME")
+    if h != "" { return h }
+    u = os.env("USERPROFILE")
+    if u != "" { return u }
+    return os.cwd()
+}
+
+func uppedUpdCacheFilePath() -> str {
+    ov = os.env("UPPED_UPDATE_CACHE_FILE")
+    if ov != "" { return ov }
+    xdg = os.env("XDG_CONFIG_HOME")
+    if xdg != "" { return path.join(path.join(xdg, "upped"), "update-check.json") }
+    return path.join(path.join(path.join(uppedUpdHomeDir(), ".config"), "upped"), "update-check.json")
+}
+
+func uppedUpdInstallDir() -> str {
+    ov = os.env("UPPED_INSTALL_DIR")
+    if ov != "" { return ov }
+    return path.join(path.join(uppedUpdHomeDir(), ".local"), "bin")
+}
+
+func uppedUpdRepoSlug() -> str {
+    ov = os.env("UPPED_REPO")
+    if ov != "" { return ov }
+    return UPPED_DEFAULT_REPO
+}
+
+func uppedUpdReleasesApiUrl() -> str {
+    ov = os.env("UPPED_RELEASES_API_URL")
+    if ov != "" { return ov }
+    return "https://api.github.com/repos/" + uppedUpdRepoSlug() + "/releases?per_page=30"
+}
+
+func uppedUpdTtlSecs() -> int {
+    raw = os.env("UPPED_UPDATE_CHECK_TTL_SECS")
+    if raw != "" && uppedUpdIsDigits(raw.trim()) {
+        v = raw.trim().toInt()
+        if v >= 0 { return v }
+    }
+    return UPPED_DEFAULT_TTL_SECS
+}
+
+func uppedUpdIsTruthy(val: str) -> bool {
+    lo = val.trim().toLower()
+    return lo == "1" || lo == "true" || lo == "yes" || lo == "on"
+}
+
+func uppedUpdIsCliTag(tag: str) -> bool {
+    if !tag.startsWith("v") { return false }
+    return uppedUpdIsValidSemver(tag)
+}
+
+func uppedUpdJsonStr(obj: Json, key: str) -> str {
+    if obj.kind() == "object" && obj.has(key) { return obj.get(key).asStr() }
+    return ""
+}
+
+func uppedUpdJsonBool(obj: Json, key: str) -> bool {
+    if obj.kind() == "object" && obj.has(key) { return obj.get(key).asBool() }
+    return false
+}
+
+func uppedUpdJsonInt(obj: Json, key: str) -> int {
+    if obj.kind() == "object" && obj.has(key) { return obj.get(key).asInt() }
+    return 0
+}
+
+func uppedUpdExtractReleaseFromObj(obj: Json, osName: str, archName: str) -> UppedReleaseInfo {
+    info = UppedReleaseInfo()
+    tag = uppedUpdJsonStr(obj, "tag_name")
+    if !uppedUpdIsCliTag(tag) { info.err = "release tag is not a CLI version: " + tag; return info }
+    info.ok = true
+    info.tag = tag
+    info.version = uppedUpdNormalizeVersion(tag)
+    info.releaseUrl = uppedUpdJsonStr(obj, "html_url")
+    if info.releaseUrl == "" { info.releaseUrl = "https://github.com/" + uppedUpdRepoSlug() + "/releases/tag/" + tag }
+
+    wantTar = uppedUpdAssetName(tag, osName, archName)
+    wantZip = "upped-" + tag + "-" + osName + "-" + archName + ".zip"
+    info.assetName = wantTar
+    if obj.has("assets") && obj.get("assets").kind() == "array" {
+        assets = obj.get("assets")
+        for i in range(assets.len()) {
+            it = assets.at(i)
+            nm = uppedUpdJsonStr(it, "name")
+            dl = uppedUpdJsonStr(it, "browser_download_url")
+            if nm == wantTar || (osName == "windows" && nm == wantZip) {
+                info.assetName = nm
+                info.assetUrl = dl
+            } else if nm == "SHA256SUMS.txt" {
+                info.checksumsUrl = dl
+            }
+        }
+    }
+    baseUrl = os.env("UPPED_RELEASE_BASE_URL")
+    if info.assetUrl == "" {
+        if baseUrl != "" { info.assetUrl = baseUrl + "/" + info.assetName }
+        else { info.assetUrl = "https://github.com/" + uppedUpdRepoSlug() + "/releases/download/" + tag + "/" + info.assetName }
+    }
+    if info.checksumsUrl == "" && baseUrl != "" { info.checksumsUrl = baseUrl + "/SHA256SUMS.txt" }
+    return info
+}
+
+func uppedUpdParseReleasesJson(rawJson: str, targetVersion: str, osName: str, archName: str, includePre: bool) -> UppedReleaseInfo {
+    res = UppedReleaseInfo()
+    if rawJson.trim() == "" { res.err = "empty release metadata response"; return res }
+    doc = json.parse(rawJson)
+    wantVer = ""
+    if targetVersion != "" && targetVersion != "latest" { wantVer = uppedUpdNormalizeVersion(targetVersion) }
+
+    if doc.kind() == "object" {
+        if uppedUpdJsonBool(doc, "draft") { res.err = "release is marked as draft"; return res }
+        if uppedUpdJsonBool(doc, "prerelease") && !includePre && wantVer == "" { res.err = "release is a prerelease (pass --pre to allow)"; return res }
+        cand = uppedUpdExtractReleaseFromObj(doc, osName, archName)
+        if !cand.ok { return cand }
+        if wantVer != "" && cand.version != wantVer { res.err = "requested version " + wantVer + " not found"; return res }
+        return cand
+    }
+    if doc.kind() != "array" { res.err = "unexpected release metadata JSON format"; return res }
+
+    best = UppedReleaseInfo()
+    for i in range(doc.len()) {
+        item = doc.at(i)
+        if item.kind() != "object" || uppedUpdJsonBool(item, "draft") { continue }
+        tag = uppedUpdJsonStr(item, "tag_name")
+        if !uppedUpdIsCliTag(tag) { continue }
+        ver = uppedUpdNormalizeVersion(tag)
+        if wantVer != "" {
+            if ver == wantVer { return uppedUpdExtractReleaseFromObj(item, osName, archName) }
+            continue
+        }
+        if uppedUpdJsonBool(item, "prerelease") && !includePre { continue }
+        cand = uppedUpdExtractReleaseFromObj(item, osName, archName)
+        if !cand.ok { continue }
+        if !best.ok || uppedUpdCompareSemver(cand.version, best.version) > 0 { best = cand }
+    }
+    if !best.ok {
+        if wantVer != "" { res.err = "release version v" + wantVer + " not found in " + uppedUpdRepoSlug() }
+        else { res.err = "no matching CLI release found in " + uppedUpdRepoSlug() }
+        return res
+    }
+    return best
+}
+
+func uppedUpdParseSha256Line(rawLine: str, filename: str) -> str {
+    line = rawLine.trim()
+    sp = line.indexOf(" ")
+    if sp <= 0 { return "" }
+    digest = line.slice(0, sp).trim().toLower()
+    rest = line.slice(sp + 1, len(line)).trim()
+    if rest.startsWith("*") { rest = rest.slice(1, len(rest)) }
+    if rest == filename || path.base(rest) == filename { return digest }
+    return ""
+}
+
+func uppedUpdParseSha256Sums(text: str, filename: str) -> str {
+    lines = text.split("\n")
+    for i in range(len(lines)) {
+        hit = uppedUpdParseSha256Line(lines[i], filename)
+        if hit != "" { return hit }
+    }
+    return ""
+}
+
+func uppedUpdExtractHex64(raw: str) -> str {
+    lines = raw.split("\n")
+    for i in range(len(lines)) {
+        cand = lines[i].trim().replace(" ", "").replace("\r", "").toLower()
+        if len(cand) == 64 {
+            ok = true
+            for j in range(64) {
+                b = cand.byteAt(j)
+                if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { ok = false; break }
+            }
+            if ok { return cand }
+        }
+        sp = lines[i].trim().indexOf(" ")
+        if sp == 64 { return lines[i].trim().readN(0, 64).toStr().toLower() }
+    }
+    return ""
+}
+
+func uppedUpdComputeFileSha256(filePath: str) -> str {
+    if os.platform() == "windows" {
+        out = process.capture("certutil -hashfile \"" + filePath.replace("/", "\\") + "\" SHA256 2>NUL")
+        h = uppedUpdExtractHex64(out)
+        if h != "" { return h }
+        return uppedUpdExtractHex64(process.capture("sha256sum \"" + filePath.replace("\\", "/") + "\" 2>NUL"))
+    }
+    q = uppedUpdShellQuote(filePath)
+    out = process.capture("sha256sum " + q + " 2>/dev/null")
+    if out.trim() == "" { out = process.capture("shasum -a 256 " + q + " 2>/dev/null") }
+    return uppedUpdExtractHex64(out)
+}
+
+func uppedUpdLoadCache(cachePath: str) -> UppedCacheState {
+    st = UppedCacheState()
+    if cachePath == "" || !file.exists(cachePath) || file.isDir(cachePath) { return st }
+    raw = file.readAll(cachePath)
+    if raw.trim() == "" { return st }
+    doc = json.parse(raw)
+    if doc.kind() != "object" { return st }
+    latest = uppedUpdJsonStr(doc, "latest")
+    if !uppedUpdIsValidSemver(latest) { return st }
+    st.valid = true
+    st.checkedAt = uppedUpdJsonInt(doc, "checkedAt")
+    st.latest = uppedUpdNormalizeVersion(latest)
+    st.tag = uppedUpdJsonStr(doc, "tag")
+    if st.tag == "" { st.tag = "v" + st.latest }
+    st.releaseUrl = uppedUpdJsonStr(doc, "releaseUrl")
+    return st
+}
+
+func uppedUpdSaveCache(cachePath: str, st: UppedCacheState) -> bool {
+    if cachePath == "" { return false }
+    parent = path.dir(cachePath)
+    if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
+    obj = json.object()
+    obj.setInt("checkedAt", st.checkedAt)
+    obj.setStr("latest", st.latest)
+    obj.setStr("tag", st.tag)
+    obj.setStr("releaseUrl", st.releaseUrl)
+    return file.writeAll(cachePath, obj.stringify() + "\n") >= 0
+}

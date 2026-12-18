@@ -1,0 +1,113 @@
+# Zero-leak private key DLP scanner and automatic PEM/keyMaterial redaction
+
+func dlpIsPrivateKeyHeader(line: str) -> bool {
+    upper = line.toUpper()
+    if !upper.contains("-----BEGIN ") { return false }
+    if upper.contains("PRIVATE KEY-----") { return true }
+    if upper.contains("PRIVATE KEY BLOCK-----") { return true }
+    return false
+}
+
+func dlpIsPrivateKeyFooter(line: str) -> bool {
+    upper = line.toUpper()
+    if !upper.contains("-----END ") { return false }
+    if upper.contains("PRIVATE KEY-----") { return true }
+    if upper.contains("PRIVATE KEY BLOCK-----") { return true }
+    return false
+}
+
+func dlpContainsPrivateKey(text: str) -> bool {
+    if text == "" { return false }
+    upper = text.toUpper()
+    if upper.contains("-----BEGIN ") && upper.contains("PRIVATE KEY") { return true }
+    if text.contains("\"keyMaterial\"") && !text.contains("[REDACTED_PRIVATE_KEY]") { return true }
+    return false
+}
+
+func dlpIndexFrom(haystack: str, needle: str, fromPos: int) -> int {
+    if fromPos < 0 || fromPos >= len(haystack) { return -1 }
+    sub = haystack.readN(fromPos, len(haystack) - fromPos).toStr()
+    rel = sub.indexOf(needle)
+    if rel < 0 { return -1 }
+    return fromPos + rel
+}
+
+func dlpMaskInlineEscapedPem(text: str) -> str {
+    cur = text
+    guard = 0
+    while guard < 16 {
+        guard += 1
+        upper = cur.toUpper()
+        bIdx = upper.indexOf("-----BEGIN ")
+        if bIdx < 0 { break }
+        hdrEnd = dlpIndexFrom(cur, "-----", bIdx + 11)
+        if hdrEnd < 0 { break }
+        hdr = upper.readN(bIdx, (hdrEnd + 5) - bIdx).toStr()
+        if !hdr.contains("PRIVATE KEY") {
+            break
+        }
+        eIdx = dlpIndexFrom(upper, "-----END ", hdrEnd + 5)
+        tailStart = len(cur)
+        if eIdx >= 0 {
+            fEnd = dlpIndexFrom(cur, "-----", eIdx + 9)
+            if fEnd >= 0 { tailStart = fEnd + 5 }
+        }
+        cur = cur.readN(0, bIdx).toStr() + "[REDACTED_PRIVATE_KEY]" + cur.readN(tailStart, len(cur) - tailStart).toStr()
+    }
+    return cur
+}
+
+func dlpMaskJsonKeyMaterial(text: str) -> str {
+    cur = text
+    needle = "\"keyMaterial\":"
+    guard = 0
+    while guard < 16 {
+        guard += 1
+        idx = cur.indexOf(needle)
+        if idx < 0 { break }
+        valStart = idx + len(needle)
+        while valStart < len(cur) && cur.byteAt(valStart) == 32 { valStart += 1 }
+        if valStart >= len(cur) || cur.byteAt(valStart) != 34 { break }
+        valEnd = dlpIndexFrom(cur, "\"", valStart + 1)
+        if valEnd < 0 { break }
+        inner = cur.readN(valStart + 1, valEnd - (valStart + 1)).toStr()
+        if inner == "[REDACTED_PRIVATE_KEY]" { break }
+        cur = cur.readN(0, valStart + 1).toStr() + "[REDACTED_PRIVATE_KEY]" + cur.readN(valEnd, len(cur) - valEnd).toStr()
+    }
+    return cur
+}
+
+func dlpMaskPrivateKeys(text: str) -> str {
+    if text == "" { return text }
+    if !dlpContainsPrivateKey(text) { return text }
+
+    lines = text.replace("\r\n", "\n").split("\n")
+    outLines = List<str>()
+    inPriv = false
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if inPriv {
+            if dlpIsPrivateKeyFooter(ln) {
+                inPriv = false
+            }
+            continue
+        }
+        if dlpIsPrivateKeyHeader(ln) {
+            if dlpIsPrivateKeyFooter(ln) {
+                outLines.push(dlpMaskInlineEscapedPem(ln))
+            } else {
+                bIdx = ln.toUpper().indexOf("-----BEGIN ")
+                prefix = ln.readN(0, bIdx).toStr()
+                outLines.push(prefix + "[REDACTED_PRIVATE_KEY]")
+                inPriv = true
+            }
+            continue
+        }
+        outLines.push(ln)
+    }
+
+    joined = outLines.join("\n")
+    joined = dlpMaskInlineEscapedPem(joined)
+    joined = dlpMaskJsonKeyMaterial(joined)
+    return joined
+}

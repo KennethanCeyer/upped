@@ -4,6 +4,7 @@ import c
 import os
 import file
 import path
+import time
 import process
 
 @c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "access")
@@ -11,6 +12,9 @@ func pathsPosixAccess(p: str, mode: int32) -> int32
 
 @c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "chmod")
 func pathsPosixChmod(p: str, mode: int32) -> int32
+
+@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "umask")
+func pathsPosixUmask(mask: int32) -> int32
 
 @c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "rmdir")
 func pathsPosixRmdir(p: str) -> int32
@@ -78,6 +82,10 @@ func uppedRouterFile() -> str {
     return path.join(uppedRoot(), "router.json")
 }
 
+func uppedRouterCircuitFile() -> str {
+    return path.join(uppedRoot(), "router_cb.json")
+}
+
 func uppedCertsDir() -> str {
     return path.join(uppedRoot(), "certs")
 }
@@ -92,6 +100,10 @@ func uppedCertRegistryFile() -> str {
 
 func uppedCertPolicyFile() -> str {
     return path.join(uppedCertsDir(), "policy.json")
+}
+
+func uppedCertPkiPolicyFile() -> str {
+    return path.join(uppedCertsDir(), "pki_policy.json")
 }
 
 func uppedCertAuditFile() -> str {
@@ -110,7 +122,17 @@ func uppedEnsureCertDirs() -> bool {
     ok1 = file.mkdirAll(uppedCertsDir())
     ok2 = file.mkdirAll(uppedCertFilesDir())
     ok3 = file.mkdirAll(uppedCertAuditArchiveDir())
+    setPrivateDirPerms(uppedCertsDir())
+    setPrivateDirPerms(uppedCertFilesDir())
     return ok1 && ok2 && ok3
+}
+
+func setPrivateDirPerms(dirPath: str) {
+    if !isWindows() && file.exists(dirPath) {
+        if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
+            _ = pathsPosixChmod(dirPath, 448)
+        }
+    }
 }
 
 func setPrivateFilePerms(filePath: str) {
@@ -121,6 +143,62 @@ func setPrivateFilePerms(filePath: str) {
             process.exec("chmod 600 " + shellQuote(filePath) + " >/dev/null 2>&1")
         }
     }
+}
+
+func writePrivateFileAtomic(destPath: str, content: str) -> bool {
+    parent = path.dir(destPath)
+    if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
+    tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
+    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
+        oldMask = pathsPosixUmask(63)
+        wOk = file.writeAll(tmpPath, content) >= 0
+        if wOk { setPrivateFilePerms(tmpPath) }
+        _ = pathsPosixUmask(oldMask)
+        if !wOk {
+            _ = file.remove(tmpPath)
+            return false
+        }
+        if !file.rename(tmpPath, destPath) {
+            _ = file.remove(tmpPath)
+            return false
+        }
+        return true
+    }
+    if file.writeAll(tmpPath, content) < 0 { return false }
+    setPrivateFilePerms(tmpPath)
+    if !file.rename(tmpPath, destPath) {
+        _ = file.remove(tmpPath)
+        return false
+    }
+    return true
+}
+
+func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
+    parent = path.dir(destPath)
+    if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
+    tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
+    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
+        oldMask = pathsPosixUmask(63)
+        wOk = file.writeHex(tmpPath, rawHex) >= 0
+        if wOk { setPrivateFilePerms(tmpPath) }
+        _ = pathsPosixUmask(oldMask)
+        if !wOk {
+            _ = file.remove(tmpPath)
+            return false
+        }
+        if !file.rename(tmpPath, destPath) {
+            _ = file.remove(tmpPath)
+            return false
+        }
+        return true
+    }
+    if file.writeHex(tmpPath, rawHex) < 0 { return false }
+    setPrivateFilePerms(tmpPath)
+    if !file.rename(tmpPath, destPath) {
+        _ = file.remove(tmpPath)
+        return false
+    }
+    return true
 }
 
 func setFileMode(filePath: str, modeInt: int32) -> bool {

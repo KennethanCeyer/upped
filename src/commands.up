@@ -2,25 +2,24 @@
 
 import os
 import term
-import storeInit, storeLoadManifest, storeSortedKeys, storeSetHosts from store
-import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches, hostFindConflicts from host
-import scannerScanAll, scannerDetectAgents from scanner
+import storeInit, storeSetHosts from store
+import hostParseList from host
+import scannerScanAll from scanner
 import applyToAgents from apply
 import syncPush, syncPull, syncTag, syncHistory, syncRollback from sync
-import extGetWithOpts, extRemove, extUpdatePack, extUpdateAll, extFormatList, extFormatInfo from extensions
-import memAdd, memList, memFind, memRemove, memTotalTokens, memExportMarkdown from memory
-import usageRecord, usageSummarize, usageFormatDashboard from usage
+import extGetWithOpts, extRemove from extensions
 import doctorRun, doctorFormat from doctor
 import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
 import plugAttach, plugDetach from plug
 import mcpServeStdio from mcp
-import routeLoadConfig, routeSaveConfig, routeDefaultConfig, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags, routeExecuteTagged, routeExplain, routeFormatTable, routeFormatJson, routeFormatExplain, routeFormatExplainJson, routeValidateConfig, routeFormatValidation from router
-import cmdComm from comm
-import cmdCert from cert_transfer
-import cmdTwoFactor, uppedRequireTwoFactor from totp
-import learnRun, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
-import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
+import cmdComm from comm.cli
+import cmdCert from cert.cli
+import certAuditVerify from cert_audit
+import cmdTwoFactor from totp
+import cmdUnknownMessage, cmdCompletion from cli.completion
+import cmdList, cmdHost, cmdMem, cmdUsage, cmdRoute, cmdRun, cmdPack, cmdLearn from cli.subcommands
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiRow from ui
 import uppedUpdCmdUpgrade, uppedUpdMaybeNotify from updater
 
 func cmdPrintHelp() {
@@ -44,15 +43,15 @@ func cmdPrintHelp() {
     print(uiRow("rollback <ref>", "", "restore store to a prior tag or commit"))
     print(uiSection("routing & communication"))
     print(uiRow("run <prompt>", "", "route prompt by priority and token quota"))
-    print(uiRow("route [ls|set|...]", "", "manage agent priorities, budgets, and modes"))
+    print(uiRow("route [ls|set|...]", "", "manage agent priorities, budgets, modes, and circuit breakers"))
     print(uiRow("comm <host|join|...>", "", "built-in upcom encrypted agent & peer comms"))
-    print(uiRow("cert <share|recv|...>", "", "E2EE cert transfer (upcom), revoke, IP rules, approve/deny & audit log"))
+    print(uiRow("cert <share|recv|...>", "", "PKI X.509/mTLS/CSR, E2EE transfer, revoke, IP rules & audit log"))
     print(uiRow("2fa <status|setup|...>", "", "optional TOTP 2FA (Google Authenticator / KeePass) & recovery codes"))
     print(uiSection("memory, usage & optimization"))
     print(uiRow("mem <add|ls|find|rm>", "", "manage synced personal prompt memory"))
     print(uiRow("usage [days]", "", "unified token usage dashboard"))
     print(uiRow("doctor [--fix]", "", "check environment health and fix issues"))
-    print(uiRow("audit [--public] [--fix]", "", "2-stage secret & privacy audit before publishing"))
+    print(uiRow("audit [verify|--public]", "", "verify tamper-evident audit hash chain or run secret/privacy audit"))
     print(uiRow("tune [--apply]", "", "optimize context and token overhead"))
     print(uiRow("mcp", "", "run built-in local stdio MCP server"))
     print(uiRow("completion <shell>", "", "generate shell completions (bash, zsh, fish, pwsh)"))
@@ -66,870 +65,17 @@ func cmdApplyColorFlags(args: List<str>) -> List<str> {
     explicitColor = 0
     for i in range(len(args)) {
         a = args[i]
-        if a == "--no-color" {
-            explicitColor = -1
-        } else if a == "--color" {
-            explicitColor = 1
-        } else {
-            out.push(a)
-        }
+        if a == "--no-color" { explicitColor = -1 }
+        else if a == "--color" { explicitColor = 1 }
+        else { out.push(a) }
     }
-    if explicitColor < 0 {
-        term.setColor(false)
-    } else if explicitColor > 0 {
-        term.setColor(true)
-    } else if os.env("NO_COLOR").trim() != "" {
-        term.setColor(false)
-    }
+    if explicitColor < 0 { term.setColor(false) }
+    else if explicitColor > 0 { term.setColor(true) }
+    else if os.env("NO_COLOR").trim() != "" { term.setColor(false) }
     return out
 }
 
-func cmdEditDistance(a: str, b: str) -> int {
-    sa = a.toLower().trim()
-    sb = b.toLower().trim()
-    la = len(sa)
-    lb = len(sb)
-    if la == 0 { return lb }
-    if lb == 0 { return la }
-    prev = List<int>()
-    curr = List<int>()
-    for j in range(lb + 1) {
-        prev.push(j)
-        curr.push(0)
-    }
-    for i in range(1, la + 1) {
-        curr[0] = i
-        ca = sa.byteAt(i - 1)
-        for j in range(1, lb + 1) {
-            cost = 1
-            if ca == sb.byteAt(j - 1) { cost = 0 }
-            delC = prev[j] + 1
-            insC = curr[j - 1] + 1
-            subC = prev[j - 1] + cost
-            best = delC
-            if insC < best { best = insC }
-            if subC < best { best = subC }
-            curr[j] = best
-        }
-        for j in range(lb + 1) { prev[j] = curr[j] }
-    }
-    return prev[lb]
-}
-
-func cmdSuggest(word: str, candidates: List<str>) -> str {
-    w = word.toLower().trim()
-    if w == "" { return "" }
-    bestWord = ""
-    bestDist = 99
-    for i in range(len(candidates)) {
-        c = candidates[i]
-        d = cmdEditDistance(w, c)
-        if d < bestDist {
-            bestDist = d
-            bestWord = c
-        }
-    }
-    maxAllowed = 2
-    if len(w) <= 3 { maxAllowed = 1 }
-    if bestDist <= maxAllowed { return bestWord }
-    return ""
-}
-
-func cmdUnknownMessage(label: str, word: str, prefix: str, candidates: List<str>, helpCmd: str) -> str {
-    sug = cmdSuggest(word, candidates)
-    if sug != "" {
-        return "unknown " + label + ": " + word + " — did you mean `" + prefix + sug + "`? (run `" + helpCmd + "`)"
-    }
-    return "unknown " + label + ": " + word + " (run `" + helpCmd + "`)"
-}
-
-func cmdCompletionScript(shellName: str) -> str {
-    sh = shellName.trim().toLower()
-    top = "init scan learn ls sync pull apply plug unplug host get pack rm tag history rollback run route comm cert 2fa mem usage doctor audit tune mcp completion upgrade shell version help"
-    if sh == "bash" {
-        return "# bash completion for upped\n" +
-            "_upped_completions() {\n" +
-            "  local cur prev\n" +
-            "  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n" +
-            "  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n" +
-            "  if [ \"${COMP_CWORD}\" -eq 1 ]; then\n" +
-            "    COMPREPLY=( $(compgen -W \"" + top + " --no-color --color --help --version\" -- \"${cur}\") )\n" +
-            "    return 0\n" +
-            "  fi\n" +
-            "  case \"${COMP_WORDS[1]}\" in\n" +
-            "    route) COMPREPLY=( $(compgen -W \"ls set explain check validate enable disable window fallback reset\" -- \"${cur}\") ) ;;\n" +
-            "    cert) COMPREPLY=( $(compgen -W \"add issue ls info doctor verify share recv send revoke unrevoke rotate crl lockdown ip access approve deny pending check audit\" -- \"${cur}\") ) ;;\n" +
-            "    comm) COMPREPLY=( $(compgen -W \"host join send file clip peers inbox code doctor\" -- \"${cur}\") ) ;;\n" +
-            "    host) COMPREPLY=( $(compgen -W \"ls set clear check\" -- \"${cur}\") ) ;;\n" +
-            "    mem) COMPREPLY=( $(compgen -W \"ls add find rm export\" -- \"${cur}\") ) ;;\n" +
-            "    pack) COMPREPLY=( $(compgen -W \"ls info update\" -- \"${cur}\") ) ;;\n" +
-            "    completion) COMPREPLY=( $(compgen -W \"bash zsh fish pwsh\" -- \"${cur}\") ) ;;\n" +
-            "    *) COMPREPLY=( $(compgen -W \"--no-color --color --dry-run --fix --json --public --help\" -- \"${cur}\") ) ;;\n" +
-            "  esac\n" +
-            "}\n" +
-            "complete -F _upped_completions upped\n"
-    }
-    if sh == "zsh" {
-        return "#compdef upped\n" +
-            "_upped() {\n" +
-            "  local -a commands\n" +
-            "  commands=(\n" +
-            "    'init:Initialize ~/.upped store and scan local agents'\n" +
-            "    'scan:Discover and generalize skills and MCP configs'\n" +
-            "    'learn:Capture new skills/memory and private auto-sync'\n" +
-            "    'ls:List skills, MCP servers, packs, and memory'\n" +
-            "    'sync:Push ~/.upped to private GitHub repo'\n" +
-            "    'pull:Pull kit and apply to this machine'\n" +
-            "    'apply:Install tracked bundle into local agents'\n" +
-            "    'plug:Attach upped skill and local MCP'\n" +
-            "    'unplug:Detach upped from local agents'\n" +
-            "    'host:Manage host-scoped activation rules'\n" +
-            "    'get:Install a community extension pack'\n" +
-            "    'pack:Inspect or update installed packs'\n" +
-            "    'rm:Remove an installed pack'\n" +
-            "    'run:Route prompt by priority and token quota'\n" +
-            "    'route:Manage agent priorities, budgets, explain, and check'\n" +
-            "    'comm:Built-in upcom E2EE agent communication'\n" +
-            "    'cert:E2EE certificate transfer, doctor, revocation, and audit'\n" +
-            "    '2fa:Optional TOTP 2FA and recovery codes'\n" +
-            "    'mem:Manage personal prompt memory'\n" +
-            "    'usage:Unified token usage dashboard'\n" +
-            "    'doctor:Check environment health and remediate issues'\n" +
-            "    'audit:2-stage secret and privacy audit'\n" +
-            "    'tune:Optimize context and token overhead'\n" +
-            "    'mcp:Run built-in local stdio MCP server'\n" +
-            "    'completion:Generate shell completion script (bash|zsh|fish|pwsh)'\n" +
-            "    'upgrade:Check for updates or upgrade upped'\n" +
-            "  )\n" +
-            "  _arguments -C '1:command:->cmd' '*::arg:->args'\n" +
-            "  case $state in\n" +
-            "    cmd) _describe 'command' commands ;;\n" +
-            "    args)\n" +
-            "      case $words[1] in\n" +
-            "        route) compadd ls set explain check validate enable disable window fallback reset ;;\n" +
-            "        cert) compadd add issue ls info doctor verify share recv send revoke unrevoke rotate crl lockdown ip access approve deny pending check audit ;;\n" +
-            "        comm) compadd host join send file clip peers inbox code doctor ;;\n" +
-            "        host) compadd ls set clear check ;;\n" +
-            "        mem) compadd ls add find rm export ;;\n" +
-            "        pack) compadd ls info update ;;\n" +
-            "        completion) compadd bash zsh fish pwsh ;;\n" +
-            "      esac\n" +
-            "      ;;\n" +
-            "  esac\n" +
-            "}\n" +
-            "compdef _upped upped\n"
-    }
-    if sh == "fish" {
-        return "# fish completion for upped\n" +
-            "complete -c upped -f\n" +
-            "complete -c upped -n '__fish_use_subcommand' -a '" + top + "'\n" +
-            "complete -c upped -l no-color -d 'Disable ANSI color output'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from route' -a 'ls set explain check validate enable disable window fallback reset'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from cert' -a 'add issue ls info doctor verify share recv send revoke unrevoke rotate crl lockdown ip access approve deny pending check audit'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from comm' -a 'host join send file clip peers inbox code doctor'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from host' -a 'ls set clear check'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from mem' -a 'ls add find rm export'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from pack' -a 'ls info update'\n" +
-            "complete -c upped -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish pwsh'\n"
-    }
-    if sh == "pwsh" || sh == "powershell" {
-        return "# PowerShell completion for upped\n" +
-            "Register-ArgumentCompleter -Native -CommandName upped -ScriptBlock {\n" +
-            "  param($wordToComplete, $commandAst, $cursorPosition)\n" +
-            "  $cmds = @('init','scan','learn','ls','sync','pull','apply','plug','unplug','host','get','pack','rm','tag','history','rollback','run','route','comm','cert','2fa','mem','usage','doctor','audit','tune','mcp','completion','upgrade','shell','version','help')\n" +
-            "  $subs = @{\n" +
-            "    'route' = @('ls','set','explain','check','validate','enable','disable','window','fallback','reset')\n" +
-            "    'cert' = @('add','issue','ls','info','doctor','verify','share','recv','send','revoke','unrevoke','rotate','crl','lockdown','ip','access','approve','deny','pending','check','audit')\n" +
-            "    'comm' = @('host','join','send','file','clip','peers','inbox','code','doctor')\n" +
-            "    'host' = @('ls','set','clear','check')\n" +
-            "    'mem' = @('ls','add','find','rm','export')\n" +
-            "    'pack' = @('ls','info','update')\n" +
-            "    'completion' = @('bash','zsh','fish','pwsh')\n" +
-            "  }\n" +
-            "  $tokens = $commandAst.CommandElements\n" +
-            "  $pool = if ($tokens.Count -le 2) { $cmds } elseif ($subs.ContainsKey($tokens[1].Value)) { $subs[$tokens[1].Value] } else { @('--no-color','--color','--fix','--dry-run','--json','--public') }\n" +
-            "  $pool | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }\n" +
-            "}\n"
-    }
-    return ""
-}
-
-func cmdCompletion(args: List<str>) -> int {
-    if len(args) < 2 {
-        print(uiErr("usage: upped completion <bash|zsh|fish|pwsh>"))
-        return 1
-    }
-    script = cmdCompletionScript(args[1])
-    if script == "" {
-        print(uiErr("[INVALID_SHELL] " + cmdUnknownMessage("shell", args[1], "upped completion ", ["bash", "zsh", "fish", "pwsh"], "upped completion bash")))
-        return 1
-    }
-    print(script.trimEnd())
-    return 0
-}
-
-func cmdTruncate(s: str, maxLen: int) -> str {
-    if len(s) <= maxLen { return s }
-    if maxLen <= 3 { return s.readN(0, maxLen).toStr() }
-    return s.readN(0, maxLen - 3).toStr() + "..."
-}
-
-func cmdHostBadgeFor(entry: Json, curHost: str) -> str {
-    hs = hostEntryHosts(entry)
-    if len(hs) == 0 { return "" }
-    st = "active"
-    if !hostMatches(hs, curHost) { st = "inactive" }
-    return " [hosts: " + hs.join(",") + " · " + st + "]"
-}
-
-func cmdList() -> int {
-    doc = storeLoadManifest()
-    skObj = doc.get("skills")
-    mObj = doc.get("mcp")
-    plObj = doc.get("plugins")
-    pObj = doc.get("packs")
-    skills = storeSortedKeys(skObj)
-    mcps = storeSortedKeys(mObj)
-    plugins = storeSortedKeys(plObj)
-    packs = storeSortedKeys(pObj)
-    mems = memList()
-    agents = scannerDetectAgents()
-    curHost = hostCurrent()
-
-    repo = doc.get("repo").asStr()
-    if repo == "" { repo = "local only" }
-    print(uiHeader("upped kit", repo))
-    print(uiKv("host", term.bold(hostShort(curHost)) + " " + term.dim("(" + curHost + ")")))
-    print(uiKv("agents", term.cyan(agents.join(", "))))
-    print(uiKv("memory", term.bold(str(len(mems)) + " item(s)") + " " + term.dim("(~" + str(memTotalTokens()) + " tokens)")))
-
-    print(uiSection("skills (" + str(len(skills)) + ")"))
-    if len(skills) == 0 {
-        print("  " + term.dim("none"))
-    } else {
-        for i in range(len(skills)) {
-            sn = skills[i]
-            ent = skObj.get(sn)
-            print(uiRow(sn, ent.get("source").asStr(), cmdTruncate(ent.get("description").asStr(), 64) + cmdHostBadgeFor(ent, curHost)))
-        }
-    }
-
-    print(uiSection("mcp (" + str(len(mcps)) + ")"))
-    if len(mcps) == 0 {
-        print("  " + term.dim("none"))
-    } else {
-        for i in range(len(mcps)) {
-            mn = mcps[i]
-            ent = mObj.get(mn)
-            mode = term.green("eager")
-            if ent.has("lazy") && ent.get("lazy").asBool() { mode = term.yellow("lazy") }
-            print(uiRow(mn, mode, ent.get("command").asStr() + cmdHostBadgeFor(ent, curHost)))
-        }
-    }
-
-    if len(plugins) > 0 {
-        print(uiSection("plugins (" + str(len(plugins)) + ")"))
-        for i in range(len(plugins)) {
-            pn = plugins[i]
-            ent = plObj.get(pn)
-            hs = hostEntryHosts(ent)
-            st = term.green("active")
-            if !hostMatches(hs, curHost) { st = term.yellow("inactive") }
-            desc = "all hosts"
-            if len(hs) > 0 { desc = "hosts: " + hs.join(", ") }
-            print(uiRow(pn, st, desc))
-        }
-    }
-
-    if len(packs) > 0 {
-        print(uiSection("packs (" + str(len(packs)) + ")"))
-        for i in range(len(packs)) {
-            pn = packs[i]
-            ent = pObj.get(pn)
-            print(uiRow(pn, "installed", ent.get("url").asStr() + cmdHostBadgeFor(ent, curHost)))
-        }
-    }
-    return 0
-}
-
-func cmdHostListSection(label: str, obj: Json) -> int {
-    ks = obj.keys()
-    ks.sort()
-    count = 0
-    for i in range(len(ks)) {
-        nm = ks[i]
-        ent = obj.get(nm)
-        hs = hostEntryHosts(ent)
-        if len(hs) == 0 { continue }
-        st = term.green("active")
-        if !hostEntryActive(ent) { st = term.yellow("inactive") }
-        print(uiRow(label + ":" + nm, st, hs.join(", ")))
-        count += 1
-    }
-    return count
-}
-
-func cmdHost(args: List<str>) -> int {
-    sub = "ls"
-    if len(args) >= 2 { sub = args[1].toLower() }
-    cur = hostCurrent()
-
-    if sub == "ls" || sub == "list" || sub == "status" {
-        doc = storeLoadManifest()
-        print(uiHeader("upped host rules", hostShort(cur)))
-        print(uiKv("current", term.cyan(cur)))
-        total = 0
-        total += cmdHostListSection("skill", doc.get("skills"))
-        total += cmdHostListSection("mcp", doc.get("mcp"))
-        total += cmdHostListSection("plugin", doc.get("plugins"))
-        total += cmdHostListSection("pack", doc.get("packs"))
-        if total == 0 {
-            print("  " + term.dim("no host-specific rules configured (all items active on every host)"))
-        }
-        return 0
-    }
-
-    if sub == "set" {
-        if len(args) < 5 {
-            print(uiErr("usage: upped host set <skill|mcp|plugin|pack> <name> <host1[,host2,...]>"))
-            return 1
-        }
-        kind = args[2]
-        name = args[3]
-        rawHosts = List<str>()
-        for i in range(4, len(args)) { rawHosts.push(args[i]) }
-        hosts = hostParseList(rawHosts.join(","))
-        if len(hosts) == 0 {
-            print(uiErr("at least one host pattern is required"))
-            return 1
-        }
-        hConfs = hostFindConflicts(hosts)
-        if len(hConfs) > 0 {
-            print(uiErr("[HOST_RULE_CONFLICT] " + hConfs[0]))
-            print(uiKv("fix", term.cyan("upped host set " + kind + " " + name + " <non-conflicting-pattern>")))
-            return 1
-        }
-        if !storeSetHosts(kind, name, hosts) {
-            print(uiErr("failed to set host rule for " + kind + " '" + name + "' (not found or invalid kind)"))
-            return 1
-        }
-        print(uiOk("scoped " + kind + " '" + name + "' to host(s): " + hosts.join(", ")))
-        return 0
-    }
-
-    if sub == "clear" || sub == "rm" || sub == "reset" {
-        if len(args) < 4 {
-            print(uiErr("usage: upped host clear <skill|mcp|plugin|pack> <name>"))
-            return 1
-        }
-        if !storeSetHosts(args[2], args[3], List<str>()) {
-            print(uiErr("failed to clear host rule for " + args[2] + " '" + args[3] + "'"))
-            return 1
-        }
-        print(uiOk("cleared host restriction for " + args[2] + " '" + args[3] + "' (now active on all hosts)"))
-        return 0
-    }
-
-    if sub == "check" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped host check <pattern1[,pattern2,...]>"))
-            return 1
-        }
-        rawPats = List<str>()
-        for i in range(2, len(args)) { rawPats.push(args[i]) }
-        pats = hostParseList(rawPats.join(","))
-        ok = hostMatches(pats, cur)
-        if ok {
-            print(uiOk("host '" + cur + "' matches [" + pats.join(", ") + "]"))
-            return 0
-        }
-        print(uiWarn("host '" + cur + "' does NOT match [" + pats.join(", ") + "]"))
-        return 1
-    }
-
-    print(uiErr(cmdUnknownMessage("host subcommand", sub, "upped host ", ["ls", "set", "clear", "check"], "upped host ls")))
-    return 1
-}
-
-func cmdMem(args: List<str>) -> int {
-    sub = "ls"
-    if len(args) >= 2 { sub = args[1] }
-    if sub == "ls" || sub == "list" {
-        items = memList()
-        print(uiHeader("upped memory", str(len(items)) + " item(s), ~" + str(memTotalTokens()) + " tok"))
-        if len(items) == 0 {
-            print("  " + term.dim("empty. add one with: upped mem add \"always run tests\""))
-            return 0
-        }
-        for i in range(len(items)) {
-            it = items[i]
-            tg = it.tag
-            if tg == "" { tg = "general" }
-            print(uiRow(it.id, tg, it.text))
-        }
-        return 0
-    }
-    if sub == "add" {
-        tag = ""
-        parts = List<str>()
-        i = 2
-        while i < len(args) {
-            if (args[i] == "--tag" || args[i] == "-t") && i + 1 < len(args) {
-                tag = args[i + 1]
-                i += 2
-            } else {
-                parts.push(args[i])
-                i += 1
-            }
-        }
-        text = parts.join(" ").trim()
-        id = memAdd(text, tag)
-        if id == "" {
-            print(uiErr("memory text is required"))
-            return 1
-        }
-        print(uiOk("saved memory " + term.bold(id)))
-        note = learnSyncNote(learnSyncNow("memory " + id))
-        if note != "" {
-            if note.startsWith("auto-sync not pushed") { print(uiWarn(note)) }
-            else { print(uiInfo(note)) }
-        }
-        return 0
-    }
-    if sub == "find" || sub == "search" {
-        q = ""
-        if len(args) >= 3 { q = args[2] }
-        hits = memFind(q)
-        if len(hits) == 0 {
-            print(uiInfo("no matching memory entries"))
-            return 0
-        }
-        for i in range(len(hits)) {
-            h = hits[i]
-            print(uiRow(h.id, h.tag, h.text))
-        }
-        return 0
-    }
-    if sub == "rm" || sub == "remove" {
-        if len(args) < 3 {
-            print(uiErr("memory id required (example: upped mem rm m1)"))
-            return 1
-        }
-        if memRemove(args[2]) {
-            print(uiOk("removed memory " + args[2]))
-            return 0
-        }
-        print(uiErr("memory id not found: " + args[2]))
-        return 1
-    }
-    if sub == "export" {
-        md = memExportMarkdown()
-        if md == "" { print(uiInfo("no memory entries to export")) }
-        else { print(md) }
-        return 0
-    }
-    print(uiErr(cmdUnknownMessage("mem subcommand", sub, "upped mem ", ["ls", "add", "find", "rm", "export"], "upped mem ls")))
-    return 1
-}
-
-func cmdUsage(args: List<str>) -> int {
-    if len(args) >= 2 && args[1] == "add" {
-        if len(args) < 6 {
-            print(uiErr("usage: upped usage add <agent> <model> <inputTokens> <outputTokens>"))
-            return 1
-        }
-        ok = usageRecord(args[2], args[3], args[4].toInt(), args[5].toInt())
-        if !ok {
-            print(uiErr("failed to record token usage"))
-            return 1
-        }
-        print(uiOk("recorded usage for " + args[2] + " / " + args[3]))
-        return 0
-    }
-    days = 30
-    if len(args) >= 2 {
-        if args[1] == "all" { days = 0 }
-        else { days = args[1].toInt() }
-    }
-    sum = usageSummarize(days)
-    print(usageFormatDashboard(sum, days).trimEnd())
-    return 0
-}
-
-func cmdRoute(args: List<str>) -> int {
-    sub = "ls"
-    if len(args) >= 2 {
-        if args[1] == "--json" { sub = "ls" }
-        else { sub = args[1] }
-    }
-    if sub == "ls" || sub == "list" || sub == "status" {
-        asJson = false
-        for i in range(1, len(args)) {
-            if args[i] == "--json" { asJson = true }
-        }
-        cfg = routeLoadConfig()
-        if asJson {
-            print(routeFormatJson(cfg))
-        } else {
-            print(routeFormatTable(cfg).trimEnd())
-        }
-        return 0
-    }
-    if sub == "check" || sub == "validate" {
-        cfg = routeLoadConfig()
-        diags = routeValidateConfig(cfg)
-        print(routeFormatValidation(diags).trimEnd())
-        for i in range(len(diags)) {
-            if diags[i].level == "err" { return 1 }
-        }
-        return 0
-    }
-    if sub == "explain" {
-        forceAg = ""
-        modelOv = ""
-        modeOv = ""
-        tagFlt = ""
-        asJson = false
-        checkBins = false
-        promptParts = List<str>()
-        i = 2
-        while i < len(args) {
-            a = args[i]
-            if (a == "--agent" || a == "-g") && i + 1 < len(args) { forceAg = args[i + 1]; i += 2 }
-            else if (a == "--model" || a == "-m") && i + 1 < len(args) { modelOv = args[i + 1]; i += 2 }
-            else if a == "--mode" && i + 1 < len(args) { modeOv = args[i + 1]; i += 2 }
-            else if (a == "--tag" || a == "-t") && i + 1 < len(args) { tagFlt = args[i + 1]; i += 2 }
-            else if a == "--json" { asJson = true; i += 1 }
-            else if a == "--check-bins" { checkBins = true; i += 1 }
-            else { promptParts.push(a); i += 1 }
-        }
-        cfg = routeLoadConfig()
-        rep = routeExplain(cfg, promptParts.join(" "), forceAg, modelOv, modeOv, tagFlt, checkBins)
-        if asJson {
-            print(routeFormatExplainJson(rep))
-        } else {
-            print(routeFormatExplain(rep).trimEnd())
-        }
-        if !rep.ok { return 1 }
-        return 0
-    }
-    if sub == "fallback" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped route fallback on|off"))
-            return 1
-        }
-        v = args[2].toLower()
-        if v != "on" && v != "off" {
-            print(uiErr("usage: upped route fallback on|off"))
-            return 1
-        }
-        routeSetFallback(v == "on")
-        print(uiOk("updated fallback-on-error to " + v))
-        return 0
-    }
-    if sub == "reset" {
-        routeSaveConfig(routeDefaultConfig())
-        print(uiOk("reset routing priorities and budgets to defaults"))
-        return 0
-    }
-    if sub == "window" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped route window <days> (0 = all time)"))
-            return 1
-        }
-        if !routeSetWindow(args[2].toInt()) {
-            print(uiErr("invalid window days"))
-            return 1
-        }
-        print(uiOk("updated quota window to " + args[2] + " day(s)"))
-        return 0
-    }
-    if sub == "enable" || sub == "disable" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped route " + sub + " <agent>"))
-            return 1
-        }
-        en = sub == "enable"
-        if !routeSetEnabled(args[2], en) {
-            print(uiErr("agent route not found: " + args[2]))
-            return 1
-        }
-        print(uiOk(sub + "d route " + args[2]))
-        return 0
-    }
-    if sub == "set" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped route set <agent> [--priority n] [--budget tokens] [--model m] [--mode safe|auto|sandbox|yolo] [--tag t] [--arg flag]"))
-            return 1
-        }
-        ag = args[2]
-        prio = 0
-        budget = -1
-        mdl = ""
-        md = ""
-        binP = ""
-        extra = List<str>()
-        clearEx = false
-        tags = List<str>()
-        clearTags = false
-        i = 3
-        while i < len(args) {
-            a = args[i]
-            if (a == "--priority" || a == "-p") && i + 1 < len(args) { prio = args[i + 1].toInt(); i += 2 }
-            else if (a == "--budget" || a == "-b") && i + 1 < len(args) { budget = args[i + 1].toInt(); i += 2 }
-            else if (a == "--model" || a == "-m") && i + 1 < len(args) { mdl = args[i + 1]; i += 2 }
-            else if a == "--mode" && i + 1 < len(args) { md = args[i + 1]; i += 2 }
-            else if a == "--bin" && i + 1 < len(args) { binP = args[i + 1]; i += 2 }
-            else if a == "--arg" && i + 1 < len(args) { extra.push(args[i + 1]); i += 2 }
-            else if a == "--clear-args" { clearEx = true; i += 1 }
-            else if (a == "--tag" || a == "-t" || a == "--tags") && i + 1 < len(args) { tags.push(args[i + 1]); i += 2 }
-            else if a == "--clear-tags" { clearTags = true; i += 1 }
-            else { i += 1 }
-        }
-        if !routeUpsertRule(ag, prio, budget, mdl, md, extra, clearEx, binP) {
-            print(uiErr("failed to update route " + ag))
-            return 1
-        }
-        if clearTags {
-            routeSetTags(ag, List<str>())
-        } else if len(tags) > 0 {
-            routeSetTags(ag, tags)
-        }
-        print(uiOk("updated route " + ag))
-        return 0
-    }
-    print(uiErr(cmdUnknownMessage("route subcommand", sub, "upped route ", ["ls", "set", "explain", "check", "enable", "disable", "window", "fallback", "reset"], "upped route ls")))
-    return 1
-}
-
-func cmdRun(args: List<str>) -> int {
-    forceAg = ""
-    modelOv = ""
-    modeOv = ""
-    tagFlt = ""
-    dry = false
-    promptParts = List<str>()
-    passthrough = List<str>()
-    inPassthrough = false
-    i = 1
-    while i < len(args) {
-        a = args[i]
-        if inPassthrough {
-            passthrough.push(a)
-            i += 1
-            continue
-        }
-        if a == "--" {
-            inPassthrough = true
-            i += 1
-            continue
-        }
-        if (a == "--agent" || a == "-g") && i + 1 < len(args) { forceAg = args[i + 1]; i += 2 }
-        else if (a == "--model" || a == "-m") && i + 1 < len(args) { modelOv = args[i + 1]; i += 2 }
-        else if a == "--mode" && i + 1 < len(args) { modeOv = args[i + 1]; i += 2 }
-        else if (a == "--tag" || a == "-t") && i + 1 < len(args) { tagFlt = args[i + 1]; i += 2 }
-        else if a == "--auto" || a == "-a" { modeOv = "auto"; i += 1 }
-        else if a == "--sandbox" || a == "-s" { modeOv = "sandbox"; i += 1 }
-        else if a == "--yolo" { modeOv = "yolo"; i += 1 }
-        else if a == "--safe" { modeOv = "safe"; i += 1 }
-        else if a == "--dry-run" || a == "-n" { dry = true; i += 1 }
-        else {
-            promptParts.push(a)
-            i += 1
-        }
-    }
-    prompt = promptParts.join(" ").trim()
-    rr = routeExecuteTagged(prompt, forceAg, modelOv, modeOv, tagFlt, passthrough, dry)
-    if !rr.ok {
-        print(uiErr(rr.message))
-        if rr.output != "" { print(rr.output) }
-        return 1
-    }
-    if dry {
-        print(uiInfo(rr.message))
-        print(uiKv("command", term.cyan(rr.commandLine)))
-        return 0
-    }
-    if rr.fallbackUsed {
-        print(uiWarn("primary route failed, fell back to " + rr.agent + " (" + rr.model + ")"))
-    }
-    if rr.output != "" { print(rr.output) }
-    print(uiOk(rr.message + ", recorded ~" + str(rr.recordedTokens) + " tokens"))
-    return 0
-}
-
-func cmdPack(args: List<str>) -> int {
-    sub = "ls"
-    if len(args) >= 2 { sub = args[1].toLower() }
-    if sub == "ls" || sub == "list" {
-        print(extFormatList().trimEnd())
-        return 0
-    }
-    if sub == "info" || sub == "show" {
-        if len(args) < 3 {
-            print(uiErr("usage: upped pack info <packId>"))
-            return 1
-        }
-        txt = extFormatInfo(args[2])
-        if txt == "" {
-            print(uiErr("pack not found: " + args[2]))
-            return 1
-        }
-        print(txt.trimEnd())
-        return 0
-    }
-    if sub == "update" || sub == "upgrade" {
-        doAp = true
-        target = ""
-        for i in range(2, len(args)) {
-            if args[i] == "--no-apply" { doAp = false }
-            else if args[i] == "--all" { target = "" }
-            else if !args[i].startsWith("-") && target == "" { target = args[i] }
-        }
-        if target != "" {
-            er = extUpdatePack(target, doAp)
-            if !er.ok { print(uiErr(er.message)); return 1 }
-            print(uiOk(er.message))
-            return 0
-        }
-        results = extUpdateAll(doAp)
-        if len(results) == 0 {
-            print(uiInfo("no installed packs to update"))
-            return 0
-        }
-        anyErr = false
-        for i in range(len(results)) {
-            if results[i].ok { print(uiOk(results[i].message)) }
-            else { print(uiErr(results[i].message)); anyErr = true }
-        }
-        if anyErr { return 1 }
-        return 0
-    }
-    print(uiErr(cmdUnknownMessage("pack subcommand", sub, "upped pack ", ["ls", "info", "update"], "upped pack ls")))
-    return 1
-}
-
-func cmdLearn(args: List<str>) -> int {
-    dry = false
-    noSync = false
-    i = 1
-    while i < len(args) {
-        a = args[i]
-        if a == "--dry-run" || a == "-n" { dry = true; i += 1 }
-        else if a == "--no-sync" { noSync = true; i += 1 }
-        else if a == "--auto" {
-            if i + 1 >= len(args) {
-                st = "off"
-                if learnAutoSyncEnabled() { st = "on" }
-                print(uiKv("auto-sync", term.bold(st)))
-                return 0
-            }
-            v = args[i + 1].toLower()
-            if v != "on" && v != "off" {
-                print(uiErr("usage: upped learn --auto on|off"))
-                return 1
-            }
-            if !learnSetAutoSync(v == "on") {
-                print(uiErr("failed to update auto-sync setting"))
-                return 1
-            }
-            print(uiOk("learn auto-sync turned " + v))
-            return 0
-        }
-        else { i += 1 }
-    }
-    rep = learnRun(dry, noSync)
-    head = "learn lookup"
-    if dry { head = "learn lookup (dry-run)" }
-    print(uiOk(head + ": " + str(len(rep.agentsDetected)) + " agent(s), " + str(len(rep.added)) + " added, " + str(len(rep.updated)) + " updated, " + str(len(rep.pending)) + " pending file(s)"))
-    for k in range(len(rep.added)) { print("  " + term.green("+ " + rep.added[k])) }
-    for k in range(len(rep.updated)) { print("  " + term.yellow("~ " + rep.updated[k])) }
-    for k in range(len(rep.pending)) { print("  " + term.dim("* " + rep.pending[k])) }
-    if rep.secretsRedacted > 0 {
-        print(uiInfo("redacted " + str(rep.secretsRedacted) + " secret value(s) into ${VAR} placeholders"))
-    }
-    for k in range(len(rep.warnings)) { print(uiWarn(rep.warnings[k])) }
-    if rep.status == "synced" { print(uiOk(rep.message)); return 0 }
-    if rep.status == "blocked" || rep.status == "failed" { print(uiErr(rep.message)); return 1 }
-    if rep.status == "guarded" { print(uiWarn(rep.message)); return 0 }
-    print(uiInfo(rep.message))
-    return 0
-}
-
-func cmdDispatch(args: List<str>) -> int {
-    cleanArgs = cmdApplyColorFlags(args)
-    rc = cmdDispatchInner(cleanArgs)
-    _ = uppedUpdMaybeNotify(cleanArgs)
-    return rc
-}
-
-func cmdDispatchInner(args: List<str>) -> int {
-    if len(args) == 0 {
-        cmdPrintHelp()
-        return 0
-    }
-    cmd = args[0]
-    if cmd.startsWith("/") && len(cmd) > 1 {
-        cmd = cmd.readN(1, len(cmd) - 1).toStr()
-    }
-
-    if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        cmdPrintHelp()
-        return 0
-    }
-    if cmd == "version" || cmd == "--version" || cmd == "-v" {
-        print("upped 0.1.0")
-        return 0
-    }
-    if cmd == "init" {
-        storeInit()
-        rep = scannerScanAll("")
-        print(uiOk("initialized kit: " + str(len(rep.agentsDetected)) + " agent(s), " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s)"))
-        if rep.secretsRedacted > 0 {
-            print(uiInfo("redacted " + str(rep.secretsRedacted) + " secret env value(s) into ${VAR} placeholders"))
-        }
-        return 0
-    }
-    if cmd == "scan" {
-        flt = ""
-        if len(args) >= 2 { flt = args[1] }
-        rep = scannerScanAll(flt)
-        print(uiOk("scanned " + str(len(rep.agentsDetected)) + " agent(s): " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s)"))
-        if rep.secretsRedacted > 0 {
-            print(uiInfo("redacted " + str(rep.secretsRedacted) + " secret env value(s)"))
-        }
-        for i in range(len(rep.warnings)) {
-            print(uiWarn(rep.warnings[i]))
-        }
-        return 0
-    }
-    if cmd == "learn" {
-        return cmdLearn(args)
-    }
-    if cmd == "ls" || cmd == "list" || cmd == "status" {
-        return cmdList()
-    }
-    if cmd == "apply" {
-        target = "all"
-        dry = false
-        for i in range(1, len(args)) {
-            if args[i] == "--dry-run" || args[i] == "-n" { dry = true }
-            else if !args[i].startsWith("-") { target = args[i] }
-        }
-        rep = applyToAgents(target, dry)
-        tag = "applied"
-        if dry { tag = "dry-run" }
-        skipped = rep.skillsSkipped + rep.mcpsSkipped + rep.pluginsSkipped
-        skipNote = ""
-        if skipped > 0 {
-            skipNote = " (" + str(skipped) + " skipped by host rules)"
-        }
-        print(uiOk(tag + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipNote))
-        return 0
-    }
-    if cmd == "host" || cmd == "hosts" {
-        return cmdHost(args)
-    }
+func cmdDispatchSyncAndExt(cmd: str, args: List<str>) -> int {
     if cmd == "sync" || cmd == "push" {
         repo = ""
         wantPub = false
@@ -946,10 +92,7 @@ func cmdDispatchInner(args: List<str>) -> int {
             else { i += 1 }
         }
         sr = syncPush(repo, wantPub, accPub, msg)
-        if !sr.ok {
-            print(uiErr(sr.message))
-            return 1
-        }
+        if !sr.ok { print(uiErr(sr.message)); return 1 }
         print(uiOk(sr.message))
         return 0
     }
@@ -961,18 +104,12 @@ func cmdDispatchInner(args: List<str>) -> int {
             else if !args[i].startsWith("-") { spec = args[i] }
         }
         sr = syncPull(spec, doAp)
-        if !sr.ok {
-            print(uiErr(sr.message))
-            return 1
-        }
+        if !sr.ok { print(uiErr(sr.message)); return 1 }
         print(uiOk(sr.message))
         return 0
     }
     if cmd == "tag" {
-        if len(args) < 2 {
-            print(uiErr("version tag required (example: upped tag v1.0.0)"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("version tag required (example: upped tag v1.0.0)")); return 1 }
         msg = ""
         if len(args) >= 3 { msg = args[2] }
         sr = syncTag(args[1], msg)
@@ -985,62 +122,75 @@ func cmdDispatchInner(args: List<str>) -> int {
         if len(args) >= 2 { lim = args[1].toInt() }
         rows = syncHistory(lim)
         print(uiHeader("upped history", str(len(rows)) + " commit(s)"))
-        if len(rows) == 0 {
-            print("  " + term.dim("no commits yet"))
-            return 0
-        }
-        for i in range(len(rows)) {
-            print("  " + rows[i])
-        }
+        if len(rows) == 0 { print("  " + term.dim("no commits yet")); return 0 }
+        for i in range(len(rows)) { print("  " + rows[i]) }
         return 0
     }
     if cmd == "rollback" {
-        if len(args) < 2 {
-            print(uiErr("ref required (example: upped rollback v1.0.0)"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("ref required (example: upped rollback v1.0.0)")); return 1 }
         sr = syncRollback(args[1])
         if !sr.ok { print(uiErr(sr.message)); return 1 }
         print(uiOk(sr.message))
         return 0
     }
     if cmd == "get" || cmd == "add" {
-        if len(args) < 2 {
-            print(uiErr("extension required (example: upped get owner/repo)"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("extension required (example: upped get owner/repo)")); return 1 }
         doAp = true
         spec = ""
         hosts = List<str>()
         i = 1
         while i < len(args) {
             if args[i] == "--no-apply" { doAp = false; i += 1 }
-            else if args[i] == "--hosts" && i + 1 < len(args) {
-                hosts = hostParseList(args[i + 1])
-                i += 2
-            } else if !args[i].startsWith("-") {
-                spec = args[i]
-                i += 1
-            } else {
-                i += 1
-            }
+            else if args[i] == "--hosts" && i + 1 < len(args) { hosts = hostParseList(args[i + 1]); i += 2 }
+            else if !args[i].startsWith("-") { spec = args[i]; i += 1 }
+            else { i += 1 }
         }
         er = extGetWithOpts(spec, doAp, hosts)
         if !er.ok { print(uiErr(er.message)); return 1 }
         print(uiOk(er.message))
         return 0
     }
-    if cmd == "pack" || cmd == "packs" {
-        return cmdPack(args)
-    }
     if cmd == "rm" || cmd == "remove" {
-        if len(args) < 2 {
-            print(uiErr("pack id required (example: upped rm owner/repo)"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("pack id required (example: upped rm owner/repo)")); return 1 }
         er = extRemove(args[1])
         if !er.ok { print(uiErr(er.message)); return 1 }
         print(uiOk(er.message))
+        return 0
+    }
+    return -99
+}
+
+func cmdDispatchSetupAndDiag(cmd: str, args: List<str>) -> int {
+    if cmd == "init" {
+        storeInit()
+        rep = scannerScanAll("")
+        print(uiOk("initialized kit: " + str(len(rep.agentsDetected)) + " agent(s), " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s)"))
+        if rep.secretsRedacted > 0 { print(uiInfo("redacted " + str(rep.secretsRedacted) + " secret env value(s) into ${VAR} placeholders")) }
+        return 0
+    }
+    if cmd == "scan" {
+        flt = ""
+        if len(args) >= 2 { flt = args[1] }
+        rep = scannerScanAll(flt)
+        print(uiOk("scanned " + str(len(rep.agentsDetected)) + " agent(s): " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s)"))
+        if rep.secretsRedacted > 0 { print(uiInfo("redacted " + str(rep.secretsRedacted) + " secret env value(s)")) }
+        for i in range(len(rep.warnings)) { print(uiWarn(rep.warnings[i])) }
+        return 0
+    }
+    if cmd == "apply" {
+        target = "all"
+        dry = false
+        for i in range(1, len(args)) {
+            if args[i] == "--dry-run" || args[i] == "-n" { dry = true }
+            else if !args[i].startsWith("-") { target = args[i] }
+        }
+        rep = applyToAgents(target, dry)
+        tag = "applied"
+        if dry { tag = "dry-run" }
+        skipped = rep.skillsSkipped + rep.mcpsSkipped + rep.pluginsSkipped
+        skipNote = ""
+        if skipped > 0 { skipNote = " (" + str(skipped) + " skipped by host rules)" }
+        print(uiOk(tag + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipNote))
         return 0
     }
     if cmd == "plug" {
@@ -1048,24 +198,13 @@ func cmdDispatchInner(args: List<str>) -> int {
         hostSpec = ""
         i = 1
         while i < len(args) {
-            if args[i] == "--hosts" && i + 1 < len(args) {
-                hostSpec = args[i + 1]
-                i += 2
-            } else if !args[i].startsWith("-") {
-                target = args[i]
-                i += 1
-            } else {
-                i += 1
-            }
+            if args[i] == "--hosts" && i + 1 < len(args) { hostSpec = args[i + 1]; i += 2 }
+            else if !args[i].startsWith("-") { target = args[i]; i += 1 }
+            else { i += 1 }
         }
-        if hostSpec != "" {
-            storeSetHosts("plugin", "upped", hostParseList(hostSpec))
-        }
+        if hostSpec != "" { storeSetHosts("plugin", "upped", hostParseList(hostSpec)) }
         rep = plugAttach(target)
-        if rep.skippedHost {
-            print(uiWarn("skipped plug: " + rep.skipReason))
-            return 0
-        }
+        if rep.skippedHost { print(uiWarn("skipped plug: " + rep.skipReason)); return 0 }
         if len(rep.agentsPlugged) == 0 {
             print(uiWarn("no matching agents found; pass an explicit agent id (claude, gemini, codex, cursor, copilot, opencode)"))
             return 0
@@ -1077,20 +216,17 @@ func cmdDispatchInner(args: List<str>) -> int {
         target = "all"
         if len(args) >= 2 { target = args[1] }
         rem = plugDetach(target)
-        if len(rem) == 0 {
-            print(uiInfo("upped was not attached to matching agents"))
-            return 0
-        }
+        if len(rem) == 0 { print(uiInfo("upped was not attached to matching agents")); return 0 }
         print(uiOk("detached upped from: " + rem.join(", ")))
         return 0
     }
-    if cmd == "mem" || cmd == "memory" {
-        return cmdMem(args)
-    }
-    if cmd == "usage" {
-        return cmdUsage(args)
-    }
     if cmd == "audit" {
+        if len(args) >= 2 && args[1].toLower() == "verify" {
+            vr = certAuditVerify()
+            if vr.ok { print(uiOk(vr.message)); return 0 }
+            print(uiErr("TAMPERING DETECTED: " + vr.message))
+            return 1
+        }
         forPub = false
         fix = false
         asJson = false
@@ -1100,19 +236,14 @@ func cmdDispatchInner(args: List<str>) -> int {
             else if args[i] == "--json" { asJson = true }
         }
         rep = auditRun(forPub, fix)
-        if asJson {
-            print(auditFormatJson(rep))
-        } else {
-            print(auditFormatForLlm(rep).trimEnd())
-        }
+        if asJson { print(auditFormatJson(rep)) }
+        else { print(auditFormatForLlm(rep).trimEnd()) }
         if rep.status == "BLOCKED_SECRETS" { return 1 }
         return 0
     }
     if cmd == "doctor" {
         fix = false
-        for i in range(1, len(args)) {
-            if args[i] == "--fix" { fix = true }
-        }
+        for i in range(1, len(args)) { if args[i] == "--fix" { fix = true } }
         rep = doctorRun(fix)
         print(doctorFormat(rep).trimEnd())
         if rep.score < 50 { return 1 }
@@ -1120,39 +251,51 @@ func cmdDispatchInner(args: List<str>) -> int {
     }
     if cmd == "tune" {
         doAp = false
-        for i in range(1, len(args)) {
-            if args[i] == "--apply" { doAp = true }
-        }
-        rep = tuneRun(doAp)
-        print(tuneFormat(rep).trimEnd())
+        for i in range(1, len(args)) { if args[i] == "--apply" { doAp = true } }
+        print(tuneFormat(tuneRun(doAp)).trimEnd())
         return 0
     }
-    if cmd == "route" {
-        return cmdRoute(args)
-    }
-    if cmd == "run" {
-        return cmdRun(args)
-    }
-    if cmd == "comm" || cmd == "com" {
-        return cmdComm(args)
-    }
-    if cmd == "cert" || cmd == "certs" {
-        return cmdCert(args)
-    }
+    return -99
+}
+
+func cmdDispatch(args: List<str>) -> int {
+    cleanArgs = cmdApplyColorFlags(args)
+    rc = cmdDispatchInner(cleanArgs)
+    _ = uppedUpdMaybeNotify(cleanArgs)
+    return rc
+}
+
+func cmdDispatchInner(args: List<str>) -> int {
+    if len(args) == 0 { cmdPrintHelp(); return 0 }
+    cmd = args[0]
+    if cmd.startsWith("/") && len(cmd) > 1 { cmd = cmd.readN(1, len(cmd) - 1).toStr() }
+
+    if cmd == "help" || cmd == "--help" || cmd == "-h" { cmdPrintHelp(); return 0 }
+    if cmd == "version" || cmd == "--version" || cmd == "-v" { print("upped 0.1.0"); return 0 }
+    if cmd == "learn" { return cmdLearn(args) }
+    if cmd == "ls" || cmd == "list" || cmd == "status" { return cmdList() }
+    if cmd == "host" || cmd == "hosts" { return cmdHost(args) }
+    if cmd == "pack" || cmd == "packs" { return cmdPack(args) }
+    if cmd == "mem" || cmd == "memory" { return cmdMem(args) }
+    if cmd == "usage" { return cmdUsage(args) }
+    if cmd == "route" { return cmdRoute(args) }
+    if cmd == "run" { return cmdRun(args) }
+    if cmd == "comm" || cmd == "com" { return cmdComm(args) }
+    if cmd == "cert" || cmd == "certs" { return cmdCert(args) }
     if cmd == "2fa" {
         rest2fa = List<str>()
         for i in range(1, len(args)) { rest2fa.push(args[i]) }
         return cmdTwoFactor(rest2fa)
     }
-    if cmd == "upgrade" || cmd == "update" {
-        return uppedUpdCmdUpgrade(args)
-    }
-    if cmd == "completion" || cmd == "completions" {
-        return cmdCompletion(args)
-    }
-    if cmd == "mcp" {
-        return mcpServeStdio()
-    }
+    if cmd == "upgrade" || cmd == "update" { return uppedUpdCmdUpgrade(args) }
+    if cmd == "completion" || cmd == "completions" { return cmdCompletion(args) }
+    if cmd == "mcp" { return mcpServeStdio() }
+
+    rc1 = cmdDispatchSetupAndDiag(cmd, args)
+    if rc1 != -99 { return rc1 }
+    rc2 = cmdDispatchSyncAndExt(cmd, args)
+    if rc2 != -99 { return rc2 }
+
     knownCmds = ["init", "scan", "learn", "ls", "sync", "pull", "apply", "plug", "unplug", "host", "get", "pack", "rm", "tag", "history", "rollback", "run", "route", "comm", "cert", "2fa", "mem", "usage", "doctor", "audit", "tune", "mcp", "completion", "upgrade", "shell", "version", "help"]
     print(uiErr(cmdUnknownMessage("command", cmd, "upped ", knownCmds, "upped help")))
     return 1

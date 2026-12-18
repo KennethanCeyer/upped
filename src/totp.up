@@ -71,6 +71,94 @@ func uppedRequireTwoFactor(args: List<str>, action: str) -> bool {
     return true
 }
 
+func cmdTwoFactorSetup(st: TotpStore, args: List<str>, actor: str, nowMs: int) -> int {
+    issuer = "upped"
+    account = actor
+    label = "Google Authenticator / KeePass"
+    curCode = ""
+    i = 1
+    while i < len(args) {
+        if args[i] == "--issuer" && i + 1 < len(args) { i += 1; issuer = args[i] }
+        else if args[i] == "--account" && i + 1 < len(args) { i += 1; account = args[i] }
+        else if args[i] == "--label" && i + 1 < len(args) { i += 1; label = args[i] }
+        else if args[i] == "--current" && i + 1 < len(args) { i += 1; curCode = args[i] }
+        i += 1
+    }
+    if st.enabled {
+        if curCode == "" { print(uiErr("2FA is already enabled; pass --current <totp|recovery> to rotate")); return 1 }
+        vr = st.verify(curCode, nowMs, true)
+        if !vr.ok {
+            uppedTotpSave(st)
+            _ = certAuditAppend("2fa_setup_denied", "warn", actor, "", "", "", "", "deny", vr.err, "rotate")
+            print(uiErr(vr.err))
+            return 1
+        }
+    }
+    uri = st.beginSetup(issuer, account, label, nowMs)
+    uppedTotpSave(st)
+    _ = certAuditAppend("2fa_setup_begin", "info", actor, "", "", "", "", "allow", label, issuer + ":" + account)
+    print(uiHeader("upped 2fa setup", "add to Google Authenticator or KeePassXC"))
+    print(uiKv("secret", totpFormatSecret(st.pendingSecret)))
+    print(uiKv("otpauth", uri))
+    print(uiInfo("next: run `upped 2fa confirm <6-digit-code>` within 10 minutes"))
+    return 0
+}
+
+func cmdTwoFactorRecoverAndReset(st: TotpStore, sub: str, args: List<str>, actor: str, nowMs: int) -> int {
+    if sub == "recover" {
+        if len(args) < 2 { print(uiErr("usage: upped 2fa recover <recovery-code> [--disable]")); return 1 }
+        doDisable = false
+        for i in range(2, len(args)) { if args[i] == "--disable" { doDisable = true } }
+        if doDisable {
+            vr = st.recoverAndDisable(args[1], nowMs)
+            uppedTotpSave(st)
+            if !vr.ok { _ = certAuditAppend("2fa_recover_fail", "high", actor, "", "", "", "", "deny", vr.err, "recover-disable"); print(uiErr(vr.err)); return 1 }
+            _ = certAuditAppend("2fa_recover_disable", "high", actor, "", "", "", "", "allow", "recovery_code", "2fa disabled via recovery")
+            print(uiOk("recovery code accepted; 2FA disabled safely. Run `upped 2fa setup` to re-enroll."))
+            return 0
+        }
+        vr = st.verify(args[1], nowMs, true)
+        uppedTotpSave(st)
+        if !vr.ok { _ = certAuditAppend("2fa_recover_fail", "warn", actor, "", "", "", "", "deny", vr.err, "recover"); print(uiErr(vr.err)); return 1 }
+        _ = certAuditAppend("2fa_recover_ok", "high", actor, "", "", "", "", "allow", "recovery_code", "remaining=" + str(vr.remainingRecoveryCodes))
+        print(uiOk("recovery code accepted (" + str(vr.remainingRecoveryCodes) + " codes left)"))
+        return 0
+    }
+    if sub == "regen" {
+        if len(args) < 2 { print(uiErr("usage: upped 2fa regen <6-digit-totp>")); return 1 }
+        codes = st.regenerateRecoveryCodes(args[1], nowMs)
+        uppedTotpSave(st)
+        if len(codes) == 0 { _ = certAuditAppend("2fa_regen_fail", "warn", actor, "", "", "", "", "deny", "totp_required", "regen"); print(uiErr("valid 6-digit TOTP code required to regenerate recovery codes")); return 1 }
+        _ = certAuditAppend("2fa_regen_codes", "high", actor, "", "", "", "", "allow", "totp", "codes=" + str(len(codes)))
+        print(uiOk("10 new single-use recovery codes generated (old codes invalidated):"))
+        for ci in range(len(codes)) { print("  " + codes[ci]) }
+        return 0
+    }
+    if sub == "disable" {
+        if len(args) < 2 { print(uiErr("usage: upped 2fa disable <6-digit-totp|recovery-code>")); return 1 }
+        vr = st.disableWithCode(args[1], nowMs)
+        uppedTotpSave(st)
+        if !vr.ok { _ = certAuditAppend("2fa_disable_fail", "warn", actor, "", "", "", "", "deny", vr.err, "disable"); print(uiErr(vr.err)); return 1 }
+        _ = certAuditAppend("2fa_disabled", "high", actor, "", "", "", "", "allow", vr.method, "disabled")
+        print(uiOk("2FA disabled"))
+        return 0
+    }
+    hasBg = false
+    confirmed = false
+    i = 1
+    while i < len(args) {
+        if args[i] == "--break-glass" { hasBg = true }
+        else if args[i] == "--confirm" && i + 1 < len(args) && args[i + 1] == "RESET_2FA" { i += 1; confirmed = true }
+        i += 1
+    }
+    if !hasBg || !confirmed { print(uiErr("refused: local break-glass reset requires `--break-glass --confirm RESET_2FA`")); return 1 }
+    st.disableUnchecked()
+    uppedTotpSave(st)
+    _ = certAuditAppend("2fa_break_glass_reset", "critical", actor, "", "", "", "", "allow", "break-glass-cli", "2fa reset locally")
+    print(uiWarn("2FA disabled via local break-glass reset (logged to tamper-evident audit chain)."))
+    return 0
+}
+
 func cmdTwoFactor(args: List<str>) -> int {
     st = uppedTotpLoad()
     nowMs = time.nowMs()
@@ -93,171 +181,30 @@ func cmdTwoFactor(args: List<str>) -> int {
         if remLock > 0 { print(uiWarn("locked for " + str(remLock) + "s")) }
         return 0
     }
-
-    if sub == "setup" {
-        issuer = "upped"
-        account = actor
-        label = "Google Authenticator / KeePass"
-        curCode = ""
-        i = 1
-        while i < len(args) {
-            if args[i] == "--issuer" && i + 1 < len(args) { i += 1; issuer = args[i] }
-            else if args[i] == "--account" && i + 1 < len(args) { i += 1; account = args[i] }
-            else if args[i] == "--label" && i + 1 < len(args) { i += 1; label = args[i] }
-            else if args[i] == "--current" && i + 1 < len(args) { i += 1; curCode = args[i] }
-            i += 1
-        }
-        if st.enabled {
-            if curCode == "" {
-                print(uiErr("2FA is already enabled; pass --current <totp|recovery> to rotate"))
-                return 1
-            }
-            vr = st.verify(curCode, nowMs, true)
-            if !vr.ok {
-                uppedTotpSave(st)
-                _ = certAuditAppend("2fa_setup_denied", "warn", actor, "", "", "", "", "deny", vr.err, "rotate")
-                print(uiErr(vr.err))
-                return 1
-            }
-        }
-        uri = st.beginSetup(issuer, account, label, nowMs)
-        uppedTotpSave(st)
-        _ = certAuditAppend("2fa_setup_begin", "info", actor, "", "", "", "", "allow", label, issuer + ":" + account)
-        print(uiHeader("upped 2fa setup", "add to Google Authenticator or KeePassXC"))
-        print(uiKv("secret", totpFormatSecret(st.pendingSecret)))
-        print(uiKv("otpauth", uri))
-        print(uiInfo("next: run `upped 2fa confirm <6-digit-code>` within 10 minutes"))
-        return 0
-    }
-
+    if sub == "setup" { return cmdTwoFactorSetup(st, args, actor, nowMs) }
     if sub == "confirm" {
-        if len(args) < 2 {
-            print(uiErr("usage: upped 2fa confirm <6-digit-code>"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("usage: upped 2fa confirm <6-digit-code>")); return 1 }
         codes = st.confirmSetup(args[1], nowMs)
         uppedTotpSave(st)
-        if len(codes) == 0 {
-            _ = certAuditAppend("2fa_confirm_fail", "warn", actor, "", "", "", "", "deny", "invalid_or_expired", "confirm")
-            print(uiErr("invalid or expired 6-digit verification code"))
-            return 1
-        }
+        if len(codes) == 0 { _ = certAuditAppend("2fa_confirm_fail", "warn", actor, "", "", "", "", "deny", "invalid_or_expired", "confirm"); print(uiErr("invalid or expired 6-digit verification code")); return 1 }
         _ = certAuditAppend("2fa_enabled", "high", actor, "", "", "", "", "allow", st.label, "codes=" + str(len(codes)))
         print(uiOk("2FA enabled (" + st.label + ")"))
         print(uiWarn("save these 10 single-use recovery codes in KeePass or offline (shown once only):"))
-        for ci in range(len(codes)) {
-            print("  " + codes[ci])
-        }
+        for ci in range(len(codes)) { print("  " + codes[ci]) }
         return 0
     }
-
     if sub == "verify" {
-        if len(args) < 2 {
-            print(uiErr("usage: upped 2fa verify <6-digit-code|recovery-code>"))
-            return 1
-        }
+        if len(args) < 2 { print(uiErr("usage: upped 2fa verify <6-digit-code|recovery-code>")); return 1 }
         vr = st.verify(args[1], nowMs, true)
         uppedTotpSave(st)
-        if !vr.ok {
-            _ = certAuditAppend("2fa_verify_fail", "warn", actor, "", "", "", "", "deny", vr.err, "verify")
-            print(uiErr(vr.err))
-            return 1
-        }
+        if !vr.ok { _ = certAuditAppend("2fa_verify_fail", "warn", actor, "", "", "", "", "deny", vr.err, "verify"); print(uiErr(vr.err)); return 1 }
         _ = certAuditAppend("2fa_verify_ok", "info", actor, "", "", "", "", "allow", vr.method, "verify")
         print(uiOk("2FA verified via " + vr.method + " (" + str(vr.remainingRecoveryCodes) + " recovery codes left)"))
         return 0
     }
-
-    if sub == "recover" {
-        if len(args) < 2 {
-            print(uiErr("usage: upped 2fa recover <recovery-code> [--disable]"))
-            return 1
-        }
-        doDisable = false
-        for i in range(2, len(args)) {
-            if args[i] == "--disable" { doDisable = true }
-        }
-        if doDisable {
-            vr = st.recoverAndDisable(args[1], nowMs)
-            uppedTotpSave(st)
-            if !vr.ok {
-                _ = certAuditAppend("2fa_recover_fail", "high", actor, "", "", "", "", "deny", vr.err, "recover-disable")
-                print(uiErr(vr.err))
-                return 1
-            }
-            _ = certAuditAppend("2fa_recover_disable", "high", actor, "", "", "", "", "allow", "recovery_code", "2fa disabled via recovery")
-            print(uiOk("recovery code accepted; 2FA disabled safely. Run `upped 2fa setup` to re-enroll."))
-            return 0
-        }
-        vr = st.verify(args[1], nowMs, true)
-        uppedTotpSave(st)
-        if !vr.ok {
-            _ = certAuditAppend("2fa_recover_fail", "warn", actor, "", "", "", "", "deny", vr.err, "recover")
-            print(uiErr(vr.err))
-            return 1
-        }
-        _ = certAuditAppend("2fa_recover_ok", "high", actor, "", "", "", "", "allow", "recovery_code", "remaining=" + str(vr.remainingRecoveryCodes))
-        print(uiOk("recovery code accepted (" + str(vr.remainingRecoveryCodes) + " codes left)"))
-        return 0
+    if sub == "recover" || sub == "regen" || sub == "disable" || sub == "reset" {
+        return cmdTwoFactorRecoverAndReset(st, sub, args, actor, nowMs)
     }
-
-    if sub == "regen" {
-        if len(args) < 2 {
-            print(uiErr("usage: upped 2fa regen <6-digit-totp>"))
-            return 1
-        }
-        codes = st.regenerateRecoveryCodes(args[1], nowMs)
-        uppedTotpSave(st)
-        if len(codes) == 0 {
-            _ = certAuditAppend("2fa_regen_fail", "warn", actor, "", "", "", "", "deny", "totp_required", "regen")
-            print(uiErr("valid 6-digit TOTP code required to regenerate recovery codes"))
-            return 1
-        }
-        _ = certAuditAppend("2fa_regen_codes", "high", actor, "", "", "", "", "allow", "totp", "codes=" + str(len(codes)))
-        print(uiOk("10 new single-use recovery codes generated (old codes invalidated):"))
-        for ci in range(len(codes)) {
-            print("  " + codes[ci])
-        }
-        return 0
-    }
-
-    if sub == "disable" {
-        if len(args) < 2 {
-            print(uiErr("usage: upped 2fa disable <6-digit-totp|recovery-code>"))
-            return 1
-        }
-        vr = st.disableWithCode(args[1], nowMs)
-        uppedTotpSave(st)
-        if !vr.ok {
-            _ = certAuditAppend("2fa_disable_fail", "warn", actor, "", "", "", "", "deny", vr.err, "disable")
-            print(uiErr(vr.err))
-            return 1
-        }
-        _ = certAuditAppend("2fa_disabled", "high", actor, "", "", "", "", "allow", vr.method, "disabled")
-        print(uiOk("2FA disabled"))
-        return 0
-    }
-
-    if sub == "reset" {
-        hasBg = false
-        confirmed = false
-        i = 1
-        while i < len(args) {
-            if args[i] == "--break-glass" { hasBg = true }
-            else if args[i] == "--confirm" && i + 1 < len(args) && args[i + 1] == "RESET_2FA" { i += 1; confirmed = true }
-            i += 1
-        }
-        if !hasBg || !confirmed {
-            print(uiErr("refused: local break-glass reset requires `--break-glass --confirm RESET_2FA`"))
-            return 1
-        }
-        st.disableUnchecked()
-        uppedTotpSave(st)
-        _ = certAuditAppend("2fa_break_glass_reset", "critical", actor, "", "", "", "", "allow", "break-glass-cli", "2fa reset locally")
-        print(uiWarn("2FA disabled via local break-glass reset (logged to tamper-evident audit chain)."))
-        return 0
-    }
-
     print(uiErr("unknown 2fa subcommand: " + sub))
     return 1
 }

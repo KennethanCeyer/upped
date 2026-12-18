@@ -1,0 +1,391 @@
+# Built-in MCP session state & tools (`upped_comm_*`) powered by upcom
+
+import os
+import json
+import time
+import crypto
+import WireEnvelope, protoEnvelopeToJson, protoMakeMsg, protoMakeClip, protoBuildPresenceJson from upcom.core.protocol
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeResolvePassphrase, storeReadInbox, storeClearInbox from upcom.session.store
+import filePrepareEnvelopes from upcom.transfer.files
+import clipRead from upcom.platform.clipboard
+import fwRunDoctor, fwFallbackSteps from upcom.platform.firewall
+import commResolveCode, commResolvePassphrase, commSyncInitialPeers from comm.cli
+import dlpMaskPrivateKeys from cert.dlp
+
+class CommSessionState {
+    mode: str
+    hub: GroupHub
+    client: GroupClient
+    hubPin: GroupHub
+    clientPin: GroupClient
+
+    func init() {
+        this.mode = "idle"
+        h = GroupHub("host", "127.0.0.1", "127.0.0.1", 0, "", false, 0)
+        c = GroupClient()
+        this.hub = h
+        this.hubPin = h
+        this.client = c
+        this.clientPin = c
+    }
+
+    func reset() {
+        if this.mode == "host" { this.hub.stop() }
+        else if this.mode == "client" { this.client.disconnect() }
+        this.mode = "idle"
+    }
+}
+
+func commMcpProp(ty: str, desc: str) -> Json {
+    p = json.object()
+    p.setStr("type", ty)
+    p.setStr("description", desc)
+    return p
+}
+
+func commMcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
+    t = json.object()
+    t.setStr("name", name)
+    t.setStr("description", desc)
+    schema = json.object()
+    schema.setStr("type", "object")
+    schema.set("properties", props)
+    reqArr = json.array()
+    for i in range(len(required)) { reqArr.pushStr(required[i]) }
+    schema.set("required", reqArr)
+    t.set("inputSchema", schema)
+    return t
+}
+
+func commMcpTextResult(text: str, isErr: bool) -> Json {
+    res = json.object()
+    content = json.array()
+    item = json.object()
+    item.setStr("type", "text")
+    item.setStr("text", dlpMaskPrivateKeys(text))
+    content.push(item)
+    res.set("content", content)
+    if isErr { res.setBool("isError", true) }
+    return res
+}
+
+func commFormatEnvelopes(items: List<WireEnvelope>) -> str {
+    arr = json.array()
+    for i in range(len(items)) {
+        o = json.parse(protoEnvelopeToJson(items[i]))
+        if o.isValid() { arr.push(o) }
+    }
+    return arr.stringify()
+}
+
+func commAppendMcpTools(tools: Json) {
+    pHost = json.object()
+    pHost.set("name", commMcpProp("string", "Display peer handle for this host (default: hostname)"))
+    pHost.set("port", commMcpProp("integer", "Optional TCP port (0 picks a free port)"))
+    pHost.set("bind", commMcpProp("string", "Bind address (default: 0.0.0.0)"))
+    pHost.set("ip", commMcpProp("string", "Optional IPv4 address encoded in the join code"))
+    pHost.set("passphrase", commMcpProp("string", "Optional extra shared passphrase"))
+    pHost.set("web", commMcpProp("boolean", "Enable built-in Mobile Web UI bridge"))
+    pHost.set("local", commMcpProp("boolean", "Zero-port same-machine local IPC mode (Unix Domain Socket only)"))
+    tools.push(commMcpMakeTool("upped_comm_host", "Start an agent communication group and return its join code", pHost, List<str>()))
+
+    pJoin = json.object()
+    pJoin.set("code", commMcpProp("string", "Join code issued by the host"))
+    pJoin.set("name", commMcpProp("string", "Display peer handle for this agent or machine"))
+    pJoin.set("passphrase", commMcpProp("string", "Optional shared passphrase if required by host"))
+    pJoin.set("timeoutMs", commMcpProp("integer", "Connection timeout in milliseconds (default: 2500)"))
+    tools.push(commMcpMakeTool("upped_comm_join", "Join an agent or peer communication group", pJoin, List<str>()))
+
+    tools.push(commMcpMakeTool("upped_comm_peers", "List distinct peer handles currently in the active communication group", json.object(), List<str>()))
+
+    pStatus = json.object()
+    pStatus.set("state", commMcpProp("string", "Optional session state: working, idle, blocked, or done"))
+    pStatus.set("worktree", commMcpProp("string", "Optional repo or git worktree path this session owns"))
+    pStatus.set("branch", commMcpProp("string", "Optional active git branch"))
+    pStatus.set("task", commMcpProp("string", "Optional 1-line summary of the active task"))
+    pStatus.set("plan", commMcpProp("string", "Optional concise 1-line plan"))
+    pStatus.set("files", commMcpProp("string", "Optional comma-separated file paths currently being edited"))
+    pStatus.set("checkPath", commMcpProp("string", "Optional file or worktree path to check for edit conflicts"))
+    tools.push(commMcpMakeTool("upped_comm_status", "Publish or inspect lightweight out-of-band agent presence and detect edit conflicts", pStatus, List<str>()))
+
+    pSend = json.object()
+    pSend.set("to", commMcpProp("string", "Target peer handle or 'all'"))
+    pSend.set("message", commMcpProp("string", "UTF-8 message text to send over the encrypted channel"))
+    tools.push(commMcpMakeTool("upped_comm_send", "Send an end-to-end encrypted message to a peer or group", pSend, ["message"]))
+
+    pWait = json.object()
+    pWait.set("timeoutMs", commMcpProp("integer", "Maximum reactive wait duration in milliseconds (default: 5000)"))
+    tools.push(commMcpMakeTool("upped_comm_wait", "Reactively wait for the next incoming peer message, file, or clipboard push", pWait, List<str>()))
+
+    pInbox = json.object()
+    pInbox.set("clear", commMcpProp("boolean", "Clear buffered inbox entries after reading"))
+    tools.push(commMcpMakeTool("upped_comm_inbox", "Read buffered incoming messages, received files, and clipboard events", pInbox, List<str>()))
+
+    pFile = json.object()
+    pFile.set("path", commMcpProp("string", "Local file path to transmit"))
+    pFile.set("to", commMcpProp("string", "Target peer handle or 'all'"))
+    tools.push(commMcpMakeTool("upped_comm_send_file", "Transfer a local binary file in E2EE chunks with SHA-256 verification", pFile, ["path"]))
+
+    pClip = json.object()
+    pClip.set("to", commMcpProp("string", "Target peer handle or 'all'"))
+    pClip.set("text", commMcpProp("string", "Optional text to push"))
+    tools.push(commMcpMakeTool("upped_comm_clipboard", "Push text or local clipboard to a remote peer", pClip, List<str>()))
+
+    pDoc = json.object()
+    pDoc.set("code", commMcpProp("string", "Optional join code to test reachability against"))
+    tools.push(commMcpMakeTool("upped_comm_doctor", "Diagnose local sockets, clipboard backend, reachability, and fallback options", pDoc, List<str>()))
+
+    tools.push(commMcpMakeTool("upped_comm_leave", "Gracefully leave or shut down the active agent communication session", json.object(), List<str>()))
+}
+
+func commIsMcpTool(name: str) -> bool {
+    return name.startsWith("upped_comm_")
+}
+
+func commMcpHandleHost(state: CommSessionState, args: Json) -> Json {
+    state.reset()
+    hostName = os.hostname()
+    if args.has("name") && args.get("name").asStr().trim() != "" { hostName = args.get("name").asStr().trim() }
+    bindHost = "0.0.0.0"
+    if args.has("bind") && args.get("bind").asStr().trim() != "" { bindHost = args.get("bind").asStr().trim() }
+    advIp = ""
+    if args.has("ip") { advIp = args.get("ip").asStr().trim() }
+    port = 0
+    if args.has("port") { port = args.get("port").asInt() }
+    passphrase = ""
+    if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
+    webOn = args.has("web") && args.get("web").asBool()
+    localOnly = args.has("local") && args.get("local").asBool()
+    if localOnly { webOn = false }
+
+    state.hub.configure(hostName, bindHost, advIp, port, passphrase, webOn, 0)
+    if localOnly { state.hub.setLocalOnly(true) }
+    if !state.hub.start() {
+        return commMcpTextResult("failed to start comm host on " + bindHost + ":" + str(port), true)
+    }
+    state.mode = "host"
+    out = json.object()
+    out.setStr("role", "host")
+    out.setStr("peer", state.hub.hostName)
+    out.setStr("code", state.hub.joinCode)
+    out.setStr("host", state.hub.advertisedHost)
+    out.setInt("port", state.hub.port)
+    out.setInt("webPort", state.hub.webPort)
+    tr = "tcp"
+    if state.hub.ipcPath != "" {
+        if state.hub.localOnly && state.hub.tcpListenFd < 0 { tr = "ipc" }
+        else { tr = "tcp+ipc" }
+        out.setStr("ipcPath", state.hub.ipcPath)
+    }
+    out.setStr("transport", tr)
+    return commMcpTextResult(out.stringify(), false)
+}
+
+func commMcpHandleJoin(state: CommSessionState, args: Json) -> Json {
+    state.reset()
+    rawCode = ""
+    if args.has("code") { rawCode = args.get("code").asStr().trim() }
+    codeStr = commResolveCode(rawCode)
+    peerName = os.hostname()
+    if args.has("name") && args.get("name").asStr().trim() != "" { peerName = args.get("name").asStr().trim() }
+    passphrase = ""
+    if args.has("passphrase") { passphrase = args.get("passphrase").asStr() }
+    passphrase = storeResolvePassphrase(rawCode, commResolvePassphrase(passphrase))
+    toMs = 2500
+    if args.has("timeoutMs") && args.get("timeoutMs").asInt() > 0 { toMs = args.get("timeoutMs").asInt() }
+    if !state.client.connect(codeStr, peerName, passphrase, toMs) {
+        steps = fwFallbackSteps(state.client.channel.remoteHost, state.client.channel.remotePort, state.client.channel.errKind)
+        return commMcpTextResult(state.client.channel.err + "\n" + steps.join("\n"), true)
+    }
+    commSyncInitialPeers(state.client, 80)
+    state.mode = "client"
+    out = json.object()
+    out.setStr("role", "client")
+    out.setStr("peer", state.client.channel.peerId)
+    out.setStr("hostPeer", state.client.channel.remotePeer)
+    out.setStr("transport", state.client.channel.transport)
+    pArr = json.array()
+    for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
+    out.set("peers", pArr)
+    return commMcpTextResult(out.stringify(), false)
+}
+
+func commMcpHandleStatus(state: CommSessionState, args: Json) -> Json {
+    st = args.get("state").asStr()
+    wt = args.get("worktree").asStr()
+    br = args.get("branch").asStr()
+    tk = args.get("task").asStr()
+    pl = args.get("plan").asStr()
+    fl = args.get("files").asStr()
+    chk = args.get("checkPath").asStr()
+    hasUpdate = st != "" || wt != "" || br != "" || tk != "" || pl != "" || fl != ""
+    if state.mode == "host" {
+        state.hub.step(0)
+        if hasUpdate {
+            tr = "tcp"
+            if state.hub.ipcPath != "" {
+                if state.hub.localOnly && state.hub.tcpListenFd < 0 { tr = "ipc" }
+                else { tr = "tcp+ipc" }
+            }
+            state.hub.setHostStatus(protoBuildPresenceJson(state.hub.hostName, st, wt, br, tk, pl, fl, tr, time.nowMs()))
+        }
+        return commMcpTextResult(state.hub.statusSnapshotJson(chk), false)
+    }
+    if state.mode == "client" {
+        state.client.drainReadable()
+        if hasUpdate {
+            state.client.publishStatus(protoBuildPresenceJson(state.client.channel.peerId, st, wt, br, tk, pl, fl, state.client.channel.transport, time.nowMs()))
+        }
+        return commMcpTextResult(state.client.statusSnapshotJson(chk), false)
+    }
+    return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+}
+
+func commMcpHandleMsgAndIo(state: CommSessionState, name: str, args: Json) -> Json {
+    if name == "upped_comm_send" {
+        msg = args.get("message").asStr()
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" { toPeer = args.get("to").asStr().trim() }
+        if state.mode == "host" {
+            state.hub.step(0)
+            n = state.hub.sendFromHost(protoMakeMsg(state.hub.hostName, toPeer, msg, time.nowMs()))
+            return commMcpTextResult("sent to " + toPeer + " (" + str(n) + " peer(s))", false)
+        }
+        if state.mode == "client" {
+            if !state.client.sendMessage(toPeer, msg) { return commMcpTextResult("failed sending message (disconnected)", true) }
+            return commMcpTextResult("sent to " + toPeer, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+    if name == "upped_comm_wait" {
+        toMs = 5000
+        if args.has("timeoutMs") && args.get("timeoutMs").asInt() >= 0 { toMs = args.get("timeoutMs").asInt() }
+        if state.mode == "host" {
+            startN = len(state.hub.hostInbox)
+            deadline = time.nowMs() + toMs
+            while len(state.hub.hostInbox) == startN {
+                rem = deadline - time.nowMs()
+                if rem <= 0 { break }
+                state.hub.step(rem)
+            }
+            resJson = commFormatEnvelopes(state.hub.hostInbox)
+            state.hub.hostInbox.clear()
+            return commMcpTextResult(resJson, false)
+        }
+        if state.mode == "client" {
+            if len(state.client.inbox) == 0 { state.client.waitReactive(toMs) }
+            resJson = commFormatEnvelopes(state.client.inbox)
+            state.client.inbox.clear()
+            return commMcpTextResult(resJson, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+    if name == "upped_comm_inbox" {
+        doClear = args.has("clear") && args.get("clear").asBool()
+        if state.mode == "host" {
+            state.hub.step(0)
+            out = commFormatEnvelopes(state.hub.hostInbox)
+            if doClear { state.hub.hostInbox.clear() }
+            return commMcpTextResult(out, false)
+        }
+        if state.mode == "client" {
+            state.client.drainReadable()
+            out = commFormatEnvelopes(state.client.inbox)
+            if doClear { state.client.inbox.clear() }
+            return commMcpTextResult(out, false)
+        }
+        out = commFormatEnvelopes(storeReadInbox())
+        if doClear { storeClearInbox() }
+        return commMcpTextResult(out, false)
+    }
+    return commMcpTextResult("unknown comm tool: " + name, true)
+}
+
+func commMcpHandleTransferAndDiag(state: CommSessionState, name: str, args: Json) -> Json {
+    if name == "upped_comm_send_file" {
+        fp = args.get("path").asStr()
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" { toPeer = args.get("to").asStr().trim() }
+        if state.mode == "host" {
+            envs = filePrepareEnvelopes(fp, state.hub.hostName, toPeer, "f-" + crypto.randomHex(6), 16384, time.nowMs())
+            if len(envs) == 0 { return commMcpTextResult("file not found or unreadable: " + fp, true) }
+            for i in range(len(envs)) { state.hub.sendFromHost(envs[i]) }
+            return commMcpTextResult("sent file " + envs[0].fileName + " (" + str(envs[0].fileSize) + " bytes)", false)
+        }
+        if state.mode == "client" {
+            sent = state.client.sendFile(toPeer, fp)
+            if sent == 0 { return commMcpTextResult("failed to send file: " + fp, true) }
+            return commMcpTextResult("sent file " + fp + " in " + str(sent - 1) + " chunk(s)", false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+    if name == "upped_comm_clipboard" {
+        toPeer = "all"
+        if args.has("to") && args.get("to").asStr().trim() != "" { toPeer = args.get("to").asStr().trim() }
+        txt = args.get("text").asStr()
+        if txt == "" { txt = clipRead() }
+        if txt == "" { return commMcpTextResult("clipboard text is empty", true) }
+        if state.mode == "host" {
+            n = state.hub.sendFromHost(protoMakeClip(state.hub.hostName, toPeer, txt, time.nowMs()))
+            return commMcpTextResult("pushed clipboard (" + str(len(txt)) + " bytes) to " + toPeer + " (" + str(n) + " peer(s))", false)
+        }
+        if state.mode == "client" {
+            if !state.client.sendClipboard(toPeer, txt) { return commMcpTextResult("failed pushing clipboard", true) }
+            return commMcpTextResult("pushed clipboard (" + str(len(txt)) + " bytes) to " + toPeer, false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+    if name == "upped_comm_doctor" {
+        rep = fwRunDoctor(args.get("code").asStr(), 1500)
+        o = json.object()
+        o.setStr("localIp", rep.localIp)
+        o.setBool("tcpBindOk", rep.tcpBindOk)
+        o.setBool("udpBindOk", rep.udpBindOk)
+        o.setStr("clipboard", rep.clipBackend)
+        if rep.targetChecked {
+            o.setStr("targetHost", rep.targetHost)
+            o.setInt("targetPort", rep.targetPort)
+            o.setBool("targetReachable", rep.targetReachable)
+        }
+        nArr = json.array()
+        for i in range(len(rep.notes)) { nArr.pushStr(rep.notes[i]) }
+        o.set("notes", nArr)
+        return commMcpTextResult(o.stringify(), false)
+    }
+    return commMcpTextResult("unknown comm tool: " + name, true)
+}
+
+func commDispatchMcpTool(state: CommSessionState, name: str, args: Json) -> Json {
+    if name == "upped_comm_host" { return commMcpHandleHost(state, args) }
+    if name == "upped_comm_join" { return commMcpHandleJoin(state, args) }
+    if name == "upped_comm_peers" {
+        if state.mode == "host" {
+            state.hub.step(0)
+            pArr = json.array()
+            ps = state.hub.peerNames()
+            for i in range(len(ps)) { pArr.pushStr(ps[i]) }
+            return commMcpTextResult(pArr.stringify(), false)
+        }
+        if state.mode == "client" {
+            state.client.drainReadable()
+            pArr = json.array()
+            for i in range(len(state.client.peers)) { pArr.pushStr(state.client.peers[i]) }
+            return commMcpTextResult(pArr.stringify(), false)
+        }
+        return commMcpTextResult("no active group; call upped_comm_host or upped_comm_join first", true)
+    }
+    if name == "upped_comm_status" { return commMcpHandleStatus(state, args) }
+    if name == "upped_comm_send" || name == "upped_comm_wait" || name == "upped_comm_inbox" {
+        return commMcpHandleMsgAndIo(state, name, args)
+    }
+    if name == "upped_comm_send_file" || name == "upped_comm_clipboard" || name == "upped_comm_doctor" {
+        return commMcpHandleTransferAndDiag(state, name, args)
+    }
+    if name == "upped_comm_leave" {
+        state.reset()
+        return commMcpTextResult("left group session", false)
+    }
+    return commMcpTextResult("unknown comm tool: " + name, true)
+}

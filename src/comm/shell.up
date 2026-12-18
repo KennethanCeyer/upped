@@ -1,0 +1,339 @@
+# Interactive shell prompt and chat loop for built-in upcom agent communication
+
+import io
+import term
+import time
+import crypto
+import protoMakeMsg, protoMakeClip from upcom.core.protocol
+import codeFormatHostPort from upcom.core.code
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeHistoryFile from upcom.session.store
+import filePrepareEnvelopes from upcom.transfer.files
+import clipRead from upcom.platform.clipboard
+import fwRunDoctor from upcom.platform.firewall
+import uiOk, uiWarn, uiErr, uiInfo, uiKv from ui
+
+func commChatLine(fromPeer: str, toPeer: str, kind: str, body: str) -> str {
+    who = term.bold(term.cyan(fromPeer))
+    if toPeer != "" && toPeer != "all" {
+        who = who + term.dim(" -> ") + term.magenta(toPeer)
+    }
+    if kind == "file" { return who + "  " + term.green("[file] ") + body }
+    if kind == "clip" { return who + "  " + term.yellow("[clip] ") + body }
+    return who + "  " + body
+}
+
+func commSplit(line: str) -> List<str> {
+    out = List<str>()
+    cur = StrBuf()
+    inSingle = false
+    inDouble = false
+    hasTok = false
+    for i in range(len(line)) {
+        b = line.byteAt(i)
+        if b == 39 && !inDouble { inSingle = !inSingle; hasTok = true; continue }
+        if b == 34 && !inSingle { inDouble = !inDouble; hasTok = true; continue }
+        if (b == 32 || b == 9) && !inSingle && !inDouble {
+            if hasTok { out.push(cur.str()); cur = StrBuf(); hasTok = false }
+            continue
+        }
+        cur.appendByte(byte(b))
+        hasTok = true
+    }
+    if hasTok { out.push(cur.str()) }
+    return out
+}
+
+func commShellHelpText() -> str {
+    return """  @peer <text>       direct message to peer
+  /peers             list group members
+  /send <path> [@p]  encrypted binary file transfer
+  /clip [text] [@p]  push clipboard to peer(s)
+  /code              show join code
+  /doctor            run network diagnostic
+  /clear             clear screen
+  /quit              leave group"""
+}
+
+class CommShellPrompt {
+    prompt: str
+    buf: str
+    histIdx: int
+    shown: bool
+
+    func init(prompt: str) {
+        this.prompt = prompt
+        this.buf = ""
+        this.histIdx = -1
+        this.shown = false
+    }
+
+    func redraw() {
+        io.print("\r\x1b[2K" + this.prompt + this.buf)
+        this.shown = true
+    }
+
+    func suspend() {
+        if this.shown {
+            io.print("\r\x1b[2K")
+            this.shown = false
+        }
+    }
+
+    func feedKey(k: int) -> str {
+        if k < 0 || k == 3 { this.suspend(); return "eof" }
+        if k == 4 && this.buf == "" { this.suspend(); return "eof" }
+        if k == 13 || k == 10 { io.print("\n"); this.shown = false; this.histIdx = -1; return "line" }
+        if k == 127 || k == 8 {
+            if len(this.buf) > 0 { this.buf = this.buf.slice(0, len(this.buf) - 1); this.redraw() }
+            return ""
+        }
+        if k == 21 { this.buf = ""; this.redraw(); return "" }
+        if k == 1001 {
+            hlen = term.historyLen()
+            if hlen > 0 {
+                if this.histIdx < 0 { this.histIdx = hlen - 1 }
+                else if this.histIdx > 0 { this.histIdx -= 1 }
+                this.buf = term.historyGet(this.histIdx)
+                this.redraw()
+            }
+            return ""
+        }
+        if k == 1002 {
+            hlen = term.historyLen()
+            if this.histIdx >= 0 {
+                if this.histIdx + 1 < hlen { this.histIdx += 1; this.buf = term.historyGet(this.histIdx) }
+                else { this.histIdx = -1; this.buf = "" }
+                this.redraw()
+            }
+            return ""
+        }
+        if k >= 32 && k < 256 {
+            sb = StrBuf()
+            sb.appendByte(byte(k))
+            this.buf += sb.str()
+            this.redraw()
+        }
+        return ""
+    }
+
+    func takeLine() -> str {
+        out = this.buf.slice(0, len(this.buf))
+        this.buf = ""
+        return out
+    }
+}
+
+func commParseTargetAndBody(line: str) -> List<str> {
+    toPeer = "all"
+    body = line
+    if line.startsWith("@") {
+        sp = line.indexOf(" ")
+        if sp > 1 {
+            toPeer = line.slice(1, sp)
+            body = line.slice(sp + 1, len(line)).trim()
+        }
+    } else if line.startsWith("/to ") {
+        rest = line.slice(4, len(line)).trim()
+        sp = rest.indexOf(" ")
+        if sp > 0 {
+            toPeer = rest.slice(0, sp)
+            body = rest.slice(sp + 1, len(rest)).trim()
+        }
+    }
+    return [toPeer, body]
+}
+
+func commParseClipCommand(line: str) -> List<str> {
+    toP = "all"
+    txt = ""
+    if line != "/clip" {
+        rest = line.slice(6, len(line)).trim()
+        if rest.startsWith("@") {
+            sp = rest.indexOf(" ")
+            if sp > 0 { toP = rest.slice(1, sp); txt = rest.slice(sp + 1, len(rest)).trim() }
+            else { toP = rest.slice(1, len(rest)) }
+        } else {
+            txt = rest
+        }
+    }
+    if txt == "" { txt = clipRead() }
+    return [toP, txt]
+}
+
+func commShellExecHostLine(hub: GroupHub, raw: str) -> int {
+    line = raw.trim()
+    if line == "" { return 0 }
+    if line == "/quit" || line == "/exit" || line == "exit" || line == "quit" { return -1 }
+    if line == "/clear" { term.clear(); return 0 }
+    if line == "/help" { print(commShellHelpText()); return 0 }
+    if line == "/peers" {
+        ps = hub.peerNames()
+        print(uiInfo("peers (" + str(len(ps)) + "): " + ps.join(", ")))
+        return 0
+    }
+    if line == "/code" {
+        print(uiKv("code", term.bold(hub.joinCode)))
+        if hub.webEnabled { print(uiKv("web", "http://" + codeFormatHostPort(hub.advertisedHost, hub.webPort) + "/#code=" + hub.joinCode)) }
+        return 0
+    }
+    if line == "/doctor" {
+        rep = fwRunDoctor("", 1000)
+        print(uiKv("local ip", rep.localIp))
+        print(uiKv("clipboard", rep.clipBackend))
+        return 0
+    }
+    if line.startsWith("/send ") {
+        toks = commSplit(line)
+        if len(toks) < 2 { print(uiErr("usage: /send <file> [@peer]")); return 0 }
+        toP = "all"
+        if len(toks) >= 3 { toP = toks[2].stripPrefix("@") }
+        envs = filePrepareEnvelopes(toks[1], hub.hostName, toP, "f-" + crypto.randomHex(6), 16384, time.nowMs())
+        if len(envs) == 0 { print(uiErr("file not found: " + toks[1])); return 0 }
+        for i in range(len(envs)) { hub.sendFromHost(envs[i]) }
+        print(uiOk("sent " + envs[0].fileName + " (" + str(envs[0].fileSize) + " B) -> " + toP))
+        return 0
+    }
+    if line == "/clip" || line.startsWith("/clip ") {
+        cp = commParseClipCommand(line)
+        if cp[1] == "" { print(uiWarn("clipboard is empty")); return 0 }
+        hub.sendFromHost(protoMakeClip(hub.hostName, cp[0], cp[1], time.nowMs()))
+        print(uiOk("clipboard pushed (" + str(len(cp[1])) + " B) -> " + cp[0]))
+        return 0
+    }
+    tb = commParseTargetAndBody(line)
+    hub.sendFromHost(protoMakeMsg(hub.hostName, tb[0], tb[1], time.nowMs()))
+    return 0
+}
+
+func commShellExecClientLine(client: GroupClient, raw: str) -> int {
+    line = raw.trim()
+    if line == "" { return 0 }
+    if line == "/quit" || line == "/exit" || line == "exit" || line == "quit" { return -1 }
+    if line == "/clear" { term.clear(); return 0 }
+    if line == "/help" { print(commShellHelpText()); return 0 }
+    if line == "/peers" {
+        client.drainReadable()
+        print(uiInfo("peers (" + str(len(client.peers)) + "): " + client.peers.join(", ")))
+        return 0
+    }
+    if line == "/code" { print(uiKv("code", term.bold(client.code))); return 0 }
+    if line == "/doctor" {
+        rep = fwRunDoctor(client.code, 1000)
+        print(uiKv("local ip", rep.localIp))
+        print(uiKv("clipboard", rep.clipBackend))
+        return 0
+    }
+    if line.startsWith("/send ") {
+        toks = commSplit(line)
+        if len(toks) < 2 { print(uiErr("usage: /send <file> [@peer]")); return 0 }
+        toP = "all"
+        if len(toks) >= 3 { toP = toks[2].stripPrefix("@") }
+        if client.sendFile(toP, toks[1]) == 0 { print(uiErr("failed to send file: " + toks[1])) }
+        else { print(uiOk("sent " + toks[1] + " -> " + toP)) }
+        return 0
+    }
+    if line == "/clip" || line.startsWith("/clip ") {
+        cp = commParseClipCommand(line)
+        if cp[1] == "" { print(uiWarn("clipboard is empty")); return 0 }
+        if client.sendClipboard(cp[0], cp[1]) { print(uiOk("clipboard pushed (" + str(len(cp[1])) + " B) -> " + cp[0])) }
+        else { print(uiErr("failed pushing clipboard")) }
+        return 0
+    }
+    tb = commParseTargetAndBody(line)
+    if !client.sendMessage(tb[0], tb[1]) { print(uiErr("disconnected")); return -1 }
+    return 0
+}
+
+func commFlushHostInbox(hub: GroupHub, ed: CommShellPrompt) {
+    if len(hub.hostInbox) == 0 { return }
+    ed.suspend()
+    for i in range(len(hub.hostInbox)) {
+        m = hub.hostInbox[i]
+        if m.kind == "file" { print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body)) }
+        else { print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body)) }
+    }
+    hub.hostInbox.clear()
+    io.flush()
+}
+
+func commFlushClientInbox(client: GroupClient, ed: CommShellPrompt) {
+    if len(client.inbox) == 0 { return }
+    ed.suspend()
+    for i in range(len(client.inbox)) {
+        m = client.inbox[i]
+        if m.kind == "file" { print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body)) }
+        else { print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body)) }
+    }
+    client.inbox.clear()
+    io.flush()
+}
+
+func commShellRunHost(hub: GroupHub) -> int {
+    hist = storeHistoryFile()
+    term.historyLoad(hist)
+    prompt = term.bold(term.cyan(hub.hostName)) + term.dim(" > ")
+    ed = CommShellPrompt(prompt)
+    useRaw = term.isStdinTty() && term.rawMode(true)
+    if useRaw { ed.redraw() }
+    while hub.running {
+        hub.step(20)
+        commFlushHostInbox(hub, ed)
+        if useRaw && !ed.shown { ed.redraw() }
+        if !term.stdinReady(40) { continue }
+        if !useRaw {
+            raw = term.readLinePrompt(prompt)
+            if term.eof() && raw == "" { break }
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecHostLine(hub, raw) < 0 { break }
+            continue
+        }
+        ev = ed.feedKey(term.readKey())
+        if ev == "eof" { break }
+        if ev == "line" {
+            raw = ed.takeLine()
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecHostLine(hub, raw) < 0 { break }
+            ed.redraw()
+        }
+    }
+    if useRaw { term.rawMode(false) }
+    term.historySave(hist)
+    term.historyClear()
+    return 0
+}
+
+func commShellRunClient(client: GroupClient) -> int {
+    hist = storeHistoryFile()
+    term.historyLoad(hist)
+    prompt = term.bold(term.cyan(client.channel.peerId)) + term.dim(" > ")
+    ed = CommShellPrompt(prompt)
+    useRaw = term.isStdinTty() && term.rawMode(true)
+    if useRaw { ed.redraw() }
+    while client.isConnected() {
+        client.waitReactive(20)
+        commFlushClientInbox(client, ed)
+        if useRaw && !ed.shown { ed.redraw() }
+        if !term.stdinReady(40) { continue }
+        if !useRaw {
+            raw = term.readLinePrompt(prompt)
+            if term.eof() && raw == "" { break }
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecClientLine(client, raw) < 0 { break }
+            continue
+        }
+        ev = ed.feedKey(term.readKey())
+        if ev == "eof" { break }
+        if ev == "line" {
+            raw = ed.takeLine()
+            if raw.trim() != "" { term.historyAdd(raw.trim()) }
+            if commShellExecClientLine(client, raw) < 0 { break }
+            ed.redraw()
+        }
+    }
+    if useRaw { term.rawMode(false) }
+    term.historySave(hist)
+    term.historyClear()
+    return 0
+}

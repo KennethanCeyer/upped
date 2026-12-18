@@ -1,0 +1,445 @@
+# CLI handlers for PKI policy, X.509 chain verification, PKCS#10 CSR, mTLS, IP/access rules, and audit logs
+
+import file
+import term
+import hostParseList from host
+import certAuditQuery, certAuditVerify, certAuditStats, certAuditExport, certAuditRotate, certAuditPrune from cert_audit
+import certActor from cert.registry
+import certLoadPolicy, certAccessApprove, certAccessDeny, certAccessRemove, certAccessSetMode, certIpAddRule, certIpRemoveRule, certIpSetDefaultPolicy, certIpLoadRules, certIpCheck, certEvaluateAccess from cert.access
+import x509ParseCertPem from cert.x509_asn1
+import X509VerifyOptions, x509VerifyChain, x509GenerateCsr, x509InspectCsr, x509IssueMtlsBundle, x509VerifyMtls from cert.x509_verify
+import pkiLoadPolicy, pkiSavePolicy, pkiEvaluateCert from cert.pki_policy
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiKv, uiRow from ui
+
+func cmdCertIp(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 1 { sub = args[0].toLower() }
+    if sub == "ls" || sub == "list" {
+        pol = certLoadPolicy()
+        rules = certIpLoadRules()
+        print(uiHeader("upped cert ip rules", "default=" + pol.get("ipDefaultPolicy").asStr() + ", " + str(len(rules)) + " rule(s)"))
+        if len(rules) == 0 {
+            print("  " + term.dim("no IP rules configured (add with: upped cert ip allow <cidr> or deny <cidr>)"))
+            return 0
+        }
+        for i in range(len(rules)) {
+            r = rules[i]
+            st = term.green(r.action)
+            if r.action == "deny" { st = term.red(r.action) }
+            desc = r.cidr + " (p=" + str(r.priority) + ")"
+            if r.note != "" { desc = desc + " — " + r.note }
+            print(uiRow(r.id, st, desc))
+        }
+        return 0
+    }
+    if sub == "allow" || sub == "deny" {
+        if len(args) < 2 { print(uiErr("usage: upped cert ip " + sub + " <cidr|ip> [--priority N] [--note T] [--ttl SEC]")); return 1 }
+        cidr = args[1]
+        prio = 100
+        note = ""
+        ttl = 0
+        i = 2
+        while i < len(args) {
+            if (args[i] == "--priority" || args[i] == "-p") && i + 1 < len(args) { i += 1; prio = args[i].toInt() }
+            else if args[i] == "--note" && i + 1 < len(args) { i += 1; note = args[i] }
+            else if args[i] == "--ttl" && i + 1 < len(args) { i += 1; ttl = args[i].toInt() }
+            i += 1
+        }
+        rid = certIpAddRule(sub, cidr, prio, note, ttl)
+        if rid == "" { print(uiErr("invalid IP or CIDR: " + cidr)); return 1 }
+        print(uiOk("added IP rule " + rid + ": " + sub + " " + cidr + " (priority " + str(prio) + ")"))
+        return 0
+    }
+    if sub == "rm" || sub == "remove" {
+        if len(args) < 2 { print(uiErr("usage: upped cert ip rm <ruleId|cidr>")); return 1 }
+        if !certIpRemoveRule(args[1]) { print(uiErr("IP rule not found: " + args[1])); return 1 }
+        print(uiOk("removed IP rule " + args[1]))
+        return 0
+    }
+    if sub == "policy" {
+        if len(args) < 2 { print(uiErr("usage: upped cert ip policy <allow|deny>")); return 1 }
+        if !certIpSetDefaultPolicy(args[1]) { print(uiErr("invalid IP default policy (expected allow or deny)")); return 1 }
+        print(uiOk("set default IP policy -> " + args[1].toLower()))
+        return 0
+    }
+    if sub == "check" {
+        if len(args) < 2 { print(uiErr("usage: upped cert ip check <ip>")); return 1 }
+        ev = certIpCheck(args[1])
+        if ev.allowed { print(uiOk("ALLOW " + args[1] + " — " + ev.reason)); return 0 }
+        print(uiErr("DENY " + args[1] + " — " + ev.reason))
+        return 1
+    }
+    print(uiErr("unknown ip subcommand: " + sub))
+    return 1
+}
+
+func cmdCertAccess(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 1 { sub = args[0].toLower() }
+    if sub == "ls" || sub == "list" {
+        pol = certLoadPolicy()
+        app = pol.get("approveList")
+        den = pol.get("denyList")
+        pen = pol.get("pendingList")
+        print(uiHeader("upped cert access", "mode=" + pol.get("accessMode").asStr() + ", approved=" + str(app.len()) + ", denied=" + str(den.len()) + ", pending=" + str(pen.len())))
+        print(uiSection("approve list (" + str(app.len()) + ")"))
+        if app.len() == 0 { print("  " + term.dim("empty")) }
+        for i in range(app.len()) { it = app.at(i); print(uiRow(it.get("target").asStr(), term.green(it.get("kind").asStr()), it.get("note").asStr())) }
+        print(uiSection("deny list (" + str(den.len()) + ")"))
+        if den.len() == 0 { print("  " + term.dim("empty")) }
+        for i in range(den.len()) { it = den.at(i); print(uiRow(it.get("target").asStr(), term.red(it.get("kind").asStr()), it.get("note").asStr())) }
+        if pen.len() > 0 {
+            print(uiSection("pending requests (" + str(pen.len()) + ")"))
+            for i in range(pen.len()) { it = pen.at(i); print(uiRow(it.get("id").asStr(), term.yellow("pending"), it.get("peer").asStr() + " @ " + it.get("ip").asStr())) }
+        }
+        return 0
+    }
+    if sub == "mode" {
+        if len(args) < 2 { print(uiErr("usage: upped cert access mode <strict|open>")); return 1 }
+        if !certAccessSetMode(args[1]) { print(uiErr("invalid access mode (expected strict or open)")); return 1 }
+        print(uiOk("set cert access mode -> " + args[1].toLower()))
+        return 0
+    }
+    if sub == "rm" || sub == "remove" {
+        if len(args) < 2 { print(uiErr("usage: upped cert access rm <target|reqId>")); return 1 }
+        if !certAccessRemove(args[1]) { print(uiErr("entry not found in approve/deny/pending lists: " + args[1])); return 1 }
+        print(uiOk("removed " + args[1] + " from access lists"))
+        return 0
+    }
+    print(uiErr("unknown access subcommand: " + sub))
+    return 1
+}
+
+func cmdCertApproveDeny(isApprove: bool, args: List<str>) -> int {
+    if len(args) < 1 {
+        lbl = "approve"
+        if !isApprove { lbl = "deny" }
+        print(uiErr("usage: upped cert " + lbl + " <peer|host|fingerprint|reqId> [--kind peer|host|fingerprint] [--note|--reason T] [--ttl SEC]"))
+        return 1
+    }
+    target = ""
+    kind = "peer"
+    note = ""
+    ttl = 0
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--kind" && i + 1 < len(args) { i += 1; kind = args[i] }
+        else if (a == "--note" || a == "--reason") && i + 1 < len(args) { i += 1; note = args[i] }
+        else if a == "--ttl" && i + 1 < len(args) { i += 1; ttl = args[i].toInt() }
+        else if !a.startsWith("-") && target == "" { target = a }
+        i += 1
+    }
+    if target == "" { print(uiErr("target is required")); return 1 }
+    if isApprove { certAccessApprove(target, kind, note, ttl); print(uiOk("approved " + target + " (" + kind + ")")) }
+    else { certAccessDeny(target, kind, note, ttl); print(uiWarn("denied " + target + " (" + kind + ")")) }
+    return 0
+}
+
+func cmdCertPending() -> int {
+    pol = certLoadPolicy()
+    pen = pol.get("pendingList")
+    print(uiHeader("upped cert pending", str(pen.len()) + " request(s)"))
+    if pen.len() == 0 { print("  " + term.dim("no pending approval requests")); return 0 }
+    for i in range(pen.len()) {
+        it = pen.at(i)
+        print(uiRow(it.get("id").asStr(), term.yellow(it.get("peer").asStr()), "ip=" + it.get("ip").asStr() + " cert=" + it.get("certId").asStr()))
+    }
+    return 0
+}
+
+func cmdCertCheck(args: List<str>) -> int {
+    if len(args) < 2 { print(uiErr("usage: upped cert check <peer> <ip> [certId]")); return 1 }
+    cid = ""
+    if len(args) >= 3 { cid = args[2] }
+    dec = certEvaluateAccess(args[0], args[1], cid, "", false, false)
+    if dec.allowed { print(uiOk("ALLOW (" + dec.code + "): " + dec.reason)); return 0 }
+    if dec.decision == "pending" { print(uiWarn("PENDING (" + dec.code + "): " + dec.reason)) }
+    else { print(uiErr("DENY (" + dec.code + "): " + dec.reason)) }
+    if dec.remediation != "" { print(uiKv("fix", term.cyan(dec.remediation))) }
+    return 1
+}
+
+func cmdCertAuditList(args: List<str>) -> int {
+    lim = 25
+    evF = ""
+    svF = ""
+    peF = ""
+    ipF = ""
+    ceF = ""
+    deF = ""
+    sinceMs = 0
+    i = 1
+    while i < len(args) {
+        a = args[i]
+        if (a == "--limit" || a == "-n") && i + 1 < len(args) { i += 1; lim = args[i].toInt() }
+        else if a == "--event" && i + 1 < len(args) { i += 1; evF = args[i] }
+        else if a == "--severity" && i + 1 < len(args) { i += 1; svF = args[i] }
+        else if a == "--peer" && i + 1 < len(args) { i += 1; peF = args[i] }
+        else if a == "--ip" && i + 1 < len(args) { i += 1; ipF = args[i] }
+        else if a == "--cert" && i + 1 < len(args) { i += 1; ceF = args[i] }
+        else if a == "--decision" && i + 1 < len(args) { i += 1; deF = args[i] }
+        else if a == "--since" && i + 1 < len(args) { i += 1; sinceMs = args[i].toInt() }
+        i += 1
+    }
+    items = certAuditQuery(lim, evF, svF, peF, ipF, ceF, deF, sinceMs)
+    print(uiHeader("upped cert audit", str(len(items)) + " event(s)"))
+    if len(items) == 0 { print("  " + term.dim("no matching audit entries")); return 0 }
+    for k in range(len(items)) {
+        e = items[k]
+        badge = term.green(e.decision)
+        if e.decision == "deny" || e.decision == "revoked" { badge = term.red(e.decision) }
+        else if e.decision == "pending" || e.severity == "warn" { badge = term.yellow(e.decision) }
+        ctx = e.event
+        if e.peer != "" { ctx = ctx + " peer=" + e.peer }
+        if e.ip != "" { ctx = ctx + " ip=" + e.ip }
+        if e.certId != "" { ctx = ctx + " cert=" + e.certId }
+        if e.reason != "" { ctx = ctx + " (" + e.reason + ")" }
+        print(uiRow("#" + str(e.seq), badge, ctx))
+    }
+    return 0
+}
+
+func cmdCertAudit(args: List<str>) -> int {
+    sub = "ls"
+    if len(args) >= 1 { sub = args[0].toLower() }
+    if sub == "ls" || sub == "list" { return cmdCertAuditList(args) }
+    if sub == "verify" {
+        vr = certAuditVerify()
+        if vr.ok { print(uiOk(vr.message)); return 0 }
+        print(uiErr("TAMPERING DETECTED: " + vr.message))
+        return 1
+    }
+    if sub == "stats" {
+        st = certAuditStats()
+        chainTxt = term.green("valid")
+        if !st.chainValid { chainTxt = term.red("BROKEN") }
+        print(uiHeader("upped cert audit stats", str(st.total) + " entry(s)"))
+        print(uiKv("integrity", chainTxt))
+        print(uiKv("unique peers", str(st.uniquePeers)))
+        print(uiKv("unique IPs", str(st.uniqueIps)))
+        dks = st.byDecision.keys()
+        dks.sort()
+        for i in range(len(dks)) { print(uiKv("decision:" + dks[i], str(st.byDecision[dks[i]]))) }
+        sks = st.bySeverity.keys()
+        sks.sort()
+        for i in range(len(sks)) { print(uiKv("severity:" + sks[i], str(st.bySeverity[sks[i]]))) }
+        return 0
+    }
+    if sub == "export" {
+        if len(args) < 2 { print(uiErr("usage: upped cert audit export <file> [--format jsonl|json|csv] [--limit N]")); return 1 }
+        fmt = "jsonl"
+        lim = 0
+        i = 2
+        while i < len(args) {
+            if (args[i] == "--format" || args[i] == "-f") && i + 1 < len(args) { i += 1; fmt = args[i] }
+            else if args[i] == "--limit" && i + 1 < len(args) { i += 1; lim = args[i].toInt() }
+            i += 1
+        }
+        entries = certAuditQuery(lim, "", "", "", "", "", "", 0)
+        if !certAuditExport(args[1], fmt, entries) { print(uiErr("failed to export audit log to " + args[1])); return 1 }
+        print(uiOk("exported " + str(len(entries)) + " audit entry(s) (" + fmt + ") -> " + args[1]))
+        return 0
+    }
+    if sub == "rotate" {
+        keep = 10
+        i = 1
+        while i < len(args) {
+            if args[i] == "--keep" && i + 1 < len(args) { i += 1; keep = args[i].toInt() }
+            i += 1
+        }
+        rr = certAuditRotate(keep, certActor())
+        if !rr.ok { print(uiErr(rr.message)); return 1 }
+        print(uiOk(rr.message))
+        return 0
+    }
+    if sub == "prune" {
+        maxEnt = 0
+        keepArch = 5
+        i = 1
+        while i < len(args) {
+            if args[i] == "--max-entries" && i + 1 < len(args) { i += 1; maxEnt = args[i].toInt() }
+            else if args[i] == "--keep-archives" && i + 1 < len(args) { i += 1; keepArch = args[i].toInt() }
+            i += 1
+        }
+        print(uiOk("pruned " + str(certAuditPrune(maxEnt, keepArch, certActor())) + " item(s)"))
+        return 0
+    }
+    print(uiErr("unknown audit subcommand: " + sub))
+    return 1
+}
+
+func cmdCertVerifyX509(args: List<str>) -> int {
+    leafPath = ""
+    caPath = ""
+    intPaths = List<str>()
+    crlPaths = List<str>()
+    opts = X509VerifyOptions()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--ca" && i + 1 < len(args) { i += 1; caPath = args[i] }
+        else if a == "--intermediate" && i + 1 < len(args) { i += 1; intPaths.push(args[i]) }
+        else if a == "--crl" && i + 1 < len(args) { i += 1; crlPaths.push(args[i]) }
+        else if a == "--host" && i + 1 < len(args) { i += 1; opts.expectedHost = args[i] }
+        else if a == "--eku" && i + 1 < len(args) { i += 1; opts.requiredEku = args[i] }
+        else if a == "--policy" { opts.enforcePolicy = true; opts.policy = pkiLoadPolicy() }
+        else if !a.startsWith("-") && leafPath == "" { leafPath = a }
+        i += 1
+    }
+    if leafPath == "" || !file.exists(leafPath) {
+        print(uiErr("usage: upped cert verify-x509 <leaf.pem> --ca <root.pem> [--intermediate <int.pem>] [--host H] [--eku serverAuth|clientAuth] [--crl <crl.pem>] [--policy]"))
+        return 1
+    }
+    roots = List<str>()
+    if caPath != "" && file.exists(caPath) { roots.push(file.readAll(caPath)) }
+    ints = List<str>()
+    for k in range(len(intPaths)) { if file.exists(intPaths[k]) { ints.push(file.readAll(intPaths[k])) } }
+    for k in range(len(crlPaths)) { if file.exists(crlPaths[k]) { opts.crlPems.push(file.readAll(crlPaths[k])) } }
+    vr = x509VerifyChain(file.readAll(leafPath), ints, roots, opts)
+    if vr.ok { print(uiOk(vr.message)); return 0 }
+    print(uiErr("[" + vr.code + "] " + vr.message))
+    if vr.remediation != "" { print(uiKv("fix", term.cyan(vr.remediation))) }
+    return 1
+}
+
+func cmdCertCsr(args: List<str>) -> int {
+    if len(args) < 1 { print(uiErr("usage: upped cert csr <create|inspect> ...")); return 1 }
+    sub = args[0].toLower()
+    if sub == "inspect" {
+        if len(args) < 2 || !file.exists(args[1]) { print(uiErr("usage: upped cert csr inspect <file.csr.pem>")); return 1 }
+        c = x509InspectCsr(file.readAll(args[1]))
+        if !c.valid { print(uiErr("invalid CSR: " + c.parseErr)); return 1 }
+        print(uiHeader("upped cert csr", c.subjectCn))
+        print(uiKv("subject", c.subjectDn))
+        print(uiKv("key", c.keyAlg + " " + str(c.keyBits) + " bits"))
+        print(uiKv("sigAlg", c.sigAlgName))
+        if len(c.dnsSans) > 0 { print(uiKv("dnsSans", c.dnsSans.join(", "))) }
+        if len(c.ipSans) > 0 { print(uiKv("ipSans", c.ipSans.join(", "))) }
+        return 0
+    }
+    if sub == "create" {
+        nm = ""
+        cn = ""
+        outDir = "."
+        keyType = "ecdsa"
+        bits = 2048
+        sans = List<str>()
+        i = 1
+        while i < len(args) {
+            a = args[i]
+            if a == "--cn" && i + 1 < len(args) { i += 1; cn = args[i] }
+            else if (a == "--san" || a == "--sans") && i + 1 < len(args) { i += 1; sans = hostParseList(args[i]) }
+            else if a == "--key" && i + 1 < len(args) { i += 1; keyType = args[i] }
+            else if a == "--bits" && i + 1 < len(args) { i += 1; bits = args[i].toInt() }
+            else if a == "--out" && i + 1 < len(args) { i += 1; outDir = args[i] }
+            else if !a.startsWith("-") && nm == "" { nm = a }
+            i += 1
+        }
+        if nm == "" { print(uiErr("usage: upped cert csr create <name> --cn <cn> [--san s1,s2] [--key ecdsa|rsa|ed25519] [--out dir]")); return 1 }
+        if cn == "" { cn = nm }
+        res = x509GenerateCsr(outDir, nm, cn, sans, keyType, bits)
+        if !res.ok { print(uiErr(res.err)); return 1 }
+        print(uiOk("created CSR -> " + res.csrPath + " (key 0600 -> " + res.keyPath + ")"))
+        return 0
+    }
+    print(uiErr("unknown csr subcommand: " + sub))
+    return 1
+}
+
+func cmdCertMtls(args: List<str>) -> int {
+    if len(args) < 1 { print(uiErr("usage: upped cert mtls <issue|verify> ...")); return 1 }
+    sub = args[0].toLower()
+    if sub == "issue" {
+        nm = ""
+        outDir = "."
+        clientCn = ""
+        sans = List<str>()
+        days = 30
+        keyType = "ecdsa"
+        i = 1
+        while i < len(args) {
+            a = args[i]
+            if (a == "--san" || a == "--sans") && i + 1 < len(args) { i += 1; sans = hostParseList(args[i]) }
+            else if a == "--client" && i + 1 < len(args) { i += 1; clientCn = args[i] }
+            else if a == "--out" && i + 1 < len(args) { i += 1; outDir = args[i] }
+            else if a == "--days" && i + 1 < len(args) { i += 1; days = args[i].toInt() }
+            else if a == "--key" && i + 1 < len(args) { i += 1; keyType = args[i] }
+            else if !a.startsWith("-") && nm == "" { nm = a }
+            i += 1
+        }
+        if nm == "" { print(uiErr("usage: upped cert mtls issue <name> --san <host> [--client <cn>] [--out dir]")); return 1 }
+        b = x509IssueMtlsBundle(outDir, nm, sans, clientCn, days, keyType)
+        if !b.ok { print(uiErr(b.err)); return 1 }
+        print(uiOk("issued mTLS bundle in " + outDir + " (CA + server + client, 0600 keys)"))
+        return 0
+    }
+    if sub == "verify" {
+        caP = ""
+        srvP = ""
+        cliP = ""
+        host = ""
+        cid = ""
+        i = 1
+        while i < len(args) {
+            if args[i] == "--ca" && i + 1 < len(args) { i += 1; caP = args[i] }
+            else if args[i] == "--server" && i + 1 < len(args) { i += 1; srvP = args[i] }
+            else if args[i] == "--client" && i + 1 < len(args) { i += 1; cliP = args[i] }
+            else if args[i] == "--host" && i + 1 < len(args) { i += 1; host = args[i] }
+            else if args[i] == "--client-id" && i + 1 < len(args) { i += 1; cid = args[i] }
+            i += 1
+        }
+        if !file.exists(caP) || !file.exists(srvP) || !file.exists(cliP) {
+            print(uiErr("usage: upped cert mtls verify --ca <ca.pem> --server <srv.pem> --client <cli.pem> [--host H]"))
+            return 1
+        }
+        vr = x509VerifyMtls(file.readAll(caP), file.readAll(srvP), file.readAll(cliP), host, cid, List<str>())
+        if vr.ok { print(uiOk(vr.message)); return 0 }
+        print(uiErr("[" + vr.code + "] " + vr.message))
+        return 1
+    }
+    print(uiErr("unknown mtls subcommand: " + sub))
+    return 1
+}
+
+func cmdCertPkiPolicy(args: List<str>) -> int {
+    sub = "show"
+    if len(args) >= 1 { sub = args[0].toLower() }
+    pol = pkiLoadPolicy()
+    if sub == "show" || sub == "ls" {
+        print(uiHeader("upped cert policy", "declarative PKI policy"))
+        print(uiKv("minRsaBits", str(pol.minRsaBits)))
+        print(uiKv("minEcdsaBits", str(pol.minEcdsaBits)))
+        print(uiKv("maxTtlSec", str(pol.maxTtlSec)))
+        print(uiKv("forbiddenSig", pol.forbiddenSigAlgs.join(", ")))
+        if len(pol.allowedDomains) > 0 { print(uiKv("domains", pol.allowedDomains.join(", "))) }
+        if len(pol.allowedCidrs) > 0 { print(uiKv("cidrs", pol.allowedCidrs.join(", "))) }
+        return 0
+    }
+    if sub == "set" {
+        i = 1
+        while i < len(args) {
+            if args[i] == "--domains" && i + 1 < len(args) { i += 1; pol.allowedDomains = hostParseList(args[i]) }
+            else if args[i] == "--cidrs" && i + 1 < len(args) { i += 1; pol.allowedCidrs = hostParseList(args[i]) }
+            else if args[i] == "--min-rsa" && i + 1 < len(args) { i += 1; pol.minRsaBits = args[i].toInt() }
+            else if args[i] == "--max-ttl" && i + 1 < len(args) { i += 1; pol.maxTtlSec = args[i].toInt() }
+            i += 1
+        }
+        pkiSavePolicy(pol)
+        print(uiOk("updated PKI policy"))
+        return 0
+    }
+    if sub == "check" {
+        if len(args) < 2 || !file.exists(args[1]) { print(uiErr("usage: upped cert policy check <cert.pem>")); return 1 }
+        ev = pkiEvaluateCert(x509ParseCertPem(file.readAll(args[1])), pol)
+        if ev.allowed { print(uiOk("certificate conforms to PKI policy")); return 0 }
+        for vi in range(len(ev.violations)) {
+            v = ev.violations[vi]
+            print(uiErr("[" + v.code + "] " + v.message))
+            print(uiKv("fix", term.cyan(v.fixCmd)))
+        }
+        return 1
+    }
+    print(uiErr("unknown policy subcommand: " + sub))
+    return 1
+}

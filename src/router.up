@@ -1,17 +1,15 @@
-# Priority and token-budget model routing with per-agent auto/sandbox flag translation
+# Priority, tag, token-budget, and circuit-breaker aware multi-agent routing
 
 import os
 import file
 import path
 import json
+import time
 import process
-import term
 import uppedRouterFile, uppedEnsureDirs, shellQuote, isWindows, hasCommand from paths
 import estimateTokens from memory
-import usageSummarize, usageRecord, formatTokensShort from usage
-import storeLoadManifest from store
-import hostEntryHosts, hostFindConflicts from host
-import uiHeader, uiSection, uiKv, uiRow, uiMeter, uiOk, uiWarn, uiErr, uiInfo from ui
+import usageSummarize, usageRecord from usage
+import ROUTE_CB_DEFAULT_THRESHOLD, ROUTE_CB_DEFAULT_COOLDOWN_SEC, routeCbIsOpen, routeCbRecordFailure, routeCbRecordSuccess, routeCbReset from router_cb
 
 class RouteRule {
     agent: str
@@ -37,70 +35,18 @@ class RouteRule {
     }
 }
 
-class RouteExplainRow {
-    agent: str
-    model: str
-    mode: str
-    priority: int
-    eligible: bool
-    selected: bool
-    usedTokens: int
-    budgetTokens: int
-    remainingTokens: int
-    status: str
-    reason: str
-    commandLine: str
-
-    func init(agent: str, model: str, mode: str, priority: int) {
-        this.agent = agent
-        this.model = model
-        this.mode = mode
-        this.priority = priority
-        this.eligible = false
-        this.selected = false
-        this.usedTokens = 0
-        this.budgetTokens = 0
-        this.remainingTokens = -1
-        this.status = "skipped"
-        this.reason = ""
-        this.commandLine = ""
-    }
-}
-
-class RouteExplainReport {
-    ok: bool
-    tag: str
-    windowDays: int
-    fallbackOnError: bool
-    selectedAgent: str
-    selectedModel: str
-    selectedMode: str
-    commandLine: str
-    summary: str
-    rows: List<RouteExplainRow>
-
-    func init(tag: str, windowDays: int, fallbackOnError: bool) {
-        this.ok = false
-        this.tag = tag
-        this.windowDays = windowDays
-        this.fallbackOnError = fallbackOnError
-        this.selectedAgent = ""
-        this.selectedModel = ""
-        this.selectedMode = "safe"
-        this.commandLine = ""
-        this.summary = ""
-        this.rows = List<RouteExplainRow>()
-    }
-}
-
 class RouteConfig {
     windowDays: int
     fallbackOnError: bool
+    cbThreshold: int
+    cbCooldownSec: int
     rules: List<RouteRule>
 
     func init(windowDays: int, fallbackOnError: bool, rules: List<RouteRule>) {
         this.windowDays = windowDays
         this.fallbackOnError = fallbackOnError
+        this.cbThreshold = ROUTE_CB_DEFAULT_THRESHOLD
+        this.cbCooldownSec = ROUTE_CB_DEFAULT_COOLDOWN_SEC
         this.rules = rules
     }
 }
@@ -159,20 +105,6 @@ class RunResult {
     }
 }
 
-class RouteDiag {
-    level: str
-    code: str
-    message: str
-    fixCmd: str
-
-    func init(level: str, code: str, message: str, fixCmd: str) {
-        this.level = level
-        this.code = code
-        this.message = message
-        this.fixCmd = fixCmd
-    }
-}
-
 func routeDefaultConfig() -> RouteConfig {
     rules = List<RouteRule>()
     rules.push(RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "safe", List<str>(), ""))
@@ -183,6 +115,34 @@ func routeDefaultConfig() -> RouteConfig {
     return RouteConfig(1, true, rules)
 }
 
+func routeNormalizeTags(rawTags: List<str>) -> List<str> {
+    out = List<str>()
+    for i in range(len(rawTags)) {
+        parts = rawTags[i].replace(",", " ").split(" ")
+        for j in range(len(parts)) {
+            t = parts[j].trim().toLower()
+            if t.startsWith("#") { t = t.readN(1, len(t) - 1).toStr().trim() }
+            if t == "" { continue }
+            seen = false
+            for k in range(len(out)) {
+                if out[k] == t { seen = true }
+            }
+            if !seen { out.push(t) }
+        }
+    }
+    return out
+}
+
+func routeRuleHasTag(rule: RouteRule, tag: str) -> bool {
+    q = tag.trim().toLower()
+    if q.startsWith("#") { q = q.readN(1, len(q) - 1).toStr().trim() }
+    if q == "" { return true }
+    for i in range(len(rule.tags)) {
+        if rule.tags[i] == q { return true }
+    }
+    return false
+}
+
 func routeLoadConfig() -> RouteConfig {
     rp = uppedRouterFile()
     if !file.exists(rp) { return routeDefaultConfig() }
@@ -191,9 +151,7 @@ func routeLoadConfig() -> RouteConfig {
         return routeDefaultConfig()
     }
     wd = 1
-    if doc.has("windowDays") && doc.get("windowDays").asInt() >= 0 {
-        wd = doc.get("windowDays").asInt()
-    }
+    if doc.has("windowDays") && doc.get("windowDays").asInt() >= 0 { wd = doc.get("windowDays").asInt() }
     fb = true
     if doc.has("fallbackOnError") { fb = doc.get("fallbackOnError").asBool() }
 
@@ -213,9 +171,7 @@ func routeLoadConfig() -> RouteConfig {
             en = true
             if it.has("enabled") { en = it.get("enabled").asBool() }
             dm = "safe"
-            if it.has("defaultMode") && it.get("defaultMode").asStr() != "" {
-                dm = it.get("defaultMode").asStr().toLower().trim()
-            }
+            if it.has("defaultMode") && it.get("defaultMode").asStr() != "" { dm = it.get("defaultMode").asStr().toLower().trim() }
             ex = List<str>()
             if it.has("extraArgs") && it.get("extraArgs").kind() == "array" {
                 ea = it.get("extraArgs")
@@ -237,7 +193,10 @@ func routeLoadConfig() -> RouteConfig {
         }
     }
     if len(rules) == 0 { return routeDefaultConfig() }
-    return RouteConfig(wd, fb, rules)
+    cfg = RouteConfig(wd, fb, rules)
+    if doc.has("cbThreshold") && doc.get("cbThreshold").asInt() > 0 { cfg.cbThreshold = doc.get("cbThreshold").asInt() }
+    if doc.has("cbCooldownSec") && doc.get("cbCooldownSec").asInt() > 0 { cfg.cbCooldownSec = doc.get("cbCooldownSec").asInt() }
+    return cfg
 }
 
 func routeSaveConfig(cfg: RouteConfig) -> bool {
@@ -246,6 +205,8 @@ func routeSaveConfig(cfg: RouteConfig) -> bool {
     doc.setStr("schema", "upped-router/v1")
     doc.setInt("windowDays", cfg.windowDays)
     doc.setBool("fallbackOnError", cfg.fallbackOnError)
+    doc.setInt("cbThreshold", cfg.cbThreshold)
+    doc.setInt("cbCooldownSec", cfg.cbCooldownSec)
     arr = json.array()
     for i in range(len(cfg.rules)) {
         r = cfg.rules[i]
@@ -331,55 +292,25 @@ func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, 
     ag = rule.agent.toLower().trim()
     mdl = rule.model
     if modelOv.trim() != "" { mdl = modelOv.trim() }
-    md = rule.defaultMode
+    md = routeNormalizeMode(rule.defaultMode)
     if modeOv.trim() != "" { md = routeNormalizeMode(modeOv) }
-    else { md = routeNormalizeMode(md) }
 
     parts = List<str>()
     parts.push(shellQuote(bin))
+    if ag == "codex" { parts.push("exec") }
+    else if ag == "opencode" { parts.push("run") }
 
-    # Agent-specific immediate non-interactive invoke prefix
-    if ag == "codex" {
-        parts.push("exec")
-    } else if ag == "opencode" {
-        parts.push("run")
-    }
-
-    # Model flag
     if mdl != "" && mdl != "default" {
-        if ag == "claude" || ag == "copilot" {
-            parts.push("--model")
-            parts.push(shellQuote(mdl))
-        } else {
-            parts.push("-m")
-            parts.push(shellQuote(mdl))
-        }
+        if ag == "claude" || ag == "copilot" { parts.push("--model"); parts.push(shellQuote(mdl)) }
+        else { parts.push("-m"); parts.push(shellQuote(mdl)) }
     }
-
-    # Translated unified auto / seatbelt / sandbox mode flags
     mArgs = routeModeArgs(ag, md)
-    for i in range(len(mArgs)) {
-        parts.push(shellQuote(mArgs[i]))
-    }
+    for i in range(len(mArgs)) { parts.push(shellQuote(mArgs[i])) }
+    for i in range(len(rule.extraArgs)) { parts.push(shellQuote(rule.extraArgs[i])) }
+    for i in range(len(passthroughArgs)) { parts.push(shellQuote(passthroughArgs[i])) }
 
-    # Persistent per-agent extra args from router.json
-    for i in range(len(rule.extraArgs)) {
-        parts.push(shellQuote(rule.extraArgs[i]))
-    }
-
-    # Ad-hoc passthrough args supplied after `--`
-    for i in range(len(passthroughArgs)) {
-        parts.push(shellQuote(passthroughArgs[i]))
-    }
-
-    # Prompt delivery per agent invoke convention
-    if ag == "claude" || ag == "gemini" || ag == "copilot" {
-        parts.push("-p")
-        parts.push(shellQuote(prompt))
-    } else {
-        parts.push(shellQuote(prompt))
-    }
-
+    if ag == "claude" || ag == "gemini" || ag == "copilot" { parts.push("-p"); parts.push(shellQuote(prompt)) }
+    else { parts.push(shellQuote(prompt)) }
     return parts.join(" ")
 }
 
@@ -387,7 +318,6 @@ func routeSortedIndices(rules: List<RouteRule>) -> List<int> {
     n = len(rules)
     idx = List<int>()
     for i in range(n) { idx.push(i) }
-    # Simple stable insertion sort by priority ascending
     for i in range(1, n) {
         key = idx[i]
         keyP = rules[key].priority
@@ -401,34 +331,6 @@ func routeSortedIndices(rules: List<RouteRule>) -> List<int> {
     return idx
 }
 
-func routeNormalizeTags(rawTags: List<str>) -> List<str> {
-    out = List<str>()
-    for i in range(len(rawTags)) {
-        parts = rawTags[i].replace(",", " ").split(" ")
-        for j in range(len(parts)) {
-            t = parts[j].trim().toLower()
-            if t.startsWith("#") { t = t.readN(1, len(t) - 1).toStr().trim() }
-            if t == "" { continue }
-            seen = false
-            for k in range(len(out)) {
-                if out[k] == t { seen = true }
-            }
-            if !seen { out.push(t) }
-        }
-    }
-    return out
-}
-
-func routeRuleHasTag(rule: RouteRule, tag: str) -> bool {
-    q = tag.trim().toLower()
-    if q.startsWith("#") { q = q.readN(1, len(q) - 1).toStr().trim() }
-    if q == "" { return true }
-    for i in range(len(rule.tags)) {
-        if rule.tags[i] == q { return true }
-    }
-    return false
-}
-
 func routeSelectCandidatesTagged(cfg: RouteConfig, prompt: str, forceAgent: str, modelOv: str, modeOv: str, tagFilter: str, passthroughArgs: List<str>, requireBinary: bool) -> List<RouteDecision> {
     out = List<RouteDecision>()
     us = usageSummarize(cfg.windowDays)
@@ -436,6 +338,7 @@ func routeSelectCandidatesTagged(cfg: RouteConfig, prompt: str, forceAgent: str,
     forced = forceAgent.toLower().trim()
     cleanTag = tagFilter.toLower().trim()
     if cleanTag.startsWith("#") { cleanTag = cleanTag.readN(1, len(cleanTag) - 1).toStr().trim() }
+    now = time.nowSec()
 
     for oi in range(len(order)) {
         r = cfg.rules[order[oi]]
@@ -444,6 +347,7 @@ func routeSelectCandidatesTagged(cfg: RouteConfig, prompt: str, forceAgent: str,
         } else {
             if !r.enabled { continue }
             if cleanTag != "" && !routeRuleHasTag(r, cleanTag) { continue }
+            if routeCbIsOpen(r.agent, now) { continue }
         }
 
         used = 0
@@ -459,9 +363,7 @@ func routeSelectCandidatesTagged(cfg: RouteConfig, prompt: str, forceAgent: str,
         if requireBinary && !routeBinaryAvailable(bin) { continue }
 
         why = "selected by priority " + str(r.priority)
-        if cleanTag != "" && forced == "" {
-            why = "selected by tag '" + cleanTag + "' (priority " + str(r.priority) + ")"
-        }
+        if cleanTag != "" && forced == "" { why = "selected by tag '" + cleanTag + "' (priority " + str(r.priority) + ")" }
         d = RouteDecision(true, why)
         d.agent = r.agent
         d.model = r.model
@@ -483,24 +385,19 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
 }
 
 func routeRunShellCapture(cmdLine: str) -> List<str> {
-    # Returns [exitCodeStr, stdoutStderr]
     marker = "__UPPED_ROUTE_RC__="
     raw = ""
     if isWindows() {
         bat = path.join(file.tempDir(), "upped_route_" + str(os.pid()) + ".cmd")
-        batBody = "@echo off\r\ncall " + cmdLine + " 2>&1\r\necho.\r\necho " + marker + "%ERRORLEVEL%\r\n"
-        file.writeAll(bat, batBody)
+        file.writeAll(bat, "@echo off\r\ncall " + cmdLine + " 2>&1\r\necho.\r\necho " + marker + "%ERRORLEVEL%\r\n")
         raw = process.capture("call " + shellQuote(bat))
         file.remove(bat)
     } else {
-        wrapped = "(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?"
-        raw = process.capture(wrapped)
+        raw = process.capture("(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?")
     }
     idx = raw.lastIndexOf(marker)
     if idx < 0 { return ["1", raw] }
-    outPart = raw.readN(0, idx).toStr().trimEnd()
-    rcPart = raw.readN(idx + len(marker), len(raw) - idx - len(marker)).toStr().trim()
-    return [rcPart, outPart]
+    return [raw.readN(idx + len(marker), len(raw) - idx - len(marker)).toStr().trim(), raw.readN(0, idx).toStr().trimEnd()]
 }
 
 func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str, tagFilter: str, passthroughArgs: List<str>, dryRun: bool) -> RunResult {
@@ -511,15 +408,10 @@ func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str,
     cfg = routeLoadConfig()
     cands = routeSelectCandidatesTagged(cfg, cleanPrompt, forceAgent, modelOv, modeOv, tagFilter, passthroughArgs, !dryRun)
     if len(cands) == 0 {
-        if forceAgent != "" {
-            return RunResult(false, "agent '" + forceAgent + "' not found or binary unavailable")
-        }
-        if tagFilter.trim() != "" {
-            return RunResult(false, "no eligible agent route for tag '" + tagFilter.trim() + "' (check `upped route explain --tag " + tagFilter.trim() + "`)")
-        }
-        return RunResult(false, "no eligible agent route (all budgets exhausted, disabled, or binaries missing)")
+        if forceAgent != "" { return RunResult(false, "agent '" + forceAgent + "' not found or binary unavailable") }
+        if tagFilter.trim() != "" { return RunResult(false, "no eligible agent route for tag '" + tagFilter.trim() + "' (check `upped route explain --tag " + tagFilter.trim() + "`)") }
+        return RunResult(false, "no eligible agent route (all budgets exhausted, circuit open, disabled, or binaries missing)")
     }
-
     if dryRun {
         first = cands[0]
         res = RunResult(true, "dry-run route: " + first.agent + " (" + first.model + ", mode=" + first.mode + ")")
@@ -538,6 +430,7 @@ func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str,
         rc = resPair[0].toInt()
         outText = resPair[1]
         if rc == 0 {
+            routeCbRecordSuccess(c.agent)
             inTok = estimateTokens(cleanPrompt) + 120
             outTok = estimateTokens(outText) + 40
             usageRecord(c.agent, c.model, inTok, outTok)
@@ -553,6 +446,7 @@ func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str,
             rr.recordedTokens = inTok + outTok
             return rr
         }
+        _ = routeCbRecordFailure(c.agent, outText, cfg.cbThreshold, cfg.cbCooldownSec, time.nowSec())
         lastRc = rc
         lastErrOut = outText
         if !cfg.fallbackOnError || forceAgent != "" {
@@ -567,7 +461,6 @@ func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str,
             return fail
         }
     }
-
     failAll = RunResult(false, "all " + str(len(cands)) + " eligible agent route(s) failed (last exit " + str(lastRc) + ")")
     failAll.exitCode = lastRc
     failAll.output = lastErrOut
@@ -650,296 +543,10 @@ func routeSetTags(agentId: str, tags: List<str>) -> bool {
     return false
 }
 
-func routeExplain(cfg: RouteConfig, prompt: str, forceAgent: str, modelOv: str, modeOv: str, tagFilter: str, requireBinary: bool) -> RouteExplainReport {
-    cleanTag = tagFilter.toLower().trim()
-    if cleanTag.startsWith("#") { cleanTag = cleanTag.readN(1, len(cleanTag) - 1).toStr().trim() }
-    cleanPrompt = prompt.trim()
-    if cleanPrompt == "" { cleanPrompt = "<prompt>" }
-    forced = forceAgent.toLower().trim()
-    us = usageSummarize(cfg.windowDays)
-    order = routeSortedIndices(cfg.rules)
-    rep = RouteExplainReport(cleanTag, cfg.windowDays, cfg.fallbackOnError)
-    eligibleCount = 0
-
-    for oi in range(len(order)) {
-        r = cfg.rules[order[oi]]
-        mdl = r.model
-        if modelOv.trim() != "" { mdl = modelOv.trim() }
-        md = routeNormalizeMode(r.defaultMode)
-        if modeOv.trim() != "" { md = routeNormalizeMode(modeOv) }
-        row = RouteExplainRow(r.agent, mdl, md, r.priority)
-        used = 0
-        if us.byAgent.has(r.agent) { used = us.byAgent[r.agent] }
-        row.usedTokens = used
-        row.budgetTokens = r.budgetTokens
-        if r.budgetTokens > 0 {
-            rem = r.budgetTokens - used
-            if rem < 0 { rem = 0 }
-            row.remainingTokens = rem
-        }
-
-        if forced != "" && r.agent != forced {
-            row.status = "skipped"
-            row.reason = "not forced agent (" + forced + ")"
-            rep.rows.push(row)
-            continue
-        }
-        if forced == "" && !r.enabled {
-            row.status = "disabled"
-            row.reason = "route disabled"
-            rep.rows.push(row)
-            continue
-        }
-        if forced == "" && cleanTag != "" && !routeRuleHasTag(r, cleanTag) {
-            row.status = "tag-mismatch"
-            row.reason = "missing tag '" + cleanTag + "'"
-            rep.rows.push(row)
-            continue
-        }
-        if forced == "" && r.budgetTokens > 0 && row.remainingTokens == 0 {
-            row.status = "exhausted"
-            row.reason = "budget exhausted (" + formatTokensShort(used) + "/" + formatTokensShort(r.budgetTokens) + ")"
-            rep.rows.push(row)
-            continue
-        }
-        bin = routeResolveBinary(r)
-        if requireBinary && !routeBinaryAvailable(bin) {
-            row.status = "no-bin"
-            row.reason = "binary '" + bin + "' not found on PATH"
-            rep.rows.push(row)
-            continue
-        }
-
-        row.eligible = true
-        row.commandLine = routeBuildCommand(r, cleanPrompt, modelOv, modeOv, List<str>())
-        eligibleCount += 1
-        if eligibleCount == 1 {
-            row.selected = true
-            row.status = "selected"
-            row.reason = "primary eligible route"
-            rep.ok = true
-            rep.selectedAgent = row.agent
-            rep.selectedModel = row.model
-            rep.selectedMode = row.mode
-            rep.commandLine = row.commandLine
-        } else {
-            row.status = "fallback-#" + str(eligibleCount)
-            row.reason = "spillover/error fallback"
-        }
-        rep.rows.push(row)
-    }
-
-    if rep.ok {
-        rep.summary = "selected " + rep.selectedAgent + " (" + rep.selectedModel + ", mode=" + rep.selectedMode + ") with " + str(eligibleCount - 1) + " fallback(s)"
-    } else {
-        rep.summary = "no eligible route (" + str(len(rep.rows)) + " rule(s) inspected)"
-    }
-    return rep
-}
-
-func routeFormatExplain(rep: RouteExplainReport) -> str {
-    sb = StrBuf()
-    sub = "all rules"
-    if rep.tag != "" { sub = "tag #" + rep.tag }
-    sb.append(uiHeader("upped route explain", sub) + "\n")
-    sb.append(uiKv("verdict", rep.summary) + "\n")
-    if rep.ok {
-        sb.append(uiKv("command", term.cyan(rep.commandLine)) + "\n")
-    }
-    fbStr = "off"
-    if rep.fallbackOnError { fbStr = "on" }
-    sb.append(uiKv("fallback", fbStr) + "\n")
-    sb.append(uiSection("evaluation order") + "\n")
-    for i in range(len(rep.rows)) {
-        row = rep.rows[i]
-        st = term.dim(row.status)
-        if row.selected { st = term.bold(term.green(row.status)) }
-        else if row.eligible { st = term.cyan(row.status) }
-        else if row.status == "exhausted" { st = term.red(row.status) }
-        else if row.status == "no-bin" { st = term.yellow(row.status) }
-        sb.append(uiRow("#" + str(row.priority) + " " + row.agent, st, row.model + " [" + row.mode + "] — " + row.reason) + "\n")
-    }
-    return sb.str()
-}
-
-func routeFormatExplainJson(rep: RouteExplainReport) -> str {
-    doc = json.object()
-    doc.setBool("ok", rep.ok)
-    doc.setStr("tag", rep.tag)
-    doc.setInt("windowDays", rep.windowDays)
-    doc.setBool("fallbackOnError", rep.fallbackOnError)
-    doc.setStr("selectedAgent", rep.selectedAgent)
-    doc.setStr("selectedModel", rep.selectedModel)
-    doc.setStr("selectedMode", rep.selectedMode)
-    doc.setStr("commandLine", rep.commandLine)
-    doc.setStr("summary", rep.summary)
-    arr = json.array()
-    for i in range(len(rep.rows)) {
-        r = rep.rows[i]
-        o = json.object()
-        o.setStr("agent", r.agent)
-        o.setStr("model", r.model)
-        o.setStr("mode", r.mode)
-        o.setInt("priority", r.priority)
-        o.setBool("eligible", r.eligible)
-        o.setBool("selected", r.selected)
-        o.setInt("usedTokens", r.usedTokens)
-        o.setInt("budgetTokens", r.budgetTokens)
-        o.setInt("remainingTokens", r.remainingTokens)
-        o.setStr("status", r.status)
-        o.setStr("reason", r.reason)
-        if r.commandLine != "" { o.setStr("commandLine", r.commandLine) }
-        arr.push(o)
-    }
-    doc.set("rows", arr)
-    return doc.stringify()
-}
-
-func routeFormatJson(cfg: RouteConfig) -> str {
-    us = usageSummarize(cfg.windowDays)
-    order = routeSortedIndices(cfg.rules)
-    doc = json.object()
-    doc.setInt("windowDays", cfg.windowDays)
-    doc.setBool("fallbackOnError", cfg.fallbackOnError)
-    arr = json.array()
-    for oi in range(len(order)) {
-        r = cfg.rules[order[oi]]
-        used = 0
-        if us.byAgent.has(r.agent) { used = us.byAgent[r.agent] }
-        avail = routeBinaryAvailable(routeResolveBinary(r))
-        o = json.object()
-        o.setStr("agent", r.agent)
-        o.setStr("model", r.model)
-        o.setInt("priority", r.priority)
-        o.setInt("budgetTokens", r.budgetTokens)
-        o.setInt("usedTokens", used)
-        o.setBool("enabled", r.enabled)
-        o.setBool("binaryAvailable", avail)
-        o.setStr("defaultMode", r.defaultMode)
-        ta = json.array()
-        for k in range(len(r.tags)) { ta.pushStr(r.tags[k]) }
-        o.set("tags", ta)
-        arr.push(o)
-    }
-    doc.set("rules", arr)
-    return doc.stringify()
-}
-
-func routeFormatTable(cfg: RouteConfig) -> str {
-    us = usageSummarize(cfg.windowDays)
-    order = routeSortedIndices(cfg.rules)
-    winLabel = "all time"
-    if cfg.windowDays > 0 { winLabel = str(cfg.windowDays) + "d window" }
-
-    sb = StrBuf()
-    sb.append(uiHeader("upped route", winLabel) + "\n")
-    for oi in range(len(order)) {
-        r = cfg.rules[order[oi]]
-        used = 0
-        if us.byAgent.has(r.agent) { used = us.byAgent[r.agent] }
-        avail = routeBinaryAvailable(routeResolveBinary(r))
-
-        status = "ready"
-        statusStyled = term.green("ready")
-        if !r.enabled {
-            status = "disabled"
-            statusStyled = term.gray("disabled")
-        } else if r.budgetTokens > 0 && used >= r.budgetTokens {
-            status = "exhausted"
-            statusStyled = term.bold(term.red("exhausted"))
-        } else if !avail {
-            status = "no-bin"
-            statusStyled = term.yellow("no-bin")
-        }
-
-        quotaStr = formatTokensShort(used) + " / unlimited"
-        ratio = 0.0
-        if r.budgetTokens > 0 {
-            quotaStr = formatTokensShort(used) + " / " + formatTokensShort(r.budgetTokens)
-            ratio = float(used) / float(r.budgetTokens)
-        }
-        tagStr = ""
-        if len(r.tags) > 0 {
-            tagStr = " " + term.cyan("#" + r.tags.join(",#"))
-        }
-        label = term.bold(term.cyan("#" + str(r.priority))) + " " + term.bold(r.agent)
-        detail = term.magenta(r.model) + " " + term.yellow("[" + r.defaultMode + "]") + tagStr + " " + statusStyled + " " + term.dim(quotaStr)
-        sb.append(uiMeter(label, ratio, detail) + "\n")
-    }
-    return sb.str()
-}
-
-func routeTagsOverlap(a: List<str>, b: List<str>) -> bool {
-    if len(a) == 0 && len(b) == 0 { return true }
-    if len(a) == 0 || len(b) == 0 { return false }
-    for i in range(len(a)) {
-        for j in range(len(b)) {
-            if a[i] == b[j] { return true }
-        }
-    }
-    return false
-}
-
-func routeValidateHostSection(kind: str, obj: Json, out: List<RouteDiag>) {
-    if !obj.isValid() || obj.kind() != "object" { return }
-    ks = obj.keys()
-    ks.sort()
-    for i in range(len(ks)) {
-        nm = ks[i]
-        hs = hostEntryHosts(obj.get(nm))
-        if len(hs) == 0 { continue }
-        confs = hostFindConflicts(hs)
-        for ci in range(len(confs)) {
-            out.push(RouteDiag("err", "ROUTE_HOST_CONFLICT", kind + " '" + nm + "': " + confs[ci], "upped host clear " + kind + " " + nm))
-        }
-    }
-}
-
-func routeValidateConfig(cfg: RouteConfig) -> List<RouteDiag> {
-    out = List<RouteDiag>()
-    enabledCount = 0
-    for i in range(len(cfg.rules)) {
-        r = cfg.rules[i]
-        if r.enabled { enabledCount += 1 }
-        m = r.defaultMode.toLower().trim()
-        if m != "safe" && m != "auto" && m != "sandbox" && m != "yolo" {
-            out.push(RouteDiag("err", "ROUTE_INVALID_MODE", "route '" + r.agent + "' has invalid mode '" + r.defaultMode + "'", "upped route set " + r.agent + " --mode safe"))
-        }
-        for j in range(i + 1, len(cfg.rules)) {
-            r2 = cfg.rules[j]
-            if r.agent == r2.agent {
-                out.push(RouteDiag("err", "ROUTE_DUPLICATE_AGENT", "duplicate route rule for agent '" + r.agent + "'", "upped route reset"))
-            } else if r.enabled && r2.enabled && r.priority == r2.priority && routeTagsOverlap(r.tags, r2.tags) {
-                out.push(RouteDiag("warn", "ROUTE_PRIORITY_CONFLICT", "routes '" + r.agent + "' and '" + r2.agent + "' share priority #" + str(r.priority), "upped route set " + r2.agent + " --priority " + str(r2.priority + 1)))
-            }
-        }
-    }
-    if enabledCount == 0 {
-        out.push(RouteDiag("err", "ROUTE_NONE_ENABLED", "all agent routes are disabled; `upped run` will fail", "upped route enable claude"))
-    }
-    doc = storeLoadManifest()
-    routeValidateHostSection("skill", doc.get("skills"), out)
-    routeValidateHostSection("mcp", doc.get("mcp"), out)
-    routeValidateHostSection("plugin", doc.get("plugins"), out)
-    routeValidateHostSection("pack", doc.get("packs"), out)
-    return out
-}
-
-func routeFormatValidation(diags: List<RouteDiag>) -> str {
-    sb = StrBuf()
-    sb.append(uiHeader("upped route check", str(len(diags)) + " issue(s)") + "\n")
-    if len(diags) == 0 {
-        sb.append("  " + uiOk("all routing priorities, modes, and host rules are conflict-free") + "\n")
-        return sb.str()
-    }
-    for i in range(len(diags)) {
-        d = diags[i]
-        line = "[" + d.code + "] " + d.message
-        if d.level == "err" { sb.append("  " + uiErr(line) + "\n") }
-        else { sb.append("  " + uiWarn(line) + "\n") }
-        if d.fixCmd != "" {
-            sb.append("  " + uiKv("fix", term.cyan(d.fixCmd)) + "\n")
-        }
-    }
-    return sb.str()
+func routeSetCircuitConfig(threshold: int, cooldownSec: int) -> bool {
+    if threshold <= 0 || cooldownSec <= 0 { return false }
+    cfg = routeLoadConfig()
+    cfg.cbThreshold = threshold
+    cfg.cbCooldownSec = cooldownSec
+    return routeSaveConfig(cfg)
 }

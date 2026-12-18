@@ -19,7 +19,8 @@ import routeUpsertRule from router
 import cmdDispatch from commands
 import shellRun from shell
 import mcpHandleRequestWithState, mcpDispatchTool, mcpStdinReady, mcpPumpWhileWaitingStdin, mcpServeStdio from mcp
-import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commFlushHostInbox, commFlushClientInbox, commDispatchMcpTool from comm
+import CommSessionState, commDispatchMcpTool from comm.mcp_tools
+import commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commFlushHostInbox, commFlushClientInbox from comm.shell
 import codeEncode from upcom.core.code
 import WireEnvelope, protoMakeMsg from upcom.core.protocol
 import GroupHub from upcom.session.hub

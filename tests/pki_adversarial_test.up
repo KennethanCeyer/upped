@@ -1,0 +1,832 @@
+# Strict adversarial security, PKI X.509v3, mTLS, CSR, CRL/OCSP, DLP, audit-tamper, rotation-rollback, and router circuit-breaker tests
+
+import os
+import file
+import path
+import json
+import time
+import process
+import term
+import uppedRoot, uppedCertFilesDir, uppedCertAuditFile, fileModeOctal, isWindows, shellQuote, removeDirTree, writePrivateFileAtomic, writePrivateHexAtomic from paths
+import certAuditAppend, certAuditVerify, certAuditReadAll from cert_audit
+import dlpContainsPrivateKey, dlpMaskPrivateKeys from cert.dlp
+import x509ParseCertPem, x509ParseCertDer, x509ParseCsrPem, x509ParseCrlPem, derDaysFromCivil from cert.x509_asn1
+import PkiPolicy, pkiLoadPolicy, pkiSavePolicy, pkiEvaluateCert, pkiEvaluateCsr, pkiDomainMatchesRule from cert.pki_policy
+import X509VerifyOptions, x509FindOpenSsl, x509RunOpenSsl, x509GenPrivateKeyAtomic, x509SignLeafFromCa, x509VerifyChain, x509CheckOcsp, x509ParseOcspStatusText, x509GenerateCsr, x509InspectCsr, x509IssueMtlsBundle, x509VerifyMtls, x509SanDnsMatch from cert.x509_verify
+import certIssueDevice, certFind, certList, certLoadRegistry, certSaveRegistry, certSetSans from cert.registry
+import certEvaluateAccess from cert.access
+import certRotateGraceful from cert.lifecycle
+import certMcpTextResult from cert.mcp_tools
+import mcpHandleRequest, mcpToolTextResult from mcp
+import RouteRule, RouteConfig, routeDefaultConfig, routeSaveConfig, routeLoadConfig, routeExecuteTagged, routeSetCircuitConfig from router
+import routeCbGet, routeCbState, routeCbStateAt, routeCbIsOpen, routeCbRecordFailure, routeCbRecordSuccess, routeCbReset, routeCbRemainingCooldown from router_cb
+import routeExplain, routeFormatExplain, routeFormatExplainJson, routeFormatTable, routeFormatJson from router_explain
+import cmdDispatch from commands
+
+func makePkiSandbox(tag: str) -> str {
+    root = path.join(file.tempDir(), "upped_pki_" + tag + "_" + str(os.pid()) + "_" + str(time.nowMs()))
+    removeDirTree(root)
+    file.mkdirAll(path.join(root, "home"))
+    file.mkdirAll(path.join(root, "work"))
+    os.setEnv("HOME", path.join(root, "home"))
+    os.setEnv("USERPROFILE", path.join(root, "home"))
+    os.setEnv("UPPED_HOME", path.join(root, "upped"))
+    os.setEnv("UPPED_NO_UPDATE_CHECK", "1")
+    term.setColor(false)
+    return root
+}
+
+func makeCaCert(dir: str, prefix: str, cn: str, pathLen: int, isCa: bool, keyType: str, rsaBits: int, signCaCert: str, signCaKey: str) -> List<str> {
+    keyP = path.join(dir, prefix + ".key.pem")
+    certP = path.join(dir, prefix + ".crt.pem")
+    cnfP = path.join(dir, "." + prefix + ".cnf")
+    assertTrue(x509GenPrivateKeyAtomic(keyP, keyType, rsaBits))
+    bc = "CA:FALSE"
+    ku = "critical, digitalSignature"
+    if isCa {
+        bc = "critical, CA:TRUE"
+        if pathLen >= 0 { bc = bc + ", pathlen:" + str(pathLen) }
+        ku = "critical, keyCertSign, cRLSign"
+    }
+    if signCaCert == "" {
+        cnf = "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = v3_ca\n[dn]\nCN = " + cn + "\n[v3_ca]\nbasicConstraints = " + bc + "\nkeyUsage = " + ku + "\n"
+        file.writeAll(cnfP, cnf)
+        rc = x509RunOpenSsl("req -x509 -new -key " + shellQuote(keyP) + " -out " + shellQuote(certP) + " -days 30 -sha256 -config " + shellQuote(cnfP))
+        file.remove(cnfP)
+        assertEq(rc, 0)
+        return [certP, keyP]
+    }
+    csrP = path.join(dir, prefix + ".csr.pem")
+    rc1 = x509RunOpenSsl("req -new -key " + shellQuote(keyP) + " -subj " + shellQuote("/CN=" + cn) + " -out " + shellQuote(csrP))
+    assertEq(rc1, 0)
+    file.writeAll(cnfP, "[v3_ca]\nbasicConstraints = " + bc + "\nkeyUsage = " + ku + "\n")
+    rc2 = x509RunOpenSsl("x509 -req -in " + shellQuote(csrP) + " -CA " + shellQuote(signCaCert) + " -CAkey " + shellQuote(signCaKey) + " -CAcreateserial -out " + shellQuote(certP) + " -days 30 -sha256 -extfile " + shellQuote(cnfP) + " -extensions v3_ca")
+    file.remove(csrP)
+    file.remove(cnfP)
+    assertEq(rc2, 0)
+    return [certP, keyP]
+}
+
+func makeRealCrl(dir: str, caCert: str, caKey: str, revokeCertPath: str) -> str {
+    caDir = path.join(dir, "ca_db")
+    file.mkdirAll(caDir)
+    idxFile = path.join(caDir, "index.txt")
+    crlNumFile = path.join(caDir, "crlnumber")
+    cnfFile = path.join(caDir, "ca.cnf")
+    crlOut = path.join(caDir, "ca.crl.pem")
+    file.writeAll(idxFile, "")
+    file.writeAll(crlNumFile, "01\n")
+    cnf = "[ca]\ndefault_ca = CA_default\n[CA_default]\ndatabase = " + idxFile.replace("\\", "/") + "\ncrlnumber = " + crlNumFile.replace("\\", "/") + "\ndefault_md = sha256\ndefault_crl_days = 7\n"
+    file.writeAll(cnfFile, cnf)
+    rc1 = x509RunOpenSsl("ca -config " + shellQuote(cnfFile) + " -cert " + shellQuote(caCert) + " -keyfile " + shellQuote(caKey) + " -revoke " + shellQuote(revokeCertPath))
+    assertEq(rc1, 0)
+    rc2 = x509RunOpenSsl("ca -config " + shellQuote(cnfFile) + " -cert " + shellQuote(caCert) + " -keyfile " + shellQuote(caKey) + " -gencrl -out " + shellQuote(crlOut))
+    assertEq(rc2, 0)
+    return file.readAll(crlOut)
+}
+
+func makeMockAgentScript(dir: str, name: str, exitCode: int, outText: str, counterFile: str) -> str {
+    if isWindows() {
+        p = path.join(dir, name + ".cmd")
+        body = "@echo off\r\necho hit>>\"" + counterFile.replace("/", "\\") + "\"\r\necho " + outText + "\r\nexit /b " + str(exitCode) + "\r\n"
+        file.writeAll(p, body)
+        return p
+    }
+    p = path.join(dir, name + ".sh")
+    body = "#!/bin/sh\necho hit >> " + shellQuote(counterFile) + "\necho " + shellQuote(outText) + "\nexit " + str(exitCode) + "\n"
+    file.writeAll(p, body)
+    process.exec("chmod +x " + shellQuote(p))
+    return p
+}
+
+test "X.509v3 security matrix: 35+ positive and negative ASN.1/chain/SAN/EKU/pathLen/CRL/OCSP/policy cases" {
+    iso = makePkiSandbox("x509_matrix")
+    w = path.join(iso, "work")
+    assertTrue(x509FindOpenSsl() != "")
+
+    # Sanity check civil date epoch math (1970-01-01 = 0, 2026-01-01 = 20454)
+    assertEq(derDaysFromCivil(1970, 1, 1), 0)
+    assertEq(derDaysFromCivil(2000, 1, 1), 10957)
+    assertEq(derDaysFromCivil(2026, 1, 1), 20454)
+
+    # Build real Root CA (pathlen=1) -> Intermediate CA (pathlen=0) -> Server & Client Leafs
+    rootPair = makeCaCert(w, "root", "Upped Test Root CA", 1, true, "ecdsa", 256, "", "")
+    intPair = makeCaCert(w, "inter", "Upped Test Inter CA", 0, true, "ecdsa", 256, rootPair[0], rootPair[1])
+    subIntPair = makeCaCert(w, "subint", "Upped Violating SubInt", 0, true, "ecdsa", 256, intPair[0], intPair[1])
+    nonCaPair = makeCaCert(w, "nonca", "Fake NonCA Issuer", -1, false, "ecdsa", 256, rootPair[0], rootPair[1])
+    rogueRoot = makeCaCert(w, "rogue", "Upped Test Root CA", 1, true, "ecdsa", 256, "", "")
+
+    srvLeaf = x509SignLeafFromCa(intPair[0], intPair[1], w, "srv", "api.example.com", ["api.example.com", "*.a.com", "10.0.0.42", "::1"], "serverAuth", 30, "ecdsa", 256, "sha256")
+    assertEq(len(srvLeaf), 2)
+    cliLeaf = x509SignLeafFromCa(intPair[0], intPair[1], w, "cli", "agent-01.example.com", ["agent-01.example.com"], "clientAuth", 30, "rsa", 2048, "sha256")
+    assertEq(len(cliLeaf), 2)
+    revLeaf = x509SignLeafFromCa(rootPair[0], rootPair[1], w, "revoked", "rev.example.com", ["rev.example.com"], "serverAuth", 30, "ecdsa", 256, "sha256")
+    assertEq(len(revLeaf), 2)
+    deepLeaf = x509SignLeafFromCa(subIntPair[0], subIntPair[1], w, "deep", "deep.example.com", ["deep.example.com"], "serverAuth", 30, "ecdsa", 256, "sha256")
+    assertEq(len(deepLeaf), 2)
+    nonCaLeaf = x509SignLeafFromCa(nonCaPair[0], nonCaPair[1], w, "nonca_leaf", "badca.example.com", ["badca.example.com"], "serverAuth", 30, "ecdsa", 256, "sha256")
+    assertEq(len(nonCaLeaf), 2)
+    rogueLeaf = x509SignLeafFromCa(rogueRoot[0], rogueRoot[1], w, "rogue_leaf", "forged.example.com", ["forged.example.com"], "serverAuth", 30, "ecdsa", 256, "sha256")
+    assertEq(len(rogueLeaf), 2)
+    selfSigned = makeCaCert(w, "selfsigned", "self.example.com", -1, false, "ecdsa", 256, "", "")
+    weakRsaLeaf = x509SignLeafFromCa(rootPair[0], rootPair[1], w, "weak1024", "weak.example.com", ["weak.example.com"], "serverAuth", 30, "rsa", 1024, "sha256")
+    assertEq(len(weakRsaLeaf), 2)
+    sha1Leaf = x509SignLeafFromCa(rootPair[0], rootPair[1], w, "sha1leaf", "sha1.example.com", ["sha1.example.com"], "serverAuth", 30, "rsa", 2048, "sha1")
+    assertEq(len(sha1Leaf), 2)
+    noSanLeaf = x509SignLeafFromCa(rootPair[0], rootPair[1], w, "nosan", "nosan.example.com", List<str>(), "serverAuth", 400, "rsa", 2048, "sha256")
+    assertEq(len(noSanLeaf), 2)
+
+    rootPem = file.readAll(rootPair[0])
+    intPem = file.readAll(intPair[0])
+    subIntPem = file.readAll(subIntPair[0])
+    nonCaPem = file.readAll(nonCaPair[0])
+    srvPem = file.readAll(srvLeaf[0])
+    cliPem = file.readAll(cliLeaf[0])
+    revPem = file.readAll(revLeaf[0])
+    deepPem = file.readAll(deepLeaf[0])
+    nonCaLeafPem = file.readAll(nonCaLeaf[0])
+    rogueLeafPem = file.readAll(rogueLeaf[0])
+    selfPem = file.readAll(selfSigned[0])
+    weakRsaPem = file.readAll(weakRsaLeaf[0])
+    sha1Pem = file.readAll(sha1Leaf[0])
+    noSanPem = file.readAll(noSanLeaf[0])
+
+    # Pure-Up ASN.1/DER parsing assertions
+    pRoot = x509ParseCertPem(rootPem)
+    assertTrue(pRoot.valid)
+    assertEq(pRoot.version, 3)
+    assertTrue(pRoot.isCa)
+    assertEq(pRoot.pathLenConstraint, 1)
+    assertEq(pRoot.keyAlg, "ecdsa")
+    assertEq(pRoot.keyBits, 256)
+    assertEq(pRoot.keyCurve, "P-256")
+    assertTrue(pRoot.isSelfIssued)
+
+    pInt = x509ParseCertPem(intPem)
+    assertTrue(pInt.valid)
+    assertTrue(pInt.isCa)
+    assertEq(pInt.pathLenConstraint, 0)
+    assertFalse(pInt.isSelfIssued)
+
+    pSrv = x509ParseCertPem(srvPem)
+    assertTrue(pSrv.valid)
+    assertFalse(pSrv.isCa)
+    assertEq(pSrv.subjectCn, "api.example.com")
+    assertEq(len(pSrv.dnsSans), 2)
+    assertEq(len(pSrv.ipSans), 2)
+    assertEq(pSrv.ipSans[0], "10.0.0.42")
+    assertEq(pSrv.extKeyUsages[0], "serverAuth")
+    assertTrue(pSrv.notAfter > pSrv.notBefore)
+
+    pCli = x509ParseCertPem(cliPem)
+    assertTrue(pCli.valid)
+    assertEq(pCli.keyAlg, "rsa")
+    assertEq(pCli.keyBits, 2048)
+    assertEq(pCli.extKeyUsages[0], "clientAuth")
+
+    pWeak = x509ParseCertPem(weakRsaPem)
+    assertTrue(pWeak.valid)
+    assertEq(pWeak.keyAlg, "rsa")
+    assertEq(pWeak.keyBits, 1024)
+
+    pSha1 = x509ParseCertPem(sha1Pem)
+    assertTrue(pSha1.valid)
+    assertTrue(pSha1.sigAlgName.toLower().contains("sha1"))
+
+    # Case 1: Valid 3-cert chain + exact DNS SAN + serverAuth + digitalSignature
+    o1 = X509VerifyOptions()
+    o1.expectedHost = "api.example.com"
+    o1.requiredEku = "serverAuth"
+    o1.requiredKeyUsage = "digitalSignature"
+    r1 = x509VerifyChain(srvPem, [intPem], [rootPem], o1)
+    assertTrue(r1.ok)
+    assertEq(r1.code, "X509_VALID")
+    assertEq(r1.chainLength, 3)
+
+    # Case 2: Valid RFC 6125 wildcard DNS match (foo.a.com matches *.a.com)
+    o2 = X509VerifyOptions()
+    o2.expectedHost = "foo.a.com"
+    r2 = x509VerifyChain(srvPem, [intPem], [rootPem], o2)
+    assertTrue(r2.ok)
+
+    # Case 3: Negative RFC 6125 multi-label wildcard rejection (x.y.a.com MUST NOT match *.a.com)
+    o3 = X509VerifyOptions()
+    o3.expectedHost = "x.y.a.com"
+    r3 = x509VerifyChain(srvPem, [intPem], [rootPem], o3)
+    assertFalse(r3.ok)
+    assertEq(r3.code, "X509_SAN_MISMATCH")
+
+    # Case 4: Negative wildcard apex rejection (a.com MUST NOT match *.a.com)
+    o4 = X509VerifyOptions()
+    o4.expectedHost = "a.com"
+    r4 = x509VerifyChain(srvPem, [intPem], [rootPem], o4)
+    assertFalse(r4.ok)
+    assertEq(r4.code, "X509_SAN_MISMATCH")
+
+    # Case 5 & 6: IPv4 SAN positive & negative
+    o5 = X509VerifyOptions()
+    o5.expectedHost = "10.0.0.42"
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o5).ok)
+    o6 = X509VerifyOptions()
+    o6.expectedHost = "10.0.0.99"
+    r6 = x509VerifyChain(srvPem, [intPem], [rootPem], o6)
+    assertFalse(r6.ok)
+    assertEq(r6.code, "X509_SAN_MISMATCH")
+
+    # Case 7 & 8: IPv6 SAN positive & negative
+    o7 = X509VerifyOptions()
+    o7.expectedHost = "::1"
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o7).ok)
+    o8 = X509VerifyOptions()
+    o8.expectedHost = "::2"
+    r8 = x509VerifyChain(srvPem, [intPem], [rootPem], o8)
+    assertFalse(r8.ok)
+    assertEq(r8.code, "X509_SAN_MISMATCH")
+
+    # Case 9 & 10: Future NotBefore within skew (PASS) vs outside skew (FAIL)
+    o9 = X509VerifyOptions()
+    o9.nowSec = pSrv.notBefore - 30
+    o9.clockSkewSec = 60
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o9).ok)
+    o10 = X509VerifyOptions()
+    o10.nowSec = pSrv.notBefore - 3600
+    o10.clockSkewSec = 60
+    r10 = x509VerifyChain(srvPem, [intPem], [rootPem], o10)
+    assertFalse(r10.ok)
+    assertEq(r10.code, "X509_NOT_YET_VALID")
+
+    # Case 11 & 12: Expired NotAfter within skew (PASS) vs outside skew (FAIL)
+    o11 = X509VerifyOptions()
+    o11.nowSec = pSrv.notAfter + 30
+    o11.clockSkewSec = 60
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o11).ok)
+    o12 = X509VerifyOptions()
+    o12.nowSec = pSrv.notAfter + 3600
+    o12.clockSkewSec = 60
+    r12 = x509VerifyChain(srvPem, [intPem], [rootPem], o12)
+    assertFalse(r12.ok)
+    assertEq(r12.code, "X509_EXPIRED")
+
+    # Case 13 & 14: Untrusted self-signed cert & missing intermediate
+    r13 = x509VerifyChain(selfPem, List<str>(), [rootPem], X509VerifyOptions())
+    assertFalse(r13.ok)
+    assertEq(r13.code, "X509_UNTRUSTED_ROOT")
+    r14 = x509VerifyChain(srvPem, List<str>(), [rootPem], X509VerifyOptions())
+    assertFalse(r14.ok)
+    assertEq(r14.code, "X509_UNTRUSTED_ROOT")
+
+    # Case 15: Cryptographic signature forgery (rogue CA with identical Subject DN -> X509_SIG_INVALID)
+    r15 = x509VerifyChain(rogueLeafPem, List<str>(), [rootPem], X509VerifyOptions())
+    assertFalse(r15.ok)
+    assertEq(r15.code, "X509_SIG_INVALID")
+
+    # Case 16: BasicConstraints pathLenConstraint exceeded (inter pathlen=0 signed subint -> leaf)
+    r16 = x509VerifyChain(deepPem, [subIntPem, intPem], [rootPem], X509VerifyOptions())
+    assertFalse(r16.ok)
+    assertEq(r16.code, "X509_PATHLEN_EXCEEDED")
+
+    # Case 17: Non-CA issuer (CA:FALSE) rejected
+    r17 = x509VerifyChain(nonCaLeafPem, [nonCaPem], [rootPem], X509VerifyOptions())
+    assertFalse(r17.ok)
+    assertEq(r17.code, "X509_CA_CONSTRAINT")
+
+    # Case 18, 19, 20: EKU enforcement (serverAuth vs clientAuth)
+    o18 = X509VerifyOptions()
+    o18.requiredEku = "clientAuth"
+    r18 = x509VerifyChain(srvPem, [intPem], [rootPem], o18)
+    assertFalse(r18.ok)
+    assertEq(r18.code, "X509_EKU_MISMATCH")
+
+    o19 = X509VerifyOptions()
+    o19.requiredEku = "serverAuth"
+    r19 = x509VerifyChain(cliPem, [intPem], [rootPem], o19)
+    assertFalse(r19.ok)
+    assertEq(r19.code, "X509_EKU_MISMATCH")
+
+    o20 = X509VerifyOptions()
+    o20.requiredEku = "clientAuth"
+    o20.expectedHost = "agent-01.example.com"
+    assertTrue(x509VerifyChain(cliPem, [intPem], [rootPem], o20).ok)
+
+    # Case 21: Missing KeyUsage on leaf
+    o21 = X509VerifyOptions()
+    o21.requiredKeyUsage = "cRLSign"
+    r21 = x509VerifyChain(srvPem, [intPem], [rootPem], o21)
+    assertFalse(r21.ok)
+    assertEq(r21.code, "X509_KEY_USAGE_MISMATCH")
+
+    # Case 22 & 23: Real X.509 CRL revocation (revoked leaf REJECTED, non-revoked leaf APPROVED)
+    crlPem = makeRealCrl(w, rootPair[0], rootPair[1], revLeaf[0])
+    pCrl = x509ParseCrlPem(crlPem)
+    assertTrue(pCrl.valid)
+    assertEq(len(pCrl.revokedSerials), 1)
+    pRev = x509ParseCertPem(revPem)
+    assertEq(pCrl.revokedSerials[0].toUpper(), pRev.serialHex.toUpper())
+
+    o22 = X509VerifyOptions()
+    o22.crlPems = [crlPem]
+    r22 = x509VerifyChain(revPem, List<str>(), [rootPem], o22)
+    assertFalse(r22.ok)
+    assertEq(r22.code, "X509_REVOKED_CRL")
+
+    o23 = X509VerifyOptions()
+    o23.crlPems = [crlPem]
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o23).ok)
+
+    # Case 24, 25, 26: OCSP revoked / unknown / good
+    o24 = X509VerifyOptions()
+    o24.ocspStatus = "cert.pem: revoked"
+    r24 = x509VerifyChain(srvPem, [intPem], [rootPem], o24)
+    assertFalse(r24.ok)
+    assertEq(r24.code, "X509_REVOKED_OCSP")
+
+    o25 = X509VerifyOptions()
+    o25.ocspStatus = "cert.pem: unknown"
+    r25 = x509VerifyChain(srvPem, [intPem], [rootPem], o25)
+    assertFalse(r25.ok)
+    assertEq(r25.code, "X509_OCSP_UNKNOWN")
+
+    o26 = X509VerifyOptions()
+    o26.ocspStatus = "cert.pem: good"
+    assertTrue(x509VerifyChain(srvPem, [intPem], [rootPem], o26).ok)
+    assertTrue(x509CheckOcsp(srvPem, intPem, "", "good").ok)
+    assertFalse(x509CheckOcsp(srvPem, intPem, "", "revoked").ok)
+    assertFalse(x509ParseOcspStatusText("garbage").ok)
+    assertTrue(x509CheckOcsp(srvPem, intPem, "", "").ok)
+
+    # Case 27-35: Declarative PKI Policy engine (weak RSA 1024, SHA-1, TTL, domains, CIDRs, missing SAN)
+    pol = PkiPolicy()
+    pol.allowedDomains = ["*.example.com", "*.a.com"]
+    pol.allowedCidrs = ["10.0.0.0/8", "::1/128"]
+    pol.maxTtlSec = 90 * 86400
+    pol.requireSan = true
+    assertTrue(pkiSavePolicy(pol))
+    polLoaded = pkiLoadPolicy()
+    assertEq(polLoaded.minRsaBits, 2048)
+    assertEq(polLoaded.minEcdsaBits, 256)
+    assertEq(len(polLoaded.allowedDomains), 2)
+
+    evSrv = pkiEvaluateCert(pSrv, polLoaded)
+    assertTrue(evSrv.allowed)
+    assertEq(len(evSrv.violations), 0)
+
+    evCli = pkiEvaluateCert(pCli, polLoaded)
+    assertTrue(evCli.allowed)
+
+    evWeak = pkiEvaluateCert(pWeak, polLoaded)
+    assertFalse(evWeak.allowed)
+    assertEq(evWeak.violations[0].code, "PKI_WEAK_KEY")
+    assertTrue(evWeak.toJson().stringify().contains("PKI_WEAK_KEY"))
+
+    evSha1 = pkiEvaluateCert(pSha1, polLoaded)
+    assertFalse(evSha1.allowed)
+    assertEq(evSha1.violations[0].code, "PKI_FORBIDDEN_SIG_ALG")
+
+    evNoSan = pkiEvaluateCert(x509ParseCertPem(noSanPem), polLoaded)
+    assertFalse(evNoSan.allowed)
+    evNoSanJson = evNoSan.toJson().stringify()
+    assertTrue(evNoSanJson.contains("PKI_TTL_EXCEEDED"))
+    assertTrue(evNoSanJson.contains("PKI_MISSING_SAN"))
+
+    # Domain & CIDR policy violations
+    strictPol = PkiPolicy()
+    strictPol.allowedDomains = ["*.corp.internal"]
+    strictPol.allowedCidrs = ["192.168.0.0/16"]
+    evDomCidr = pkiEvaluateCert(pSrv, strictPol)
+    assertFalse(evDomCidr.allowed)
+    evDcJson = evDomCidr.toJson().stringify()
+    assertTrue(evDcJson.contains("PKI_DOMAIN_NOT_ALLOWED"))
+    assertTrue(evDcJson.contains("PKI_CIDR_NOT_ALLOWED"))
+
+    # Enforce policy directly inside x509VerifyChain
+    oPol = X509VerifyOptions()
+    oPol.enforcePolicy = true
+    oPol.policy = polLoaded
+    rWeakChain = x509VerifyChain(weakRsaPem, List<str>(), [rootPem], oPol)
+    assertFalse(rWeakChain.ok)
+    assertEq(rWeakChain.code, "PKI_WEAK_KEY")
+
+    rSha1Chain = x509VerifyChain(sha1Pem, List<str>(), [rootPem], oPol)
+    assertFalse(rSha1Chain.ok)
+    assertEq(rSha1Chain.code, "PKI_FORBIDDEN_SIG_ALG")
+
+    # Case 36: Corrupt PEM & DER parsing errors
+    assertFalse(x509ParseCertPem("not a pem").valid)
+    assertFalse(x509ParseCertDer([1, 2, 3]).valid)
+    assertFalse(x509ParseCsrPem("not a csr").valid)
+    assertFalse(x509ParseCrlPem("not a crl").valid)
+    rBadPem = x509VerifyChain("not a pem", List<str>(), [rootPem], X509VerifyOptions())
+    assertFalse(rBadPem.ok)
+    assertEq(rBadPem.code, "X509_PARSE_ERROR")
+    assertFalse(x509SanDnsMatch("*.*.a.com", "x.y.a.com"))
+    assertFalse(pkiDomainMatchesRule("*.a.com", "x.y.a.com"))
+    assertTrue(pkiDomainMatchesRule("*.a.com", "ok.a.com"))
+
+    # CLI verify-x509 & policy commands
+    assertEq(cmdDispatch(["cert", "verify-x509", srvLeaf[0], "--ca", rootPair[0], "--intermediate", intPair[0], "--host", "api.example.com", "--eku", "serverAuth", "--policy"]), 0)
+    assertEq(cmdDispatch(["cert", "verify-x509", srvLeaf[0], "--ca", rootPair[0], "--intermediate", intPair[0], "--host", "x.y.a.com"]), 1)
+    assertEq(cmdDispatch(["cert", "verify-x509", weakRsaLeaf[0], "--ca", rootPair[0], "--policy"]), 1)
+    assertEq(cmdDispatch(["cert", "policy", "show"]), 0)
+    assertEq(cmdDispatch(["cert", "policy", "check", srvLeaf[0]]), 0)
+    assertEq(cmdDispatch(["cert", "policy", "check", weakRsaLeaf[0]]), 1)
+    assertEq(cmdDispatch(["cert", "policy", "set", "--min-rsa", "2048", "--max-ttl", "7776000", "--domains", "*.example.com,*.a.com", "--cidrs", "10.0.0.0/8,::1/128"]), 0)
+
+    removeDirTree(iso)
+}
+
+test "mTLS issuance and mutual verification, PKCS#10 CSR lifecycle, and atomic 0600 private key enforcement" {
+    iso = makePkiSandbox("mtls_csr")
+    outDir = path.join(iso, "mtls")
+
+    # 1. Issue real mTLS bundle (Root CA + Server + Client)
+    b = x509IssueMtlsBundle(outDir, "mesh", ["svc.mesh.local", "10.1.2.3"], "worker-alpha", 30, "ecdsa")
+    assertTrue(b.ok)
+    assertTrue(file.exists(b.caCertPath))
+    assertTrue(file.exists(b.caKeyPath))
+    assertTrue(file.exists(b.serverCertPath))
+    assertTrue(file.exists(b.serverKeyPath))
+    assertTrue(file.exists(b.clientCertPath))
+    assertTrue(file.exists(b.clientKeyPath))
+
+    # Every private key MUST be 0600 on Unix
+    if !isWindows() {
+        assertEq(fileModeOctal(b.caKeyPath), "600")
+        assertEq(fileModeOctal(b.serverKeyPath), "600")
+        assertEq(fileModeOctal(b.clientKeyPath), "600")
+    }
+
+    # Positive mTLS mutual auth checks (DNS and IP)
+    vOk1 = x509VerifyMtls(b.caCertPem, b.serverCertPem, b.clientCertPem, "svc.mesh.local", "worker-alpha", List<str>())
+    assertTrue(vOk1.ok)
+    assertEq(vOk1.code, "MTLS_VALID")
+    vOk2 = x509VerifyMtls(b.caCertPem, b.serverCertPem, b.clientCertPem, "10.1.2.3", "worker-alpha", List<str>())
+    assertTrue(vOk2.ok)
+
+    # Negative mTLS checks: wrong host, wrong client identity, swapped server/client roles (EKU mismatch)
+    vBadHost = x509VerifyMtls(b.caCertPem, b.serverCertPem, b.clientCertPem, "wrong.mesh.local", "worker-alpha", List<str>())
+    assertFalse(vBadHost.ok)
+    assertEq(vBadHost.code, "X509_SAN_MISMATCH")
+
+    vBadCli = x509VerifyMtls(b.caCertPem, b.serverCertPem, b.clientCertPem, "svc.mesh.local", "imposter-node", List<str>())
+    assertFalse(vBadCli.ok)
+    assertEq(vBadCli.code, "X509_SAN_MISMATCH")
+
+    vSwap = x509VerifyMtls(b.caCertPem, b.clientCertPem, b.serverCertPem, "worker-alpha", "svc.mesh.local", List<str>())
+    assertFalse(vSwap.ok)
+    assertEq(vSwap.code, "X509_EKU_MISMATCH")
+
+    # 2. PKCS#10 CSR generation & pure-Up ASN.1 inspection (ECDSA, RSA 2048, RSA 1024 weak)
+    csrDir = path.join(iso, "csrs")
+    ecCsr = x509GenerateCsr(csrDir, "svc-ec", "api.mesh.local", ["api.mesh.local", "10.2.3.4"], "ecdsa", 256)
+    assertTrue(ecCsr.ok)
+    if !isWindows() { assertEq(fileModeOctal(ecCsr.keyPath), "600") }
+    pEc = x509InspectCsr(ecCsr.csrPem)
+    assertTrue(pEc.valid)
+    assertEq(pEc.subjectCn, "api.mesh.local")
+    assertEq(pEc.keyAlg, "ecdsa")
+    assertEq(pEc.keyBits, 256)
+    assertEq(pEc.dnsSans[0], "api.mesh.local")
+    assertEq(pEc.ipSans[0], "10.2.3.4")
+
+    pol = PkiPolicy()
+    pol.allowedDomains = ["*.mesh.local"]
+    pol.allowedCidrs = ["10.0.0.0/8"]
+    pol.maxTtlSec = 86400 * 30
+    assertTrue(pkiEvaluateCsr(pEc, 86400 * 7, pol).allowed)
+    evTtl = pkiEvaluateCsr(pEc, 86400 * 90, pol)
+    assertFalse(evTtl.allowed)
+    assertEq(evTtl.violations[0].code, "PKI_TTL_EXCEEDED")
+
+    weakCsr = x509GenerateCsr(csrDir, "svc-weak", "weak.mesh.local", ["weak.mesh.local"], "rsa", 1024)
+    assertTrue(weakCsr.ok)
+    pWeakCsr = x509InspectCsr(weakCsr.csrPem)
+    assertTrue(pWeakCsr.valid)
+    assertEq(pWeakCsr.keyAlg, "rsa")
+    assertEq(pWeakCsr.keyBits, 1024)
+    evWeakCsr = pkiEvaluateCsr(pWeakCsr, 86400, pol)
+    assertFalse(evWeakCsr.allowed)
+    assertEq(evWeakCsr.violations[0].code, "PKI_WEAK_KEY")
+
+    # 3. CLI `cert csr` & `cert mtls` end-to-end (including Ed25519 CSR & policy rejection when Ed25519 disallowed)
+    edCsr = x509GenerateCsr(csrDir, "svc-ed", "ed.mesh.local", ["ed.mesh.local"], "ed25519", 256)
+    if edCsr.ok {
+        pEd = x509InspectCsr(edCsr.csrPem)
+        assertTrue(pEd.valid)
+        assertEq(pEd.keyAlg, "ed25519")
+        assertEq(pEd.keyBits, 256)
+        assertTrue(pkiEvaluateCsr(pEd, 86400, pol).allowed)
+        noEdPol = PkiPolicy()
+        noEdPol.allowEd25519 = false
+        evNoEd = pkiEvaluateCsr(pEd, 86400, noEdPol)
+        assertFalse(evNoEd.allowed)
+        assertEq(evNoEd.violations[0].code, "PKI_KEY_ALG_DISALLOWED")
+    }
+    assertFalse(pkiEvaluateCert(x509ParseCertPem("bad"), pol).allowed)
+    assertFalse(pkiEvaluateCsr(x509ParseCsrPem("bad"), 86400, pol).allowed)
+
+    cliOut = path.join(iso, "cli_out")
+    assertEq(cmdDispatch(["cert", "csr", "create", "web", "--cn", "web.mesh.local", "--san", "web.mesh.local,10.5.5.5", "--key", "rsa", "--bits", "2048", "--out", cliOut]), 0)
+    assertEq(cmdDispatch(["cert", "csr", "inspect", path.join(cliOut, "web.csr.pem")]), 0)
+    assertEq(cmdDispatch(["cert", "csr"]), 1)
+    assertEq(cmdDispatch(["cert", "csr", "unknown"]), 1)
+    assertEq(cmdDispatch(["cert", "mtls", "issue", "gw", "--san", "gw.mesh.local", "--client", "cli-1", "--out", cliOut]), 0)
+    assertEq(cmdDispatch(["cert", "mtls", "verify", "--ca", path.join(cliOut, "gw-ca.crt.pem"), "--server", path.join(cliOut, "gw-server.crt.pem"), "--client", path.join(cliOut, "gw-client.crt.pem"), "--host", "gw.mesh.local", "--client-id", "cli-1"]), 0)
+    assertEq(cmdDispatch(["cert", "mtls", "verify", "--ca", path.join(cliOut, "gw-ca.crt.pem"), "--server", path.join(cliOut, "gw-server.crt.pem"), "--client", path.join(cliOut, "gw-client.crt.pem"), "--host", "evil.other"]), 1)
+    assertEq(cmdDispatch(["cert", "mtls"]), 1)
+    assertEq(cmdDispatch(["cert", "mtls", "unknown"]), 1)
+    assertEq(cmdDispatch(["cert", "policy", "unknown"]), 1)
+    assertEq(cmdDispatch(["cert", "verify-x509"]), 1)
+
+    removeDirTree(iso)
+}
+
+test "tamper-evident audit 1-byte tamper detection, zero-leak private key DLP, and atomic 0600 key writes" {
+    iso = makePkiSandbox("dlp_audit")
+
+    # 1. Atomic 0600 private file creation (both text and hex)
+    privTxt = path.join(iso, "secret.key")
+    privHex = path.join(iso, "secret.bin")
+    assertTrue(writePrivateFileAtomic(privTxt, "top-secret-key\n"))
+    assertTrue(writePrivateHexAtomic(privHex, "deadbeefcafebabe"))
+    assertEq(file.readAll(privTxt), "top-secret-key\n")
+    if !isWindows() {
+        assertEq(fileModeOctal(privTxt), "600")
+        assertEq(fileModeOctal(privHex), "600")
+    }
+
+    # 2. Zero-leak DLP masking across all PEM private key variants & JSON keyMaterial
+    pemRsa = "prefix\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEASECRET12345\nLINE2SECRET\n-----END RSA PRIVATE KEY-----\nsuffix"
+    pemEc = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIASECRETKEY\n-----END EC PRIVATE KEY-----"
+    pemPkcs8 = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49SECRET\n-----END PRIVATE KEY-----"
+    pemSsh = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAASECRET\n-----END OPENSSH PRIVATE KEY-----"
+    pemEnc = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0BBQ0SECRET\n-----END ENCRYPTED PRIVATE KEY-----"
+    pemEscaped = "{\"err\":\"leak -----BEGIN PRIVATE KEY-----\\nABCSECRET\\n-----END PRIVATE KEY----- done\"}"
+    jsonKm = "{\"name\":\"dev\",\"keyMaterial\":\"0123456789abcdef0123456789abcdef\"}"
+    pubCert = "-----BEGIN CERTIFICATE-----\nMIIBkTCB+wIJANotASecret\n-----END CERTIFICATE-----"
+
+    assertTrue(dlpContainsPrivateKey(pemRsa))
+    assertTrue(dlpContainsPrivateKey(pemEc))
+    assertTrue(dlpContainsPrivateKey(pemPkcs8))
+    assertTrue(dlpContainsPrivateKey(pemSsh))
+    assertTrue(dlpContainsPrivateKey(pemEnc))
+    assertTrue(dlpContainsPrivateKey(pemEscaped))
+    assertTrue(dlpContainsPrivateKey(jsonKm))
+    assertFalse(dlpContainsPrivateKey(pubCert))
+
+    mRsa = dlpMaskPrivateKeys(pemRsa)
+    assertFalse(mRsa.contains("SECRET12345"))
+    assertFalse(mRsa.contains("BEGIN RSA PRIVATE KEY"))
+    assertTrue(mRsa.contains("[REDACTED_PRIVATE_KEY]"))
+    assertTrue(mRsa.contains("prefix"))
+    assertTrue(mRsa.contains("suffix"))
+
+    assertFalse(dlpMaskPrivateKeys(pemEc).contains("SECRETKEY"))
+    assertFalse(dlpMaskPrivateKeys(pemPkcs8).contains("MIGHAgEAMBMG"))
+    assertFalse(dlpMaskPrivateKeys(pemSsh).contains("b3BlbnNzaC1rZXktdjE"))
+    assertFalse(dlpMaskPrivateKeys(pemEnc).contains("MIIFDjBABgkq"))
+    mEsc = dlpMaskPrivateKeys(pemEscaped)
+    assertFalse(mEsc.contains("ABCSECRET"))
+    assertTrue(mEsc.contains("[REDACTED_PRIVATE_KEY]"))
+    mKm = dlpMaskPrivateKeys(jsonKm)
+    assertFalse(mKm.contains("0123456789abcdef"))
+    assertTrue(mKm.contains("[REDACTED_PRIVATE_KEY]"))
+    assertEq(dlpMaskPrivateKeys(pubCert), pubCert)
+
+    # 3. Private keys NEVER leak into audit log or MCP responses
+    _ = certAuditAppend("key.ops", "info", "op", "peer-a", "10.0.0.1", "c1", "fp1", "allow", pemRsa, jsonKm)
+    _ = certAuditAppend("key.ops2", "info", "op", "peer-b", "10.0.0.2", "c2", "fp2", "allow", pemSsh, "ok")
+    _ = certAuditAppend("key.ops3", "warn", "op", "peer-c", "10.0.0.3", "c3", "fp3", "deny", "blocked", pemEc)
+    auditRaw = file.readAll(uppedCertAuditFile())
+    assertFalse(auditRaw.contains("SECRET12345"))
+    assertFalse(auditRaw.contains("b3BlbnNzaC1rZXktdjE"))
+    assertFalse(auditRaw.contains("SECRETKEY"))
+    assertFalse(auditRaw.contains("0123456789abcdef"))
+    assertFalse(auditRaw.contains("BEGIN RSA PRIVATE KEY"))
+    assertTrue(auditRaw.contains("[REDACTED_PRIVATE_KEY]"))
+    if !isWindows() { assertEq(fileModeOctal(uppedCertAuditFile()), "600") }
+
+    # MCP responses mask private keys automatically
+    rMcp1 = certMcpTextResult("output " + pemRsa, false).stringify()
+    assertFalse(rMcp1.contains("SECRET12345"))
+    assertTrue(rMcp1.contains("[REDACTED_PRIVATE_KEY]"))
+    rMcp2 = mcpToolTextResult("resp " + pemPkcs8, false).stringify()
+    assertFalse(rMcp2.contains("MIGHAgEAMBMG"))
+    assertTrue(rMcp2.contains("[REDACTED_PRIVATE_KEY]"))
+    rMcpRpc = mcpHandleRequest("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_cert_manage\",\"arguments\":{\"action\":\"lockdown_on\",\"reason\":\"incident " + pemEc.replace("\n", "\\n") + "\"}}}")
+    assertFalse(rMcpRpc.contains("SECRETKEY"))
+    _ = mcpHandleRequest("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"upped_cert_manage\",\"arguments\":{\"action\":\"lockdown_off\"}}}")
+
+    # 4. Tamper-evident hash chain verification + 1-byte tamper detection across all vectors
+    vrOk = certAuditVerify()
+    assertTrue(vrOk.ok)
+    assertTrue(vrOk.entriesChecked >= 3)
+    assertEq(cmdDispatch(["audit", "verify"]), 0)
+
+    cleanAudit = file.readAll(uppedCertAuditFile())
+
+    # Tamper A: flip 1 byte in reason ("blocked" -> "blockee")
+    file.writeAll(uppedCertAuditFile(), cleanAudit.replace("blocked", "blockee"))
+    vrA = certAuditVerify()
+    assertFalse(vrA.ok)
+    assertTrue(vrA.message.contains("tampered"))
+    assertEq(cmdDispatch(["audit", "verify"]), 1)
+
+    # Tamper B: append 1 trailing space byte on line 1 (canonical JSON check catches even whitespace tamper!)
+    lines = cleanAudit.split("\n")
+    lines[0] = lines[0] + " "
+    file.writeAll(uppedCertAuditFile(), lines.join("\n"))
+    vrB = certAuditVerify()
+    assertFalse(vrB.ok)
+    assertTrue(vrB.message.contains("tampered"))
+
+    # Tamper C: delete middle entry (breaks seq/prevHash chain!)
+    lines2 = cleanAudit.split("\n")
+    kept = List<str>()
+    for i in range(len(lines2)) {
+        if i != 1 && lines2[i].trim() != "" { kept.push(lines2[i]) }
+    }
+    file.writeAll(uppedCertAuditFile(), kept.join("\n") + "\n")
+    vrC = certAuditVerify()
+    assertFalse(vrC.ok)
+    assertTrue(vrC.message.contains("broken hash chain"))
+
+    # Tamper D: corrupt 1 byte of JSON syntax
+    file.writeAll(uppedCertAuditFile(), "{" + cleanAudit)
+    vrD = certAuditVerify()
+    assertFalse(vrD.ok)
+    assertTrue(vrD.message.contains("corrupt JSON"))
+
+    # Restore clean audit -> valid again
+    file.writeAll(uppedCertAuditFile(), cleanAudit)
+    assertTrue(certAuditVerify().ok)
+    assertEq(cmdDispatch(["audit", "verify"]), 0)
+
+    removeDirTree(iso)
+}
+
+test "zero-downtime key rotation: dual-cert overlap, reload hook, and atomic rollback preserving active key" {
+    iso = makePkiSandbox("rotation")
+
+    orig = certIssueDevice("prod-api", "prod-api", 86400, ["prod*"])
+    assertTrue(orig.id != "")
+    assertTrue(certSetSans(orig.id, ["prod.example.com"]))
+    origFp = orig.fingerprint
+    origBytes = file.readAll(orig.filePath)
+    if !isWindows() { assertEq(fileModeOctal(orig.filePath), "600") }
+
+    # 1. Rotation failure: missing replacement file -> atomic rollback preserves active key untouched
+    rMiss = certRotateGraceful(orig.id, path.join(iso, "does-not-exist.pem"), 86400, 3600, "", "test-miss")
+    assertFalse(rMiss.ok)
+    assertTrue(rMiss.rolledBack)
+    afterMiss = certFind(orig.id)
+    assertEq(afterMiss.status, "active")
+    assertEq(afterMiss.fingerprint, origFp)
+    assertEq(file.readAll(afterMiss.filePath), origBytes)
+
+    # 2. Rotation failure: reload hook exits non-zero -> full atomic rollback, zero orphaned certs
+    failHook = "exit 7"
+    if isWindows() { failHook = "cmd /c exit 7" }
+    beforeCount = len(certList(true))
+    rHookFail = certRotateGraceful(orig.id, "", 86400, 3600, failHook, "test-hook-fail")
+    assertFalse(rHookFail.ok)
+    assertTrue(rHookFail.rolledBack)
+    assertTrue(rHookFail.message.contains("atomically preserved"))
+    assertEq(len(certList(true)), beforeCount)
+    afterHookFail = certFind(orig.id)
+    assertEq(afterHookFail.status, "active")
+    assertEq(afterHookFail.fingerprint, origFp)
+    assertEq(afterHookFail.replacedBy, "")
+    assertEq(file.readAll(afterHookFail.filePath), origBytes)
+    assertTrue(certAuditVerify().ok)
+
+    # 3. Zero-downtime rotation with dual-cert overlap + passing reload hook
+    hookMarker = path.join(iso, "reloaded.txt")
+    okHook = "echo reloaded > " + shellQuote(hookMarker)
+    if isWindows() { okHook = "cmd /c echo reloaded > \"" + hookMarker.replace("/", "\\") + "\"" }
+    rOk = certRotateGraceful(orig.id, "", 86400, 3600, okHook, "zero-downtime-rollover")
+    assertTrue(rOk.ok)
+    assertFalse(rOk.rolledBack)
+    assertTrue(rOk.overlapUntil > time.nowSec())
+    assertTrue(file.exists(hookMarker))
+    assertTrue(rOk.newRecord.id != orig.id)
+    assertEq(rOk.newRecord.replaces, orig.id)
+    if !isWindows() { assertEq(fileModeOctal(rOk.newRecord.filePath), "600") }
+
+    # Both new cert (active) AND old cert (overlapping) are accepted during overlap window!
+    oldAfter = certFind(orig.id)
+    assertEq(oldAfter.status, "overlapping")
+    assertEq(oldAfter.replacedBy, rOk.newRecord.id)
+    decOld = certEvaluateAccess("prod.example.com", "127.0.0.1", orig.id, "", false, false)
+    assertTrue(decOld.allowed)
+    decNew = certEvaluateAccess("prod.example.com", "127.0.0.1", rOk.newRecord.id, "", false, false)
+    assertTrue(decNew.allowed)
+
+    # Once overlap window passes, old cert transitions to expired and is rejected!
+    regDoc = certLoadRegistry()
+    cs = regDoc.get("certs")
+    oldJ = cs.get(orig.id)
+    oldJ.setInt("overlapUntil", time.nowSec() - 10)
+    cs.set(orig.id, oldJ)
+    regDoc.set("certs", cs)
+    certSaveRegistry(regDoc)
+
+    oldExp = certFind(orig.id)
+    assertEq(oldExp.status, "expired")
+    decExp = certEvaluateAccess("prod.example.com", "127.0.0.1", orig.id, "", false, false)
+    assertFalse(decExp.allowed)
+    assertEq(decExp.code, "expired")
+
+    # CLI rotation with --overlap
+    assertEq(cmdDispatch(["cert", "rotate", rOk.newRecord.id, "--ttl", "86400", "--overlap", "1800"]), 0)
+    assertTrue(certAuditVerify().ok)
+
+    removeDirTree(iso)
+}
+
+test "router failure policy fallback and circuit breaker state machine (closed -> open -> half-open -> closed)" {
+    iso = makePkiSandbox("router_cb")
+    binDir = path.join(iso, "bins")
+    file.mkdirAll(binDir)
+    c1File = path.join(iso, "c1.cnt")
+    c2File = path.join(iso, "c2.cnt")
+    c3File = path.join(iso, "c3.cnt")
+
+    failBin = makeMockAgentScript(binDir, "fail_agent", 1, "primary-down", c1File)
+    okBin = makeMockAgentScript(binDir, "ok_agent", 0, "fallback-ok", c2File)
+    thirdBin = makeMockAgentScript(binDir, "third_agent", 0, "third-ok", c3File)
+
+    cfg = RouteConfig(1, true, [
+        RouteRule("claude", "claude-sonnet-4", 1, 500000, true, "safe", List<str>(), failBin),
+        RouteRule("gemini", "gemini-3.5-flash", 2, 500000, true, "safe", List<str>(), okBin),
+        RouteRule("codex", "gpt-5-codex", 3, 500000, true, "safe", List<str>(), thirdBin)
+    ])
+    cfg.cbThreshold = 2
+    cfg.cbCooldownSec = 60
+    assertTrue(routeSaveConfig(cfg))
+    assertTrue(routeCbReset(""))
+
+    # Attempt 1: primary fails (failures=1, still closed) -> policy fallback succeeds on gemini
+    r1 = routeExecuteTagged("test prompt 1", "", "", "", "", List<str>(), false)
+    assertTrue(r1.ok)
+    assertEq(r1.agent, "gemini")
+    assertTrue(r1.fallbackUsed)
+    assertEq(r1.attempts, 2)
+    assertEq(routeCbState("claude", time.nowSec()), "closed")
+    assertEq(routeCbGet("claude").failures, 1)
+
+    # Attempt 2: primary fails 2nd time -> circuit OPENS (threshold=2), fallback succeeds on gemini
+    r2 = routeExecuteTagged("test prompt 2", "", "", "", "", List<str>(), false)
+    assertTrue(r2.ok)
+    assertEq(r2.agent, "gemini")
+    assertTrue(r2.fallbackUsed)
+    assertEq(r2.attempts, 2)
+    assertTrue(routeCbIsOpen("claude", time.nowSec()))
+    assertEq(routeCbState("claude", time.nowSec()), "open")
+    assertTrue(routeCbRemainingCooldown("claude", time.nowSec()) > 0)
+
+    # Explain & table report claude as circuit-open and select gemini directly
+    expOpen = routeExplain(routeLoadConfig(), "test prompt 3", "", "", "", "", false)
+    assertTrue(expOpen.ok)
+    assertEq(expOpen.selectedAgent, "gemini")
+    assertEq(expOpen.rows[0].agent, "claude")
+    assertEq(expOpen.rows[0].status, "circuit-open")
+    assertTrue(routeFormatExplain(expOpen).contains("circuit-open"))
+    assertTrue(routeFormatExplainJson(expOpen).contains("circuit-open"))
+    assertTrue(routeFormatTable(routeLoadConfig()).contains("circuit-open"))
+    assertTrue(routeFormatJson(routeLoadConfig()).contains("\"circuitOpen\":true"))
+
+    # Attempt 3: while circuit is OPEN, claude is SKIPPED completely (attempts == 1, c1File still has only 2 hits!)
+    r3 = routeExecuteTagged("test prompt 3", "", "", "", "", List<str>(), false)
+    assertTrue(r3.ok)
+    assertEq(r3.agent, "gemini")
+    assertFalse(r3.fallbackUsed)
+    assertEq(r3.attempts, 1)
+    hitsBefore = file.readAll(c1File).trim().split("\n")
+    assertEq(len(hitsBefore), 2)
+
+    # Half-open transition after cooldown elapses -> failure re-opens, success closes
+    eNow = routeCbGet("claude")
+    assertEq(routeCbStateAt(eNow, eNow.openedAt + 10), "open")
+    assertEq(routeCbStateAt(eNow, eNow.openedAt + 65), "half-open")
+
+    # Failure during half-open immediately re-opens circuit
+    reOpenState = routeCbRecordFailure("claude", "probe-failed", 2, 60, eNow.openedAt + 65)
+    assertEq(reOpenState, "open")
+    assertTrue(routeCbIsOpen("claude", eNow.openedAt + 70))
+
+    # Success closes circuit and resets failure counter
+    routeCbRecordSuccess("claude")
+    assertEq(routeCbState("claude", time.nowSec()), "closed")
+    assertEq(routeCbGet("claude").failures, 0)
+
+    # CLI circuit breaker reset & config validation
+    assertTrue(routeSetCircuitConfig(3, 45))
+    assertEq(routeLoadConfig().cbThreshold, 3)
+    assertEq(routeLoadConfig().cbCooldownSec, 45)
+    assertFalse(routeSetCircuitConfig(0, 10))
+    assertEq(cmdDispatch(["route", "cb"]), 0)
+    assertEq(cmdDispatch(["route", "cb", "reset", "claude"]), 0)
+    assertEq(cmdDispatch(["route", "reset"]), 0)
+
+    removeDirTree(iso)
+}

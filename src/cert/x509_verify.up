@@ -1,0 +1,568 @@
+# X.509v3 chain verification, RFC 6125 SAN/IP matching, CRL/OCSP checks, PKCS#10 CSR, and mTLS operations
+
+import os
+import file
+import path
+import time
+import crypto
+import process
+import isWindows, hasCommand, shellQuote, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
+import ipIsValid, ipNormalize, ipMatchesCidr from cert_net
+import X509ParsedCert, X509ParsedCsr, X509ParsedCrl, x509ParseCertPem, x509ParseCsrPem, x509ParseCrlPem from cert.x509_asn1
+import PkiPolicy, PkiPolicyEvalResult, pkiEvaluateCert, pkiLoadPolicy from cert.pki_policy
+
+class X509VerifyOptions {
+    nowSec: int
+    clockSkewSec: int
+    expectedHost: str
+    requiredEku: str
+    requiredKeyUsage: str
+    crlPems: List<str>
+    ocspStatus: str
+    verifyCryptoSig: bool
+    enforcePolicy: bool
+    policy: PkiPolicy
+
+    func init() {
+        this.nowSec = 0
+        this.clockSkewSec = 60
+        this.expectedHost = ""
+        this.requiredEku = ""
+        this.requiredKeyUsage = ""
+        this.crlPems = List<str>()
+        this.ocspStatus = ""
+        this.verifyCryptoSig = true
+        this.enforcePolicy = false
+        this.policy = PkiPolicy()
+    }
+}
+
+class X509VerifyResult {
+    ok: bool
+    code: str
+    message: str
+    remediation: str
+    chainLength: int
+    leaf: X509ParsedCert
+    errors: List<str>
+
+    func init() {
+        this.ok = false
+        this.code = ""
+        this.message = ""
+        this.remediation = ""
+        this.chainLength = 0
+        this.leaf = X509ParsedCert()
+        this.errors = List<str>()
+    }
+
+    func fail(code: str, msg: str, fix: str) {
+        if this.code == "" {
+            this.code = code
+            this.message = msg
+            this.remediation = fix
+        }
+        this.ok = false
+        this.errors.push("[" + code + "] " + msg)
+    }
+}
+
+class OcspCheckResult {
+    ok: bool
+    status: str
+    code: str
+    message: str
+
+    func init(ok: bool, status: str, code: str, message: str) {
+        this.ok = ok
+        this.status = status
+        this.code = code
+        this.message = message
+    }
+}
+
+class CsrCreateResult {
+    ok: bool
+    keyPath: str
+    csrPath: str
+    csrPem: str
+    err: str
+
+    func init() {
+        this.ok = false
+        this.keyPath = ""
+        this.csrPath = ""
+        this.csrPem = ""
+        this.err = ""
+    }
+}
+
+class MtlsBundle {
+    ok: bool
+    caCertPath: str
+    caKeyPath: str
+    serverCertPath: str
+    serverKeyPath: str
+    clientCertPath: str
+    clientKeyPath: str
+    caCertPem: str
+    serverCertPem: str
+    clientCertPem: str
+    err: str
+
+    func init() {
+        this.ok = false
+        this.caCertPath = ""
+        this.caKeyPath = ""
+        this.serverCertPath = ""
+        this.serverKeyPath = ""
+        this.clientCertPath = ""
+        this.clientKeyPath = ""
+        this.caCertPem = ""
+        this.serverCertPem = ""
+        this.clientCertPem = ""
+        this.err = ""
+    }
+}
+
+func x509FindOpenSsl() -> str {
+    if hasCommand("openssl") { return "openssl" }
+    if isWindows() {
+        cands = [
+            "C:\\Program Files\\Git\\usr\\bin\\openssl.exe",
+            "C:\\Program Files\\OpenSSL-Win64\\bin\\openssl.exe"
+        ]
+        for i in range(len(cands)) {
+            if file.exists(cands[i]) { return cands[i] }
+        }
+    }
+    return ""
+}
+
+func x509RunOpenSsl(args: str) -> int {
+    bin = x509FindOpenSsl()
+    if bin == "" { return 127 }
+    redir = " >/dev/null 2>&1"
+    if isWindows() { redir = " >NUL 2>&1" }
+    return process.exec(shellQuote(bin) + " " + args + redir)
+}
+
+func x509CaptureOpenSsl(args: str) -> str {
+    bin = x509FindOpenSsl()
+    if bin == "" { return "" }
+    redir = " 2>&1"
+    return process.capture(shellQuote(bin) + " " + args + redir)
+}
+
+func x509ListContains(items: List<str>, needle: str) -> bool {
+    nLow = needle.trim().toLower()
+    for i in range(len(items)) {
+        if items[i].trim().toLower() == nLow { return true }
+    }
+    return false
+}
+
+func x509SanDnsMatch(pattern: str, host: str) -> bool {
+    p = pattern.trim().toLower()
+    h = host.trim().toLower()
+    if p == "" || h == "" { return false }
+    if p == h { return true }
+    # RFC 6125: wildcard only in leftmost label, matches exactly one non-empty label
+    if p.startsWith("*.") && len(p) > 2 {
+        suffix = p.slice(1, len(p))
+        if suffix.contains("*") { return false }
+        if h.endsWith(suffix) && len(h) > len(suffix) {
+            label = h.slice(0, len(h) - len(suffix))
+            if label != "" && !label.contains(".") { return true }
+        }
+    }
+    return false
+}
+
+func x509MatchHost(cert: X509ParsedCert, expectedHost: str) -> bool {
+    h = expectedHost.trim()
+    if h == "" { return true }
+    if ipIsValid(h) {
+        normH = ipNormalize(h)
+        for i in range(len(cert.ipSans)) {
+            if ipMatchesCidr(cert.ipSans[i], normH) { return true }
+        }
+        return false
+    }
+    if len(cert.dnsSans) > 0 {
+        for i in range(len(cert.dnsSans)) {
+            if x509SanDnsMatch(cert.dnsSans[i], h) { return true }
+        }
+        return false
+    }
+    if cert.subjectCn != "" {
+        return x509SanDnsMatch(cert.subjectCn, h)
+    }
+    return false
+}
+
+func x509CheckTimeWindow(cert: X509ParsedCert, nowSec: int, skewSec: int, res: X509VerifyResult) {
+    if cert.notBefore > 0 && nowSec + skewSec < cert.notBefore {
+        res.fail("X509_NOT_YET_VALID", "certificate '" + cert.subjectCn + "' is not valid before " + str(cert.notBefore) + " (now=" + str(nowSec) + ", skew=" + str(skewSec) + "s)", "check system clock or re-issue with valid NotBefore")
+    }
+    if cert.notAfter > 0 && nowSec - skewSec > cert.notAfter {
+        res.fail("X509_EXPIRED", "certificate '" + cert.subjectCn + "' expired at " + str(cert.notAfter) + " (now=" + str(nowSec) + ", skew=" + str(skewSec) + "s)", "rotate certificate with `upped cert rotate`")
+    }
+}
+
+func x509CheckCrlRevoked(cert: X509ParsedCert, crlPems: List<str>) -> bool {
+    if cert.serialHex == "" || len(crlPems) == 0 { return false }
+    sUp = cert.serialHex.toUpper()
+    for i in range(len(crlPems)) {
+        crl = x509ParseCrlPem(crlPems[i])
+        if !crl.valid { continue }
+        if crl.issuerDn != "" && cert.issuerDn != "" && crl.issuerDn != cert.issuerDn { continue }
+        for k in range(len(crl.revokedSerials)) {
+            if crl.revokedSerials[k].toUpper() == sUp { return true }
+        }
+    }
+    return false
+}
+
+func x509ParseOcspStatusText(rawOut: str) -> OcspCheckResult {
+    low = rawOut.toLower()
+    if low.contains(": revoked") || low == "revoked" {
+        return OcspCheckResult(false, "revoked", "X509_REVOKED_OCSP", "certificate revoked according to OCSP responder")
+    }
+    if low.contains(": good") || low == "good" {
+        return OcspCheckResult(true, "good", "OCSP_GOOD", "OCSP responder confirmed certificate status is good")
+    }
+    if low.contains(": unknown") || low == "unknown" {
+        return OcspCheckResult(false, "unknown", "X509_OCSP_UNKNOWN", "OCSP responder returned unknown status")
+    }
+    return OcspCheckResult(false, "error", "X509_OCSP_ERROR", "failed to parse OCSP responder response")
+}
+
+func x509CheckOcsp(certPem: str, issuerPem: str, ocspUrl: str, mockStatus: str) -> OcspCheckResult {
+    if mockStatus.trim() != "" {
+        return x509ParseOcspStatusText(mockStatus.trim())
+    }
+    if ocspUrl.trim() == "" {
+        return OcspCheckResult(true, "skipped", "OCSP_SKIPPED", "no OCSP responder URL configured")
+    }
+    bin = x509FindOpenSsl()
+    if bin == "" {
+        return OcspCheckResult(false, "error", "X509_OCSP_ERROR", "openssl binary not available for OCSP query")
+    }
+    tmp = path.join(file.tempDir(), "upped-ocsp-" + crypto.randomHex(4))
+    _ = file.mkdirAll(tmp)
+    cFile = path.join(tmp, "leaf.pem")
+    iFile = path.join(tmp, "issuer.pem")
+    _ = file.writeAll(cFile, certPem)
+    _ = file.writeAll(iFile, issuerPem)
+    out = x509CaptureOpenSsl("ocsp -issuer " + shellQuote(iFile) + " -cert " + shellQuote(cFile) + " -url " + shellQuote(ocspUrl) + " -noverify")
+    removeDirTree(tmp)
+    return x509ParseOcspStatusText(out)
+}
+
+func x509VerifyCryptoSignatures(leafPem: str, interPems: List<str>, rootPems: List<str>) -> str {
+    bin = x509FindOpenSsl()
+    if bin == "" { return "" }
+    tmp = path.join(file.tempDir(), "upped-x509v-" + crypto.randomHex(4))
+    _ = file.mkdirAll(tmp)
+    leafFile = path.join(tmp, "leaf.pem")
+    rootsFile = path.join(tmp, "roots.pem")
+    _ = file.writeAll(leafFile, leafPem)
+    _ = file.writeAll(rootsFile, rootPems.join("\n") + "\n")
+    untrustedFlag = ""
+    if len(interPems) > 0 {
+        intFile = path.join(tmp, "ints.pem")
+        _ = file.writeAll(intFile, interPems.join("\n") + "\n")
+        untrustedFlag = " -untrusted " + shellQuote(intFile)
+    }
+    out = x509CaptureOpenSsl("verify -no_check_time -CAfile " + shellQuote(rootsFile) + untrustedFlag + " " + shellQuote(leafFile))
+    removeDirTree(tmp)
+    if out.contains(": OK") { return "" }
+    return out.trim()
+}
+
+func x509BuildOrderedChain(leaf: X509ParsedCert, inters: List<X509ParsedCert>, roots: List<X509ParsedCert>, res: X509VerifyResult) -> List<X509ParsedCert> {
+    chain = List<X509ParsedCert>()
+    chain.push(leaf)
+    cur = leaf
+    depth = 0
+    while depth < 12 {
+        depth += 1
+        # Check trusted roots first
+        for ri in range(len(roots)) {
+            rt = roots[ri]
+            if rt.valid && rt.subjectDn == cur.issuerDn {
+                if !cur.isSelfIssued || rt.serialHex == cur.serialHex {
+                    chain.push(rt)
+                    return chain
+                }
+            }
+        }
+        # Otherwise look for an intermediate whose subjectDn matches cur.issuerDn
+        foundInt = false
+        for ii in range(len(inters)) {
+            ic = inters[ii]
+            if ic.valid && ic.subjectDn == cur.issuerDn && ic.serialHex != cur.serialHex {
+                chain.push(ic)
+                cur = ic
+                foundInt = true
+                break
+            }
+        }
+        if !foundInt { break }
+    }
+    res.fail("X509_UNTRUSTED_ROOT", "certificate chain for '" + leaf.subjectCn + "' does not terminate at a trusted root CA", "provide a trusted CA bundle via --ca <root.pem>")
+    return chain
+}
+
+func x509VerifyChainConstraints(chain: List<X509ParsedCert>, nowSec: int, skewSec: int, crlPems: List<str>, res: X509VerifyResult) {
+    # chain[0] = leaf, chain[1..n-2] = intermediates, chain[n-1] = trusted root
+    for idx in range(len(chain)) {
+        c = chain[idx]
+        x509CheckTimeWindow(c, nowSec, skewSec, res)
+        if x509CheckCrlRevoked(c, crlPems) {
+            res.fail("X509_REVOKED_CRL", "certificate '" + c.subjectCn + "' (serial " + c.serialHex + ") is revoked in CRL", "rotate certificate immediately with `upped cert rotate`")
+        }
+        if idx > 0 {
+            if !c.isCa {
+                res.fail("X509_CA_CONSTRAINT", "issuer certificate '" + c.subjectCn + "' does not have BasicConstraints CA=TRUE", "sign with a valid CA certificate")
+            }
+            if c.hasKeyUsage && !x509ListContains(c.keyUsages, "keyCertSign") {
+                res.fail("X509_KEY_USAGE_MISMATCH", "CA certificate '" + c.subjectCn + "' lacks keyCertSign KeyUsage", "re-issue CA with keyCertSign KeyUsage")
+            }
+            # Count non-self-issued intermediate CAs below this CA (indices 1 .. idx-1)
+            subIntermediates = idx - 1
+            if c.pathLenConstraint >= 0 && subIntermediates > c.pathLenConstraint {
+                res.fail("X509_PATHLEN_EXCEEDED", "CA '" + c.subjectCn + "' pathLenConstraint=" + str(c.pathLenConstraint) + " exceeded by " + str(subIntermediates) + " subordinate CA(s)", "shorten CA chain or increase pathLenConstraint")
+            }
+        }
+    }
+}
+
+func x509VerifyChain(leafPem: str, interPems: List<str>, rootPems: List<str>, opts: X509VerifyOptions) -> X509VerifyResult {
+    res = X509VerifyResult()
+    leaf = x509ParseCertPem(leafPem)
+    res.leaf = leaf
+    if !leaf.valid {
+        res.fail("X509_PARSE_ERROR", "failed to parse leaf X.509 certificate: " + leaf.parseErr, "provide a valid PEM certificate")
+        return res
+    }
+    now = opts.nowSec
+    if now <= 0 { now = time.nowSec() }
+
+    inters = List<X509ParsedCert>()
+    for i in range(len(interPems)) { inters.push(x509ParseCertPem(interPems[i])) }
+    roots = List<X509ParsedCert>()
+    for i in range(len(rootPems)) { roots.push(x509ParseCertPem(rootPems[i])) }
+
+    res.ok = true
+    chain = x509BuildOrderedChain(leaf, inters, roots, res)
+    res.chainLength = len(chain)
+    x509VerifyChainConstraints(chain, now, opts.clockSkewSec, opts.crlPems, res)
+
+    if opts.expectedHost.trim() != "" && !x509MatchHost(leaf, opts.expectedHost) {
+        res.fail("X509_SAN_MISMATCH", "host '" + opts.expectedHost + "' does not match certificate SANs (dns=" + leaf.dnsSans.join(",") + ", ip=" + leaf.ipSans.join(",") + ")", "re-issue certificate including --san " + opts.expectedHost)
+    }
+    if opts.requiredEku.trim() != "" {
+        if len(leaf.extKeyUsages) == 0 || !x509ListContains(leaf.extKeyUsages, opts.requiredEku) {
+            res.fail("X509_EKU_MISMATCH", "certificate lacks required ExtendedKeyUsage '" + opts.requiredEku + "' (found: [" + leaf.extKeyUsages.join(", ") + "])", "re-issue certificate with EKU=" + opts.requiredEku)
+        }
+    }
+    if opts.requiredKeyUsage.trim() != "" {
+        if len(leaf.keyUsages) == 0 || !x509ListContains(leaf.keyUsages, opts.requiredKeyUsage) {
+            res.fail("X509_KEY_USAGE_MISMATCH", "certificate lacks required KeyUsage '" + opts.requiredKeyUsage + "'", "re-issue certificate with KeyUsage=" + opts.requiredKeyUsage)
+        }
+    }
+    if opts.ocspStatus.trim() != "" {
+        ocspRes = x509ParseOcspStatusText(opts.ocspStatus.trim())
+        if !ocspRes.ok {
+            res.fail(ocspRes.code, ocspRes.message, "revoke and rotate certificate with `upped cert rotate`")
+        }
+    }
+    if opts.enforcePolicy {
+        polRes = pkiEvaluateCert(leaf, opts.policy)
+        if !polRes.allowed {
+            for vi in range(len(polRes.violations)) {
+                v = polRes.violations[vi]
+                res.fail(v.code, v.message, v.fixCmd)
+            }
+        }
+    }
+    if opts.verifyCryptoSig && len(rootPems) > 0 && res.code != "X509_UNTRUSTED_ROOT" {
+        sigErr = x509VerifyCryptoSignatures(leafPem, interPems, rootPems)
+        if sigErr != "" {
+            res.fail("X509_SIG_INVALID", "cryptographic signature verification failed: " + sigErr, "verify certificate chain integrity and CA signature")
+        }
+    }
+    if res.ok {
+        res.code = "X509_VALID"
+        res.message = "X.509 chain verified (" + str(res.chainLength) + " cert(s), subject=" + leaf.subjectCn + ")"
+    }
+    return res
+}
+
+func x509BuildSanExtLine(sans: List<str>) -> str {
+    parts = List<str>()
+    for i in range(len(sans)) {
+        s = sans[i].trim()
+        if s == "" { continue }
+        if ipIsValid(s) { parts.push("IP:" + ipNormalize(s)) }
+        else { parts.push("DNS:" + s) }
+    }
+    return parts.join(",")
+}
+
+func x509GenPrivateKeyAtomic(keyPath: str, keyType: str, rsaBits: int) -> bool {
+    tmpKey = keyPath + ".gen." + crypto.randomHex(4)
+    kt = keyType.trim().toLower()
+    if kt == "" { kt = "ecdsa" }
+    rc = 1
+    if kt == "rsa" {
+        bits = rsaBits
+        if bits <= 0 { bits = 2048 }
+        rc = x509RunOpenSsl("genrsa -out " + shellQuote(tmpKey) + " " + str(bits))
+    } else if kt == "ed25519" {
+        rc = x509RunOpenSsl("genpkey -algorithm ED25519 -out " + shellQuote(tmpKey))
+    } else {
+        rc = x509RunOpenSsl("ecparam -name prime256v1 -genkey -noout -out " + shellQuote(tmpKey))
+    }
+    if rc != 0 || !file.exists(tmpKey) {
+        _ = file.remove(tmpKey)
+        return false
+    }
+    keyPem = file.readAll(tmpKey)
+    _ = file.remove(tmpKey)
+    return writePrivateFileAtomic(keyPath, keyPem)
+}
+
+func x509GenerateCsr(outDir: str, name: str, cn: str, sans: List<str>, keyType: str, keyBits: int) -> CsrCreateResult {
+    res = CsrCreateResult()
+    if x509FindOpenSsl() == "" {
+        res.err = "openssl binary not found on PATH"
+        return res
+    }
+    _ = file.mkdirAll(outDir)
+    keyPath = path.join(outDir, name + ".key.pem")
+    csrPath = path.join(outDir, name + ".csr.pem")
+    cnfPath = path.join(outDir, "." + name + ".csr.cnf")
+    if !x509GenPrivateKeyAtomic(keyPath, keyType, keyBits) {
+        res.err = "failed to generate private key (" + keyType + ")"
+        return res
+    }
+    sanLine = x509BuildSanExtLine(sans)
+    cnf = "[req]\ndistinguished_name = dn\nprompt = no\n"
+    if sanLine != "" { cnf = cnf + "req_extensions = v3_req\n" }
+    cnf = cnf + "\n[dn]\nCN = " + cn + "\n"
+    if sanLine != "" { cnf = cnf + "\n[v3_req]\nsubjectAltName = " + sanLine + "\n" }
+    _ = file.writeAll(cnfPath, cnf)
+    rc = x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -out " + shellQuote(csrPath) + " -config " + shellQuote(cnfPath))
+    _ = file.remove(cnfPath)
+    if rc != 0 || !file.exists(csrPath) {
+        res.err = "failed to create PKCS#10 CSR"
+        return res
+    }
+    setPrivateFilePerms(keyPath)
+    res.ok = true
+    res.keyPath = keyPath
+    res.csrPath = csrPath
+    res.csrPem = file.readAll(csrPath)
+    return res
+}
+
+func x509InspectCsr(csrPem: str) -> X509ParsedCsr {
+    return x509ParseCsrPem(csrPem)
+}
+
+func x509SignLeafFromCa(caCertPath: str, caKeyPath: str, outDir: str, prefix: str, cn: str, sans: List<str>, eku: str, days: int, keyType: str, rsaBits: int, hashAlg: str) -> List<str> {
+    # Returns [certPath, keyPath] or empty list on failure
+    keyPath = path.join(outDir, prefix + ".key.pem")
+    csrPath = path.join(outDir, prefix + ".csr.pem")
+    certPath = path.join(outDir, prefix + ".crt.pem")
+    extPath = path.join(outDir, "." + prefix + ".ext.cnf")
+    if !x509GenPrivateKeyAtomic(keyPath, keyType, rsaBits) { return List<str>() }
+    if x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -subj " + shellQuote("/CN=" + cn) + " -out " + shellQuote(csrPath)) != 0 {
+        return List<str>()
+    }
+    sanLine = x509BuildSanExtLine(sans)
+    ext = "[v3_leaf]\nbasicConstraints = CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n"
+    if eku != "" { ext = ext + "extendedKeyUsage = " + eku + "\n" }
+    if sanLine != "" { ext = ext + "subjectAltName = " + sanLine + "\n" }
+    _ = file.writeAll(extPath, ext)
+    hFlag = "-sha256"
+    if hashAlg == "sha1" { hFlag = "-sha1" }
+    else if hashAlg == "sha384" { hFlag = "-sha384" }
+    dStr = str(days)
+    if days <= 0 { dStr = "30" }
+    cmd = "x509 -req -in " + shellQuote(csrPath) + " -CA " + shellQuote(caCertPath) + " -CAkey " + shellQuote(caKeyPath) + " -CAcreateserial -out " + shellQuote(certPath) + " -days " + dStr + " " + hFlag + " -extfile " + shellQuote(extPath) + " -extensions v3_leaf"
+    rc = x509RunOpenSsl(cmd)
+    _ = file.remove(csrPath)
+    _ = file.remove(extPath)
+    if rc != 0 || !file.exists(certPath) { return List<str>() }
+    setPrivateFilePerms(keyPath)
+    return [certPath, keyPath]
+}
+
+func x509IssueMtlsBundle(outDir: str, name: str, serverSans: List<str>, clientCn: str, ttlDays: int, keyType: str) -> MtlsBundle {
+    b = MtlsBundle()
+    if x509FindOpenSsl() == "" { b.err = "openssl binary not found on PATH"; return b }
+    _ = file.mkdirAll(outDir)
+    caKey = path.join(outDir, name + "-ca.key.pem")
+    caCert = path.join(outDir, name + "-ca.crt.pem")
+    caExt = path.join(outDir, "." + name + "-ca.cnf")
+    if !x509GenPrivateKeyAtomic(caKey, keyType, 2048) { b.err = "failed to generate CA key"; return b }
+    _ = file.writeAll(caExt, "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = v3_ca\n[dn]\nCN = " + name + " Root CA\n[v3_ca]\nbasicConstraints = critical, CA:TRUE, pathlen:1\nkeyUsage = critical, keyCertSign, cRLSign\n")
+    dStr = str(ttlDays)
+    if ttlDays <= 0 { dStr = "30" }
+    if x509RunOpenSsl("req -x509 -new -key " + shellQuote(caKey) + " -out " + shellQuote(caCert) + " -days " + dStr + " -sha256 -config " + shellQuote(caExt)) != 0 {
+        _ = file.remove(caExt)
+        b.err = "failed to issue root CA certificate"
+        return b
+    }
+    _ = file.remove(caExt)
+
+    srvCn = name + ".local"
+    if len(serverSans) > 0 { srvCn = serverSans[0] }
+    cliCn = clientCn.trim()
+    if cliCn == "" { cliCn = name + "-client" }
+    srvPair = x509SignLeafFromCa(caCert, caKey, outDir, name + "-server", srvCn, serverSans, "serverAuth", ttlDays, keyType, 2048, "sha256")
+    cliPair = x509SignLeafFromCa(caCert, caKey, outDir, name + "-client", cliCn, [cliCn], "clientAuth", ttlDays, keyType, 2048, "sha256")
+    if len(srvPair) < 2 || len(cliPair) < 2 {
+        b.err = "failed to sign mTLS server/client certificates"
+        return b
+    }
+    b.ok = true
+    b.caCertPath = caCert
+    b.caKeyPath = caKey
+    b.serverCertPath = srvPair[0]
+    b.serverKeyPath = srvPair[1]
+    b.clientCertPath = cliPair[0]
+    b.clientKeyPath = cliPair[1]
+    b.caCertPem = file.readAll(caCert)
+    b.serverCertPem = file.readAll(srvPair[0])
+    b.clientCertPem = file.readAll(cliPair[0])
+    return b
+}
+
+func x509VerifyMtls(caCertPem: str, serverCertPem: str, clientCertPem: str, serverHost: str, expectedClientId: str, crlPems: List<str>) -> X509VerifyResult {
+    sOpts = X509VerifyOptions()
+    sOpts.expectedHost = serverHost
+    sOpts.requiredEku = "serverAuth"
+    sOpts.crlPems = crlPems
+    sRes = x509VerifyChain(serverCertPem, List<str>(), [caCertPem], sOpts)
+    if !sRes.ok { return sRes }
+
+    cOpts = X509VerifyOptions()
+    cOpts.expectedHost = expectedClientId
+    cOpts.requiredEku = "clientAuth"
+    cOpts.crlPems = crlPems
+    cRes = x509VerifyChain(clientCertPem, List<str>(), [caCertPem], cOpts)
+    if !cRes.ok { return cRes }
+
+    okRes = X509VerifyResult()
+    okRes.ok = true
+    okRes.code = "MTLS_VALID"
+    okRes.chainLength = 2
+    okRes.leaf = sRes.leaf
+    okRes.message = "mTLS mutual authentication verified (server=" + sRes.leaf.subjectCn + ", client=" + cRes.leaf.subjectCn + ")"
+    return okRes
+}

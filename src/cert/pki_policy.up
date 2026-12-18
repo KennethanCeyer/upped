@@ -1,0 +1,247 @@
+# Declarative PKI policy evaluator (allowed domains/CIDRs, min key bits, max TTL, forbidden weak sig algs)
+
+import file
+import json
+import uppedCertPkiPolicyFile, uppedEnsureCertDirs, writePrivateFileAtomic from paths
+import hostListToJson, hostJsonToList from host
+import ipIsValid, ipCidrIsValid, ipMatchesCidr, ipNormalize from cert_net
+import X509ParsedCert, X509ParsedCsr from cert.x509_asn1
+
+class PkiPolicy {
+    allowedDomains: List<str>
+    allowedCidrs: List<str>
+    minRsaBits: int
+    minEcdsaBits: int
+    allowEd25519: bool
+    maxTtlSec: int
+    forbiddenSigAlgs: List<str>
+    requireSan: bool
+
+    func init() {
+        this.allowedDomains = List<str>()
+        this.allowedCidrs = List<str>()
+        this.minRsaBits = 2048
+        this.minEcdsaBits = 256
+        this.allowEd25519 = true
+        this.maxTtlSec = 31536000
+        this.forbiddenSigAlgs = ["md2", "md5", "sha1"]
+        this.requireSan = false
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("schema", "upped-pki-policy/v1")
+        o.set("allowedDomains", hostListToJson(this.allowedDomains))
+        o.set("allowedCidrs", hostListToJson(this.allowedCidrs))
+        o.setInt("minRsaBits", this.minRsaBits)
+        o.setInt("minEcdsaBits", this.minEcdsaBits)
+        o.setBool("allowEd25519", this.allowEd25519)
+        o.setInt("maxTtlSec", this.maxTtlSec)
+        o.set("forbiddenSigAlgs", hostListToJson(this.forbiddenSigAlgs))
+        o.setBool("requireSan", this.requireSan)
+        return o
+    }
+}
+
+class PkiPolicyViolation {
+    code: str
+    severity: str
+    field: str
+    message: str
+    fixCmd: str
+
+    func init(code: str, severity: str, field: str, message: str, fixCmd: str) {
+        this.code = code
+        this.severity = severity
+        this.field = field
+        this.message = message
+        this.fixCmd = fixCmd
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("code", this.code)
+        o.setStr("severity", this.severity)
+        o.setStr("field", this.field)
+        o.setStr("message", this.message)
+        o.setStr("fix", this.fixCmd)
+        return o
+    }
+}
+
+class PkiPolicyEvalResult {
+    allowed: bool
+    violations: List<PkiPolicyViolation>
+
+    func init() {
+        this.allowed = true
+        this.violations = List<PkiPolicyViolation>()
+    }
+
+    func addViolation(code: str, severity: str, field: str, message: str, fixCmd: str) {
+        this.allowed = false
+        this.violations.push(PkiPolicyViolation(code, severity, field, message, fixCmd))
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setBool("allowed", this.allowed)
+        arr = json.array()
+        for i in range(len(this.violations)) { arr.push(this.violations[i].toJson()) }
+        o.set("violations", arr)
+        return o
+    }
+}
+
+func pkiPolicyFromJson(o: Json) -> PkiPolicy {
+    p = PkiPolicy()
+    if !o.isValid() || o.kind() != "object" { return p }
+    if o.has("allowedDomains") { p.allowedDomains = hostJsonToList(o.get("allowedDomains")) }
+    if o.has("allowedCidrs") { p.allowedCidrs = hostJsonToList(o.get("allowedCidrs")) }
+    if o.has("minRsaBits") && o.get("minRsaBits").asInt() > 0 { p.minRsaBits = o.get("minRsaBits").asInt() }
+    if o.has("minEcdsaBits") && o.get("minEcdsaBits").asInt() > 0 { p.minEcdsaBits = o.get("minEcdsaBits").asInt() }
+    if o.has("allowEd25519") { p.allowEd25519 = o.get("allowEd25519").asBool() }
+    if o.has("maxTtlSec") && o.get("maxTtlSec").asInt() >= 0 { p.maxTtlSec = o.get("maxTtlSec").asInt() }
+    if o.has("forbiddenSigAlgs") { p.forbiddenSigAlgs = hostJsonToList(o.get("forbiddenSigAlgs")) }
+    if o.has("requireSan") { p.requireSan = o.get("requireSan").asBool() }
+    return p
+}
+
+func pkiLoadPolicy() -> PkiPolicy {
+    fp = uppedCertPkiPolicyFile()
+    if !file.exists(fp) { return PkiPolicy() }
+    doc = json.parse(file.readAll(fp))
+    return pkiPolicyFromJson(doc)
+}
+
+func pkiSavePolicy(pol: PkiPolicy) -> bool {
+    uppedEnsureCertDirs()
+    return writePrivateFileAtomic(uppedCertPkiPolicyFile(), pol.toJson().stringify() + "\n")
+}
+
+func pkiDomainMatchesRule(rule: str, domain: str) -> bool {
+    r = rule.trim().toLower()
+    d = domain.trim().toLower()
+    if r == "" || d == "" { return false }
+    if r == "*" || r == d { return true }
+    if r.startsWith("*.") && len(r) > 2 {
+        suf = r.slice(1, len(r))
+        if d.endsWith(suf) && len(d) > len(suf) {
+            label = d.slice(0, len(d) - len(suf))
+            if label != "" && !label.contains(".") { return true }
+        }
+    }
+    return false
+}
+
+func pkiDomainAllowed(domain: str, allowed: List<str>) -> bool {
+    if len(allowed) == 0 { return true }
+    for i in range(len(allowed)) {
+        if pkiDomainMatchesRule(allowed[i], domain) { return true }
+    }
+    return false
+}
+
+func pkiIpAllowed(ipAddr: str, allowedCidrs: List<str>) -> bool {
+    if len(allowedCidrs) == 0 { return true }
+    norm = ipNormalize(ipAddr)
+    for i in range(len(allowedCidrs)) {
+        if ipCidrIsValid(allowedCidrs[i]) && ipMatchesCidr(norm, allowedCidrs[i]) {
+            return true
+        }
+    }
+    return false
+}
+
+func pkiCheckKeyStrength(keyAlg: str, keyBits: int, pol: PkiPolicy, res: PkiPolicyEvalResult) {
+    alg = keyAlg.trim().toLower()
+    if alg == "rsa" {
+        if keyBits < pol.minRsaBits {
+            res.addViolation("PKI_WEAK_KEY", "critical", "publicKey", "RSA key size " + str(keyBits) + " bits is below policy minimum " + str(pol.minRsaBits) + " bits", "re-issue with RSA >= " + str(pol.minRsaBits) + " bits or ECDSA P-256 (`upped cert csr create <name> --key ecdsa`)")
+        }
+        return
+    }
+    if alg == "ecdsa" {
+        if keyBits < pol.minEcdsaBits {
+            res.addViolation("PKI_WEAK_KEY", "critical", "publicKey", "ECDSA key size " + str(keyBits) + " bits is below policy minimum " + str(pol.minEcdsaBits) + " bits (P-256)", "re-issue with ECDSA P-256/P-384 (`upped cert csr create <name> --key ecdsa`)")
+        }
+        return
+    }
+    if alg == "ed25519" || alg == "ed448" {
+        if !pol.allowEd25519 {
+            res.addViolation("PKI_KEY_ALG_DISALLOWED", "high", "publicKey", alg + " keys are disallowed by active PKI policy", "re-issue with ECDSA P-256 or RSA " + str(pol.minRsaBits))
+        }
+        return
+    }
+    res.addViolation("PKI_UNKNOWN_KEY_ALG", "high", "publicKey", "unsupported or weak public key algorithm '" + keyAlg + "'", "re-issue with RSA >= " + str(pol.minRsaBits) + ", ECDSA >= P-256, or Ed25519")
+}
+
+func pkiCheckSigAlg(sigAlgName: str, pol: PkiPolicy, res: PkiPolicyEvalResult) {
+    low = sigAlgName.trim().toLower()
+    if low == "" { return }
+    for i in range(len(pol.forbiddenSigAlgs)) {
+        bad = pol.forbiddenSigAlgs[i].trim().toLower()
+        if bad != "" && low.contains(bad) {
+            res.addViolation("PKI_FORBIDDEN_SIG_ALG", "critical", "signatureAlgorithm", "forbidden weak signature algorithm '" + sigAlgName + "' (matches '" + bad + "')", "re-sign certificate with SHA-256/SHA-384 or Ed25519")
+            return
+        }
+    }
+}
+
+func pkiCheckDomainsAndIps(dnsSans: List<str>, ipSans: List<str>, subjectCn: str, pol: PkiPolicy, res: PkiPolicyEvalResult) {
+    if pol.requireSan && len(dnsSans) == 0 && len(ipSans) == 0 {
+        res.addViolation("PKI_MISSING_SAN", "high", "subjectAltName", "certificate/CSR must include at least one SAN (DNS or IP)", "add --san <domain-or-ip> when issuing")
+    }
+    if len(pol.allowedDomains) > 0 {
+        for i in range(len(dnsSans)) {
+            if !pkiDomainAllowed(dnsSans[i], pol.allowedDomains) {
+                res.addViolation("PKI_DOMAIN_NOT_ALLOWED", "high", "dnsSan", "DNS SAN '" + dnsSans[i] + "' is outside allowed domains [" + pol.allowedDomains.join(", ") + "]", "issue only for permitted domains or update `upped cert policy set --domains`")
+            }
+        }
+        if len(dnsSans) == 0 && subjectCn.contains(".") && !ipIsValid(subjectCn) {
+            if !pkiDomainAllowed(subjectCn, pol.allowedDomains) {
+                res.addViolation("PKI_DOMAIN_NOT_ALLOWED", "high", "subjectCn", "Subject CN '" + subjectCn + "' is outside allowed domains [" + pol.allowedDomains.join(", ") + "]", "issue only for permitted domains or update `upped cert policy set --domains`")
+            }
+        }
+    }
+    if len(pol.allowedCidrs) > 0 {
+        for i in range(len(ipSans)) {
+            if !pkiIpAllowed(ipSans[i], pol.allowedCidrs) {
+                res.addViolation("PKI_CIDR_NOT_ALLOWED", "high", "ipSan", "IP SAN '" + ipSans[i] + "' is outside allowed CIDRs [" + pol.allowedCidrs.join(", ") + "]", "issue only for permitted CIDRs or update `upped cert policy set --cidrs`")
+            }
+        }
+    }
+}
+
+func pkiEvaluateCert(cert: X509ParsedCert, pol: PkiPolicy) -> PkiPolicyEvalResult {
+    res = PkiPolicyEvalResult()
+    if !cert.valid {
+        res.addViolation("PKI_PARSE_ERROR", "critical", "certificate", "invalid X.509 certificate: " + cert.parseErr, "supply a valid PEM-encoded X.509 certificate")
+        return res
+    }
+    pkiCheckKeyStrength(cert.keyAlg, cert.keyBits, pol, res)
+    pkiCheckSigAlg(cert.sigAlgName, pol, res)
+    if pol.maxTtlSec > 0 && cert.notAfter > cert.notBefore {
+        ttl = cert.notAfter - cert.notBefore
+        if ttl > pol.maxTtlSec {
+            res.addViolation("PKI_TTL_EXCEEDED", "high", "validity", "certificate validity TTL (" + str(ttl) + "s) exceeds policy maximum (" + str(pol.maxTtlSec) + "s)", "re-issue with --ttl <= " + str(pol.maxTtlSec))
+        }
+    }
+    pkiCheckDomainsAndIps(cert.dnsSans, cert.ipSans, cert.subjectCn, pol, res)
+    return res
+}
+
+func pkiEvaluateCsr(csr: X509ParsedCsr, requestedTtlSec: int, pol: PkiPolicy) -> PkiPolicyEvalResult {
+    res = PkiPolicyEvalResult()
+    if !csr.valid {
+        res.addViolation("PKI_PARSE_ERROR", "critical", "csr", "invalid PKCS#10 CSR: " + csr.parseErr, "regenerate CSR with `upped cert csr create`")
+        return res
+    }
+    pkiCheckKeyStrength(csr.keyAlg, csr.keyBits, pol, res)
+    pkiCheckSigAlg(csr.sigAlgName, pol, res)
+    if pol.maxTtlSec > 0 && requestedTtlSec > pol.maxTtlSec {
+        res.addViolation("PKI_TTL_EXCEEDED", "high", "validity", "requested TTL (" + str(requestedTtlSec) + "s) exceeds policy maximum (" + str(pol.maxTtlSec) + "s)", "request TTL <= " + str(pol.maxTtlSec) + "s")
+    }
+    pkiCheckDomainsAndIps(csr.dnsSans, csr.ipSans, csr.subjectCn, pol, res)
+    return res
+}

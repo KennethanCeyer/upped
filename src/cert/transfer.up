@@ -1,0 +1,492 @@
+# E2EE certificate transfer protocol over built-in upcom (share session, recv, send, revocation broadcast)
+
+import os
+import file
+import path
+import json
+import time
+import crypto
+import codeFormatHostPort from upcom.core.code
+import protoMakeMsg from upcom.core.protocol
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeLoadSession from upcom.session.store
+import fileSanitizeName from upcom.transfer.files
+import writePrivateHexAtomic, fileModeUnsafe from paths
+import hostListToJson, hostJsonToList from host
+import certAuditAppend from cert_audit
+import CertRecord, certActor, certRegisterFile, certRegisterHex, certFind, certIsRevoked, certIsLockdown, certLockdownReason, certSetSans from cert.registry
+import certRevoke, certEvaluateAccess from cert.access
+import dlpMaskPrivateKeys from cert.dlp
+
+func certWirePrefix() -> str {
+    return "UPPED_CERT_V1:"
+}
+
+class CertRecvResult {
+    ok: bool
+    status: str
+    record: CertRecord
+    savedPath: str
+    requestId: str
+    message: str
+
+    func init() {
+        this.ok = false
+        this.status = "error"
+        this.record = CertRecord()
+        this.savedPath = ""
+        this.requestId = ""
+        this.message = ""
+    }
+}
+
+func certBuildReqPayload(peer: str, certId: str) -> str {
+    o = json.object()
+    o.setStr("op", "req")
+    o.setStr("peer", peer)
+    if certId != "" { o.setStr("certId", certId) }
+    o.setStr("nonce", crypto.randomHex(8))
+    return certWirePrefix() + o.stringify()
+}
+
+func certBuildBundlePayload(rec: CertRecord, rawHex: str) -> str {
+    o = json.object()
+    o.setStr("op", "bundle")
+    o.setStr("certId", rec.id)
+    o.setStr("name", rec.name)
+    o.setStr("kind", rec.kind)
+    o.setStr("subject", rec.subject)
+    o.setStr("originalName", rec.originalName)
+    o.setStr("fingerprint", rec.fingerprint)
+    o.setInt("bytes", rec.bytes)
+    o.setInt("issuedAt", rec.issuedAt)
+    o.setInt("expiresAt", rec.expiresAt)
+    if len(rec.sans) > 0 { o.set("sans", hostListToJson(rec.sans)) }
+    o.setStr("dataHex", rawHex)
+    return certWirePrefix() + o.stringify()
+}
+
+func certBuildDenyPayload(decision: str, code: str, reason: str, reqId: str) -> str {
+    o = json.object()
+    o.setStr("op", decision)
+    o.setStr("code", code)
+    o.setStr("reason", dlpMaskPrivateKeys(reason))
+    if reqId != "" { o.setStr("requestId", reqId) }
+    return certWirePrefix() + o.stringify()
+}
+
+func certBuildRevokePayload(certId: str, fingerprint: str, reason: str) -> str {
+    o = json.object()
+    o.setStr("op", "revoke")
+    if certId != "" { o.setStr("certId", certId) }
+    if fingerprint != "" { o.setStr("fingerprint", fingerprint) }
+    o.setStr("reason", dlpMaskPrivateKeys(reason))
+    o.setInt("ts", time.nowSec())
+    return certWirePrefix() + o.stringify()
+}
+
+func certApplyRevocationNotice(rawBody: str, fromPeer: str) -> bool {
+    pref = certWirePrefix()
+    if !rawBody.startsWith(pref) { return false }
+    doc = json.parse(rawBody.slice(len(pref), len(rawBody)))
+    if !doc.isValid() || doc.kind() != "object" { return false }
+    if doc.get("op").asStr() != "revoke" { return false }
+    cid = doc.get("certId").asStr()
+    fp = doc.get("fingerprint").asStr()
+    rsn = doc.get("reason").asStr()
+    if rsn == "" { rsn = "remote revocation from " + fromPeer }
+    target = cid
+    if target == "" { target = fp }
+    if target == "" { return false }
+    rr = certRevoke(target, rsn, false, false, false)
+    if rr.ok {
+        certAuditAppend("cert.revoke.remote", "critical", certActor(), fromPeer, "", cid, fp, "revoked", rsn, "applied remote revocation broadcast")
+    }
+    return rr.ok
+}
+
+func certInstallReceivedBundle(doc: Json, outDir: str, fromPeer: str, remoteIp: str) -> CertRecvResult {
+    res = CertRecvResult()
+    cid = doc.get("certId").asStr()
+    nm = doc.get("name").asStr()
+    kd = doc.get("kind").asStr()
+    subj = doc.get("subject").asStr()
+    orig = fileSanitizeName(doc.get("originalName").asStr())
+    fp = doc.get("fingerprint").asStr()
+    expAt = doc.get("expiresAt").asInt()
+    rawHex = doc.get("dataHex").asStr()
+
+    if rawHex == "" || fp == "" {
+        res.message = "malformed certificate bundle (missing payload or fingerprint)"
+        certAuditAppend("cert.transfer.recv", "warn", certActor(), fromPeer, remoteIp, cid, fp, "deny", res.message, "")
+        return res
+    }
+    actualFp = crypto.sha256(rawHex)
+    if !crypto.constEq(actualFp, fp) {
+        res.message = "SHA-256 fingerprint mismatch on received certificate"
+        certAuditAppend("cert.transfer.recv", "critical", certActor(), fromPeer, remoteIp, cid, fp, "deny", res.message, "actual=" + actualFp)
+        return res
+    }
+    if certIsRevoked(fp) || (cid != "" && certIsRevoked(cid)) {
+        res.status = "revoked"
+        res.message = "refused to install revoked certificate (" + fp.slice(0, 12) + ")"
+        certAuditAppend("cert.transfer.recv", "critical", certActor(), fromPeer, remoteIp, cid, fp, "revoked", res.message, "")
+        return res
+    }
+
+    ttlSec = 0
+    if expAt > 0 {
+        rem = expAt - time.nowSec()
+        if rem <= 0 {
+            res.message = "[CERT_EXPIRED] refused to install expired certificate (fix: ask sender to run `upped cert rotate " + cid + " --ttl 2592000`)"
+            certAuditAppend("cert.transfer.recv", "warn", certActor(), fromPeer, remoteIp, cid, fp, "deny", res.message, "")
+            return res
+        }
+        ttlSec = rem
+    }
+
+    rec = certRegisterHex(rawHex, orig, nm, kd, subj, ttlSec, List<str>(), "")
+    if rec.id == "" {
+        res.message = "failed to persist received certificate"
+        return res
+    }
+    if doc.has("sans") {
+        bSans = hostJsonToList(doc.get("sans"))
+        if len(bSans) > 0 {
+            certSetSans(rec.id, bSans)
+            rec.sans = bSans
+        }
+    }
+    saved = rec.filePath
+    if outDir.trim() != "" {
+        file.mkdirAll(outDir.trim())
+        outPath = path.join(outDir.trim(), orig)
+        if writePrivateHexAtomic(outPath, rawHex) {
+            saved = outPath
+        }
+    }
+
+    certAuditAppend("cert.transfer.recv", "info", certActor(), fromPeer, remoteIp, rec.id, rec.fingerprint, "allow", "received and verified certificate", "saved=" + saved + " bytes=" + str(rec.bytes))
+    res.ok = true
+    res.status = "installed"
+    res.record = rec
+    res.savedPath = saved
+    res.message = "received certificate '" + rec.name + "' (" + rec.id + ", sha256=" + rec.fingerprint.slice(0, 12) + ") -> " + saved
+    return res
+}
+
+func certResolveOrRegister(idOrPath: str) -> CertRecord {
+    rec = certFind(idOrPath)
+    if rec.id != "" { return rec }
+    if file.exists(idOrPath) && !file.isDir(idOrPath) {
+        return certRegisterFile(idOrPath, "", "", "", 0, List<str>())
+    }
+    return CertRecord()
+}
+
+class CertShareSession {
+    hub: GroupHub
+    cert: CertRecord
+    requireApproval: bool
+    expiresAt: int
+    maxUses: int
+    usesCount: int
+    deniedCount: int
+    pendingCount: int
+    err: str
+    active: bool
+
+    func init() {
+        this.hub = GroupHub("cert-host", "0.0.0.0", "", 0, "", false, 0)
+        this.cert = CertRecord()
+        this.requireApproval = false
+        this.expiresAt = 0
+        this.maxUses = 1
+        this.usesCount = 0
+        this.deniedCount = 0
+        this.pendingCount = 0
+        this.err = ""
+        this.active = false
+    }
+
+    func start(idOrPath: str, hostName: str, bindHost: str, advIp: str, port: int, passphrase: str, localOnly: bool, ttlSec: int, maxUses: int, requireApproval: bool) -> bool {
+        if certIsLockdown() {
+            this.err = "cannot share while emergency lockdown is active: " + certLockdownReason()
+            certAuditAppend("cert.share.start", "critical", certActor(), "", "", idOrPath, "", "deny", this.err, "")
+            return false
+        }
+        rec = certResolveOrRegister(idOrPath)
+        if rec.id == "" {
+            this.err = "certificate or file not found: " + idOrPath
+            return false
+        }
+        if rec.status == "revoked" || certIsRevoked(rec.fingerprint) {
+            this.err = "refusing to share revoked certificate: " + rec.id
+            certAuditAppend("cert.share.start", "critical", certActor(), "", "", rec.id, rec.fingerprint, "revoked", this.err, "")
+            return false
+        }
+        if rec.status == "expired" {
+            this.err = "[CERT_EXPIRED] refusing to share expired certificate: " + rec.id + " (fix: upped cert rotate " + rec.id + " --ttl 2592000)"
+            certAuditAppend("cert.share.start", "warn", certActor(), "", "", rec.id, rec.fingerprint, "deny", this.err, "")
+            return false
+        }
+        if rec.filePath == "" || !file.exists(rec.filePath) {
+            this.err = "[CERT_FILE_MISSING] certificate file missing from store: " + rec.id + " (fix: upped cert rotate " + rec.id + ")"
+            return false
+        }
+        badMode = fileModeUnsafe(rec.filePath)
+        if badMode != "" {
+            this.err = "[CERT_KEY_PERMS_UNSAFE] refusing to share key with mode " + badMode + " (expected 0600; fix: chmod 600 " + rec.filePath + ")"
+            certAuditAppend("cert.share.start", "critical", certActor(), "", "", rec.id, rec.fingerprint, "deny", this.err, "mode=" + badMode)
+            return false
+        }
+
+        this.cert = rec
+        this.requireApproval = requireApproval
+        if ttlSec > 0 { this.expiresAt = time.nowSec() + ttlSec }
+        else { this.expiresAt = 0 }
+        this.maxUses = maxUses
+        if this.maxUses <= 0 { this.maxUses = 1 }
+        this.usesCount = 0
+        this.deniedCount = 0
+        this.pendingCount = 0
+
+        hn = hostName.trim()
+        if hn == "" { hn = os.hostname() }
+        bh = bindHost.trim()
+        if bh == "" { bh = "0.0.0.0" }
+        this.hub.configure(hn, bh, advIp, port, passphrase, false, 0)
+        if localOnly { this.hub.setLocalOnly(true) }
+        if !this.hub.start() {
+            this.err = "failed to start upcom share listener on " + codeFormatHostPort(bh, port)
+            return false
+        }
+        this.active = true
+        certAuditAppend("cert.share.start", "info", certActor(), "", bh, rec.id, rec.fingerprint, "allow", "started E2EE certificate share session", "maxUses=" + str(this.maxUses) + " ttl=" + str(ttlSec) + " requireApproval=" + str(requireApproval))
+        return true
+    }
+
+    func lookupPeerIp(peerName: str) -> str {
+        for i in range(len(this.hub.peers)) {
+            if this.hub.peers[i].name == peerName {
+                h = this.hub.peers[i].remoteHost
+                if h == "" { return "127.0.0.1" }
+                return h
+            }
+        }
+        return "127.0.0.1"
+    }
+
+    func handleRequest(fromPeer: str, remoteIp: str) -> str {
+        if this.expiresAt > 0 && time.nowSec() >= this.expiresAt {
+            rsn = "share session TTL expired"
+            env = protoMakeMsg(this.hub.hostName, fromPeer, certBuildDenyPayload("deny", "ttl-expired", rsn, ""), time.nowMs())
+            this.hub.sendFromHost(env)
+            this.deniedCount += 1
+            certAuditAppend("cert.transfer.deny", "warn", certActor(), fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, "deny", rsn, "")
+            this.hub.kickPeer(fromPeer)
+            return "deny"
+        }
+        if this.usesCount >= this.maxUses {
+            rsn = "share session transfer limit reached (" + str(this.maxUses) + ")"
+            env = protoMakeMsg(this.hub.hostName, fromPeer, certBuildDenyPayload("deny", "max-uses", rsn, ""), time.nowMs())
+            this.hub.sendFromHost(env)
+            this.deniedCount += 1
+            certAuditAppend("cert.transfer.deny", "warn", certActor(), fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, "deny", rsn, "")
+            this.hub.kickPeer(fromPeer)
+            return "deny"
+        }
+
+        dec = certEvaluateAccess(fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, this.requireApproval, true)
+        if !dec.allowed {
+            env = protoMakeMsg(this.hub.hostName, fromPeer, certBuildDenyPayload(dec.decision, dec.code, dec.reason, dec.requestId), time.nowMs())
+            this.hub.sendFromHost(env)
+            if dec.decision == "pending" {
+                this.pendingCount += 1
+                certAuditAppend("cert.transfer.pending", "warn", certActor(), fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, "pending", dec.reason, "req=" + dec.requestId)
+            } else {
+                this.deniedCount += 1
+                certAuditAppend("cert.transfer.deny", "warn", certActor(), fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, dec.decision, dec.reason, "code=" + dec.code)
+                this.hub.kickPeer(fromPeer)
+            }
+            return dec.decision
+        }
+
+        rawHex = file.readHex(this.cert.filePath)
+        if rawHex == "" {
+            rsn = "certificate payload unreadable on host"
+            env = protoMakeMsg(this.hub.hostName, fromPeer, certBuildDenyPayload("deny", "io-error", rsn, ""), time.nowMs())
+            this.hub.sendFromHost(env)
+            return "deny"
+        }
+        bundleEnv = protoMakeMsg(this.hub.hostName, fromPeer, certBuildBundlePayload(this.cert, rawHex), time.nowMs())
+        this.hub.sendFromHost(bundleEnv)
+        this.usesCount += 1
+        certAuditAppend("cert.transfer.send", "info", certActor(), fromPeer, remoteIp, this.cert.id, this.cert.fingerprint, "allow", "delivered E2EE certificate bundle", "uses=" + str(this.usesCount) + "/" + str(this.maxUses))
+        return "allow"
+    }
+
+    func step(timeoutMs: int) -> int {
+        if !this.active { return 0 }
+        n = this.hub.step(timeoutMs)
+        if len(this.hub.hostInbox) == 0 { return n }
+        pref = certWirePrefix()
+        for i in range(len(this.hub.hostInbox)) {
+            m = this.hub.hostInbox[i]
+            if m.kind != "msg" || !m.body.startsWith(pref) { continue }
+            doc = json.parse(m.body.readN(len(pref), len(m.body) - len(pref)).toStr())
+            if !doc.isValid() || doc.kind() != "object" { continue }
+            op = doc.get("op").asStr()
+            if op == "req" {
+                rip = this.lookupPeerIp(m.fromPeer)
+                this.handleRequest(m.fromPeer, rip)
+            } else if op == "revoke" {
+                certApplyRevocationNotice(m.body, m.fromPeer)
+            }
+        }
+        this.hub.hostInbox.clear()
+        return n
+    }
+
+    func stop() {
+        if this.active {
+            this.hub.stop()
+            this.active = false
+        }
+    }
+}
+
+func certResolveJoinCode(explicitCode: str) -> str {
+    if explicitCode.trim() != "" { return explicitCode.trim() }
+    rec = storeLoadSession()
+    return rec.code
+}
+
+func certReceiveFromHost(codeStr: str, peerName: str, passphrase: str, outDir: str, timeoutMs: int) -> CertRecvResult {
+    res = CertRecvResult()
+    rc = certResolveJoinCode(codeStr)
+    if rc == "" {
+        res.message = "join code required (pass <code> or start a session first)"
+        return res
+    }
+    pn = peerName.trim()
+    if pn == "" { pn = os.hostname() }
+    toMs = timeoutMs
+    if toMs <= 0 { toMs = 4000 }
+
+    cli = GroupClient()
+    if !cli.connect(rc, pn, passphrase, toMs) {
+        res.message = "failed to connect via upcom: " + cli.channel.err
+        return res
+    }
+
+    reqBody = certBuildReqPayload(cli.channel.peerId, "")
+    if !cli.sendMessage(cli.channel.remotePeer, reqBody) {
+        cli.disconnect()
+        res.message = "failed to transmit certificate request"
+        return res
+    }
+
+    pref = certWirePrefix()
+    deadline = time.nowMs() + toMs
+    while time.nowMs() < deadline && cli.isConnected() {
+        rem = deadline - time.nowMs()
+        if rem > 200 { rem = 200 }
+        cli.waitReactive(rem)
+        for i in range(len(cli.inbox)) {
+            m = cli.inbox[i]
+            if m.kind != "msg" || !m.body.startsWith(pref) { continue }
+            doc = json.parse(m.body.readN(len(pref), len(m.body) - len(pref)).toStr())
+            if !doc.isValid() || doc.kind() != "object" { continue }
+            op = doc.get("op").asStr()
+            if op == "bundle" {
+                res = certInstallReceivedBundle(doc, outDir, m.fromPeer, cli.channel.remoteHost)
+                cli.disconnect()
+                return res
+            }
+            if op == "deny" || op == "revoked" || op == "pending" {
+                res.ok = false
+                res.status = op
+                res.requestId = doc.get("requestId").asStr()
+                res.message = op + ": " + doc.get("reason").asStr()
+                cli.disconnect()
+                return res
+            }
+        }
+        cli.inbox.clear()
+    }
+    cli.disconnect()
+    res.message = "timed out waiting for certificate bundle from host"
+    return res
+}
+
+func certSendToActiveGroup(codeStr: str, targetPeer: str, idOrPath: str, senderName: str, passphrase: str, timeoutMs: int) -> CertRecvResult {
+    res = CertRecvResult()
+    if certIsLockdown() {
+        res.status = "deny"
+        res.message = "blocked by emergency lockdown: " + certLockdownReason()
+        certAuditAppend("cert.transfer.send", "critical", certActor(), targetPeer, "", idOrPath, "", "deny", res.message, "")
+        return res
+    }
+    rec = certResolveOrRegister(idOrPath)
+    if rec.id == "" {
+        res.message = "certificate or file not found: " + idOrPath
+        return res
+    }
+    dec = certEvaluateAccess(targetPeer, "127.0.0.1", rec.id, rec.fingerprint, false, true)
+    if !dec.allowed {
+        res.status = dec.decision
+        res.message = "transfer blocked (" + dec.code + "): " + dec.reason
+        return res
+    }
+    rc = certResolveJoinCode(codeStr)
+    if rc == "" {
+        res.message = "no active upcom session code; pass --code <code>"
+        return res
+    }
+    pn = senderName.trim()
+    if pn == "" { pn = os.hostname() }
+    toMs = timeoutMs
+    if toMs <= 0 { toMs = 2500 }
+
+    cli = GroupClient()
+    if !cli.connect(rc, pn, passphrase, toMs) {
+        res.message = "failed to connect to group: " + cli.channel.err
+        return res
+    }
+    rawHex = file.readHex(rec.filePath)
+    ok = cli.sendMessage(targetPeer, certBuildBundlePayload(rec, rawHex))
+    time.sleepMs(25)
+    cli.disconnect()
+    if !ok {
+        res.message = "failed sending certificate bundle"
+        return res
+    }
+    certAuditAppend("cert.transfer.send", "info", certActor(), targetPeer, "", rec.id, rec.fingerprint, "allow", "pushed certificate bundle to group peer", "bytes=" + str(rec.bytes))
+    res.ok = true
+    res.status = "sent"
+    res.record = rec
+    res.message = "sent certificate '" + rec.name + "' (" + rec.id + ") -> " + targetPeer
+    return res
+}
+
+func certBroadcastRevocation(codeStr: str, certId: str, fingerprint: str, reason: str, senderName: str, passphrase: str, timeoutMs: int) -> bool {
+    rc = certResolveJoinCode(codeStr)
+    if rc == "" { return false }
+    pn = senderName.trim()
+    if pn == "" { pn = os.hostname() }
+    toMs = timeoutMs
+    if toMs <= 0 { toMs = 2000 }
+    cli = GroupClient()
+    if !cli.connect(rc, pn, passphrase, toMs) {
+        return false
+    }
+    ok = cli.sendMessage("all", certBuildRevokePayload(certId, fingerprint, reason))
+    time.sleepMs(20)
+    cli.disconnect()
+    if ok {
+        certAuditAppend("cert.revoke.broadcast", "critical", certActor(), "all", "", certId, fingerprint, "revoked", reason, "broadcasted revocation notice over upcom")
+    }
+    return ok
+}

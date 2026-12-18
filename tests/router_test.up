@@ -7,7 +7,8 @@ import json
 import process
 import term
 import shellQuote, isWindows, removeDirTree from paths
-import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeExecuteTagged, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags, routeExplain, routeFormatTable, routeFormatJson, routeFormatExplain, routeFormatExplainJson from router
+import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeExecuteTagged, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags from router
+import routeExplain, routeFormatTable, routeFormatJson, routeFormatExplain, routeFormatExplainJson from router_explain
 import cmdDispatch from commands
 import mcpHandleRequest from mcp
 

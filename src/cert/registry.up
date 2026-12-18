@@ -1,0 +1,528 @@
+# Certificate registry, SAN matching, revocation (CRL), and emergency lockdown
+
+import file
+import path
+import json
+import crypto
+import time
+import uppedCertFilesDir, uppedCertRegistryFile, uppedEnsureCertDirs, sanitizeName, setPrivateFilePerms, writePrivateFileAtomic, writePrivateHexAtomic from paths
+import hostCurrent, hostShort, hostListToJson, hostJsonToList, hostEntryHosts from host
+import certAuditAppend from cert_audit
+import dlpMaskPrivateKeys from cert.dlp
+
+const CERT_EXPIRING_SOON_SEC = 604800
+
+class CertRecord {
+    id: str
+    name: str
+    kind: str
+    subject: str
+    fingerprint: str
+    filePath: str
+    originalName: str
+    bytes: int
+    status: str
+    issuedAt: int
+    expiresAt: int
+    overlapUntil: int
+    issuedBy: str
+    hosts: List<str>
+    sans: List<str>
+    revokedAt: int
+    revokedBy: str
+    revokeReason: str
+    replaces: str
+    replacedBy: str
+
+    func init() {
+        this.id = ""
+        this.name = ""
+        this.kind = "generic"
+        this.subject = ""
+        this.fingerprint = ""
+        this.filePath = ""
+        this.originalName = ""
+        this.bytes = 0
+        this.status = "active"
+        this.issuedAt = 0
+        this.expiresAt = 0
+        this.overlapUntil = 0
+        this.issuedBy = ""
+        this.hosts = List<str>()
+        this.sans = List<str>()
+        this.revokedAt = 0
+        this.revokedBy = ""
+        this.revokeReason = ""
+        this.replaces = ""
+        this.replacedBy = ""
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("id", this.id)
+        o.setStr("name", this.name)
+        o.setStr("kind", this.kind)
+        if this.subject != "" { o.setStr("subject", this.subject) }
+        o.setStr("fingerprint", this.fingerprint)
+        if this.filePath != "" { o.setStr("filePath", this.filePath) }
+        if this.originalName != "" { o.setStr("originalName", this.originalName) }
+        o.setInt("bytes", this.bytes)
+        o.setStr("status", this.status)
+        o.setInt("issuedAt", this.issuedAt)
+        if this.expiresAt > 0 { o.setInt("expiresAt", this.expiresAt) }
+        if this.overlapUntil > 0 { o.setInt("overlapUntil", this.overlapUntil) }
+        if this.issuedBy != "" { o.setStr("issuedBy", this.issuedBy) }
+        if len(this.hosts) > 0 { o.set("hosts", hostListToJson(this.hosts)) }
+        if len(this.sans) > 0 { o.set("sans", hostListToJson(this.sans)) }
+        if this.revokedAt > 0 { o.setInt("revokedAt", this.revokedAt) }
+        if this.revokedBy != "" { o.setStr("revokedBy", this.revokedBy) }
+        if this.revokeReason != "" { o.setStr("revokeReason", this.revokeReason) }
+        if this.replaces != "" { o.setStr("replaces", this.replaces) }
+        if this.replacedBy != "" { o.setStr("replacedBy", this.replacedBy) }
+        return o
+    }
+}
+
+class CertRevokeResult {
+    ok: bool
+    revokedIds: List<str>
+    deniedTargets: List<str>
+    wipedFiles: int
+    message: str
+
+    func init() {
+        this.ok = false
+        this.revokedIds = List<str>()
+        this.deniedTargets = List<str>()
+        this.wipedFiles = 0
+        this.message = ""
+    }
+}
+
+class CertRotateResult {
+    ok: bool
+    oldId: str
+    newRecord: CertRecord
+    overlapUntil: int
+    rolledBack: bool
+    message: str
+
+    func init() {
+        this.ok = false
+        this.oldId = ""
+        this.newRecord = CertRecord()
+        this.overlapUntil = 0
+        this.rolledBack = false
+        this.message = ""
+    }
+}
+
+func certActor() -> str {
+    return hostShort(hostCurrent())
+}
+
+func certRecordFromJson(o: Json) -> CertRecord {
+    r = CertRecord()
+    if o.has("id") { r.id = o.get("id").asStr() }
+    if o.has("name") { r.name = o.get("name").asStr() }
+    if o.has("kind") { r.kind = o.get("kind").asStr() }
+    if o.has("subject") { r.subject = o.get("subject").asStr() }
+    if o.has("fingerprint") { r.fingerprint = o.get("fingerprint").asStr() }
+    if o.has("filePath") { r.filePath = o.get("filePath").asStr() }
+    if o.has("originalName") { r.originalName = o.get("originalName").asStr() }
+    if o.has("bytes") { r.bytes = o.get("bytes").asInt() }
+    if o.has("status") { r.status = o.get("status").asStr() }
+    if o.has("issuedAt") { r.issuedAt = o.get("issuedAt").asInt() }
+    if o.has("expiresAt") { r.expiresAt = o.get("expiresAt").asInt() }
+    if o.has("overlapUntil") { r.overlapUntil = o.get("overlapUntil").asInt() }
+    if o.has("issuedBy") { r.issuedBy = o.get("issuedBy").asStr() }
+    r.hosts = hostEntryHosts(o)
+    if o.has("sans") { r.sans = hostJsonToList(o.get("sans")) }
+    if o.has("revokedAt") { r.revokedAt = o.get("revokedAt").asInt() }
+    if o.has("revokedBy") { r.revokedBy = o.get("revokedBy").asStr() }
+    if o.has("revokeReason") { r.revokeReason = o.get("revokeReason").asStr() }
+    if o.has("replaces") { r.replaces = o.get("replaces").asStr() }
+    if o.has("replacedBy") { r.replacedBy = o.get("replacedBy").asStr() }
+    return r
+}
+
+func certDefaultRegistry() -> Json {
+    doc = json.object()
+    doc.setStr("schema", "upped-certs/v1")
+    doc.setBool("lockdown", false)
+    doc.setStr("lockdownReason", "")
+    doc.setInt("lockdownAt", 0)
+    doc.set("certs", json.object())
+    doc.set("crl", json.object())
+    return doc
+}
+
+func certLoadRegistry() -> Json {
+    fp = uppedCertRegistryFile()
+    if !file.exists(fp) { return certDefaultRegistry() }
+    doc = json.parse(file.readAll(fp))
+    if !doc.isValid() || doc.kind() != "object" { return certDefaultRegistry() }
+    if !doc.has("certs") || doc.get("certs").kind() != "object" { doc.set("certs", json.object()) }
+    if !doc.has("crl") || doc.get("crl").kind() != "object" { doc.set("crl", json.object()) }
+    if !doc.has("lockdown") { doc.setBool("lockdown", false) }
+    return doc
+}
+
+func certSaveRegistry(doc: Json) -> bool {
+    uppedEnsureCertDirs()
+    return writePrivateFileAtomic(uppedCertRegistryFile(), doc.stringify() + "\n")
+}
+
+func certSanPatternMatches(pattern: str, host: str) -> bool {
+    p = pattern.trim().toLower()
+    h = host.trim().toLower()
+    if p == "" || h == "" { return false }
+    if p == h { return true }
+    if p.startsWith("*.") && len(p) > 2 {
+        suffix = p.readN(1, len(p) - 1).toStr()
+        if h.endsWith(suffix) && len(h) > len(suffix) {
+            label = h.readN(0, len(h) - len(suffix)).toStr()
+            if label != "" && !label.contains(".") { return true }
+        }
+    }
+    return false
+}
+
+func certSanMatchesHost(sans: List<str>, subject: str, targetHost: str) -> bool {
+    h = targetHost.trim().toLower()
+    if h == "" { return true }
+    if len(sans) > 0 {
+        for i in range(len(sans)) {
+            if certSanPatternMatches(sans[i], h) { return true }
+        }
+        return false
+    }
+    s = subject.trim().toLower()
+    if s.contains(".") {
+        return certSanPatternMatches(s, h)
+    }
+    return true
+}
+
+func certExtractSansFromText(content: str) -> List<str> {
+    out = List<str>()
+    lines = content.replace("\r\n", "\n").split("\n")
+    for i in range(len(lines)) {
+        tr = lines[i].trim()
+        if tr.startsWith("{") && tr.endsWith("}") && tr.contains("\"sans\"") {
+            jd = json.parse(tr)
+            if jd.isValid() && jd.has("sans") {
+                arr = hostJsonToList(jd.get("sans"))
+                for k in range(len(arr)) { out.push(arr[k]) }
+            }
+        } else if tr.contains("DNS:") || tr.toUpper().startsWith("SAN:") {
+            parts = tr.replace("SAN:", "").replace("san:", "").replace(",", " ").split(" ")
+            for k in range(len(parts)) {
+                tok = parts[k].trim()
+                if tok.startsWith("DNS:") || tok.startsWith("dns:") {
+                    tok = tok.readN(4, len(tok) - 4).toStr().trim()
+                }
+                if tok != "" && !tok.contains(":") { out.push(tok) }
+            }
+        }
+    }
+    return out
+}
+
+func certDetectKind(filePath: str, content: str) -> str {
+    low = filePath.toLower()
+    if low.endsWith(".p12") || low.endsWith(".pfx") { return "bundle" }
+    if low.contains("id_rsa") || low.contains("id_ed25519") || content.contains("OPENSSH PRIVATE KEY") { return "ssh" }
+    if low.endsWith(".pem") || low.endsWith(".crt") || low.endsWith(".cer") || low.endsWith(".key") || content.contains("-----BEGIN CERTIFICATE-----") {
+        return "tls"
+    }
+    return "generic"
+}
+
+func certFileExt(filePath: str) -> str {
+    base = path.base(filePath)
+    dot = base.lastIndexOf(".")
+    if dot <= 0 || dot >= len(base) - 1 { return ".cert" }
+    return base.slice(dot, len(base))
+}
+
+func certRegisterHex(rawHex: str, originalName: str, name: str, kind: str, subject: str, ttlSec: int, hosts: List<str>, replacesId: str) -> CertRecord {
+    uppedEnsureCertDirs()
+    rec = CertRecord()
+    if rawHex == "" { return rec }
+    now = time.nowSec()
+    fp = crypto.sha256(rawHex)
+    shortFp = fp.slice(0, 8)
+    cleanName = sanitizeName(name)
+    if name.trim() == "" { cleanName = sanitizeName(originalName) }
+    rec.id = "cert-" + shortFp + "-" + crypto.randomHex(2)
+    rec.name = cleanName
+    rec.fingerprint = fp
+    rec.originalName = originalName
+    if rec.originalName == "" { rec.originalName = cleanName + ".cert" }
+    ext = certFileExt(rec.originalName)
+    dst = path.join(uppedCertFilesDir(), rec.id + ext)
+    if !writePrivateHexAtomic(dst, rawHex) { return CertRecord() }
+    storedContent = file.readAll(dst)
+    k = kind.trim().toLower()
+    if k == "" { k = certDetectKind(rec.originalName, storedContent) }
+    rec.kind = k
+    rec.subject = subject.trim()
+    if rec.subject == "" { rec.subject = cleanName }
+    rec.filePath = dst
+    rec.bytes = len(rawHex) / 2
+    rec.status = "active"
+    rec.issuedAt = now
+    if ttlSec > 0 { rec.expiresAt = now + ttlSec }
+    rec.issuedBy = certActor()
+    rec.hosts = hosts
+    rec.sans = certExtractSansFromText(storedContent)
+    rec.replaces = replacesId
+
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    certs.set(rec.id, rec.toJson())
+    doc.set("certs", certs)
+    certSaveRegistry(doc)
+    certAuditAppend("cert.register", "info", certActor(), "", "", rec.id, rec.fingerprint, "allow", "registered certificate", "name=" + rec.name + " kind=" + rec.kind + " bytes=" + str(rec.bytes))
+    return rec
+}
+
+func certRegisterBytes(rawBytes: str, originalName: str, name: str, kind: str, subject: str, ttlSec: int, hosts: List<str>, replacesId: str) -> CertRecord {
+    uppedEnsureCertDirs()
+    if rawBytes == "" { return CertRecord() }
+    tmpPath = path.join(uppedCertFilesDir(), ".tmp-" + crypto.randomHex(6))
+    if !writePrivateFileAtomic(tmpPath, rawBytes) { return CertRecord() }
+    rawHex = file.readHex(tmpPath)
+    file.remove(tmpPath)
+    return certRegisterHex(rawHex, originalName, name, kind, subject, ttlSec, hosts, replacesId)
+}
+
+func certRegisterFile(srcPath: str, name: str, kind: str, subject: str, ttlSec: int, hosts: List<str>) -> CertRecord {
+    if !file.exists(srcPath) || file.isDir(srcPath) { return CertRecord() }
+    rawHex = file.readHex(srcPath)
+    if rawHex == "" { return CertRecord() }
+    orig = path.base(srcPath)
+    nm = name.trim()
+    if nm == "" { nm = orig }
+    return certRegisterHex(rawHex, orig, nm, kind, subject, ttlSec, hosts, "")
+}
+
+func certIssueDevice(name: str, subject: str, ttlSec: int, hosts: List<str>) -> CertRecord {
+    clean = sanitizeName(name)
+    now = time.nowSec()
+    exp = 0
+    if ttlSec > 0 { exp = now + ttlSec }
+    subj = subject.trim()
+    if subj == "" { subj = clean }
+    keyMat = crypto.randomHex(32)
+    serial = crypto.randomHex(8)
+    bodyObj = json.object()
+    bodyObj.setStr("schema", "upped-device-cert/v1")
+    bodyObj.setStr("serial", serial)
+    bodyObj.setStr("name", clean)
+    bodyObj.setStr("subject", subj)
+    bodyObj.setStr("issuer", certActor())
+    bodyObj.setInt("issuedAt", now)
+    if exp > 0 { bodyObj.setInt("expiresAt", exp) }
+    if len(hosts) > 0 { bodyObj.set("hosts", hostListToJson(hosts)) }
+    bodyObj.setStr("keyMaterial", keyMat)
+    sig = crypto.sha256(serial + "|" + clean + "|" + subj + "|" + str(now) + "|" + keyMat)
+    bodyObj.setStr("signature", sig)
+
+    pemText = "-----BEGIN UPPED DEVICE CERTIFICATE-----\n" +
+        bodyObj.stringify() + "\n" +
+        "-----END UPPED DEVICE CERTIFICATE-----\n"
+    rec = certRegisterBytes(pemText, clean + ".upped.pem", clean, "device", subj, ttlSec, hosts, "")
+    certAuditAppend("cert.issue", "info", certActor(), "", "", rec.id, rec.fingerprint, "allow", "issued device certificate", "subject=" + subj)
+    return rec
+}
+
+func certEffectiveStatus(rec: CertRecord, crl: Json, nowSec: int) -> str {
+    if rec.status == "revoked" { return "revoked" }
+    if rec.fingerprint != "" && crl.has(rec.fingerprint) { return "revoked" }
+    if rec.status == "overlapping" && rec.overlapUntil > 0 && nowSec > 0 && rec.overlapUntil <= nowSec {
+        return "expired"
+    }
+    if rec.expiresAt > 0 && nowSec > 0 && rec.expiresAt <= nowSec { return "expired" }
+    if rec.status == "overlapping" { return "overlapping" }
+    return "active"
+}
+
+func certList(includeRevoked: bool) -> List<CertRecord> {
+    out = List<CertRecord>()
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    crl = doc.get("crl")
+    now = time.nowSec()
+    ks = certs.keys()
+    ks.sort()
+    for i in range(len(ks)) {
+        r = certRecordFromJson(certs.get(ks[i]))
+        r.status = certEffectiveStatus(r, crl, now)
+        if !includeRevoked && r.status == "revoked" { continue }
+        out.push(r)
+    }
+    return out
+}
+
+func certFind(query: str) -> CertRecord {
+    q = query.trim()
+    if q == "" { return CertRecord() }
+    qLow = q.toLower()
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    crl = doc.get("crl")
+    now = time.nowSec()
+    if certs.has(q) {
+        r = certRecordFromJson(certs.get(q))
+        r.status = certEffectiveStatus(r, crl, now)
+        return r
+    }
+    ks = certs.keys()
+    ks.sort()
+    for i in range(len(ks)) {
+        r = certRecordFromJson(certs.get(ks[i]))
+        r.status = certEffectiveStatus(r, crl, now)
+        if r.id.toLower() == qLow || r.name.toLower() == qLow || r.fingerprint.toLower() == qLow {
+            return r
+        }
+        if len(qLow) >= 6 && r.fingerprint.toLower().startsWith(qLow) {
+            return r
+        }
+    }
+    return CertRecord()
+}
+
+func certSetSans(idOrFp: str, sans: List<str>) -> bool {
+    rec = certFind(idOrFp)
+    if rec.id == "" { return false }
+    rec.sans = sans
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    certs.set(rec.id, rec.toJson())
+    doc.set("certs", certs)
+    return certSaveRegistry(doc)
+}
+
+func certIsRevoked(idOrFp: str) -> bool {
+    q = idOrFp.trim()
+    if q == "" { return false }
+    doc = certLoadRegistry()
+    crl = doc.get("crl")
+    if crl.has(q) { return true }
+    qLow = q.toLower()
+    cks = crl.keys()
+    for i in range(len(cks)) {
+        ck = cks[i]
+        if ck.toLower() == qLow || (len(qLow) >= 8 && ck.toLower().startsWith(qLow)) {
+            return true
+        }
+    }
+    rec = certFind(q)
+    if rec.id != "" && rec.status == "revoked" { return true }
+    return false
+}
+
+func certIsLockdown() -> bool {
+    doc = certLoadRegistry()
+    return doc.has("lockdown") && doc.get("lockdown").asBool()
+}
+
+func certLockdownReason() -> str {
+    doc = certLoadRegistry()
+    if doc.has("lockdownReason") { return doc.get("lockdownReason").asStr() }
+    return ""
+}
+
+func certSetLockdown(enabled: bool, reason: str) -> bool {
+    doc = certLoadRegistry()
+    doc.setBool("lockdown", enabled)
+    rsn = dlpMaskPrivateKeys(reason.trim())
+    if enabled && rsn == "" { rsn = "emergency lockdown activated" }
+    if !enabled && rsn == "" { rsn = "emergency lockdown lifted" }
+    doc.setStr("lockdownReason", rsn)
+    doc.setInt("lockdownAt", time.nowSec())
+    ok = certSaveRegistry(doc)
+    sev = "critical"
+    dec = "deny"
+    if !enabled {
+        sev = "warn"
+        dec = "allow"
+    }
+    certAuditAppend("security.lockdown", sev, certActor(), "", "", "", "", dec, rsn, "enabled=" + str(enabled))
+    return ok
+}
+
+func certUnrevoke(idOrFp: str, reason: str) -> bool {
+    rec = certFind(idOrFp)
+    if rec.id == "" { return false }
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    crl = doc.get("crl")
+    rec.status = "active"
+    rec.revokedAt = 0
+    rec.revokedBy = ""
+    rec.revokeReason = ""
+    certs.set(rec.id, rec.toJson())
+
+    newCrl = json.object()
+    cks = crl.keys()
+    for i in range(len(cks)) {
+        if cks[i] != rec.fingerprint {
+            newCrl.set(cks[i], crl.get(cks[i]))
+        }
+    }
+    doc.set("certs", certs)
+    doc.set("crl", newCrl)
+    ok = certSaveRegistry(doc)
+    rsn = reason.trim()
+    if rsn == "" { rsn = "restored by operator" }
+    certAuditAppend("cert.unrevoke", "warn", certActor(), rec.subject, "", rec.id, rec.fingerprint, "allow", rsn, "")
+    return ok
+}
+
+func certExportCrlJson() -> str {
+    doc = certLoadRegistry()
+    out = json.object()
+    out.setStr("schema", "upped-crl/v1")
+    out.setInt("exportedAt", time.nowSec())
+    out.setStr("issuer", certActor())
+    out.set("entries", doc.get("crl"))
+    return out.stringify() + "\n"
+}
+
+func certImportCrlJson(raw: str) -> int {
+    parsed = json.parse(raw)
+    if !parsed.isValid() || parsed.kind() != "object" { return -1 }
+    entries = parsed
+    if parsed.has("entries") && parsed.get("entries").kind() == "object" {
+        entries = parsed.get("entries")
+    }
+    doc = certLoadRegistry()
+    crl = doc.get("crl")
+    certs = doc.get("certs")
+    cks = entries.keys()
+    imported = 0
+    for i in range(len(cks)) {
+        fp = cks[i]
+        ent = entries.get(fp)
+        if !crl.has(fp) {
+            crl.set(fp, ent)
+            imported += 1
+        }
+        r = certFind(fp)
+        if r.id != "" && r.status != "revoked" {
+            r.status = "revoked"
+            r.revokedAt = time.nowSec()
+            r.revokedBy = "crl-import"
+            r.revokeReason = "imported-crl"
+            certs.set(r.id, r.toJson())
+        }
+    }
+    doc.set("crl", crl)
+    doc.set("certs", certs)
+    certSaveRegistry(doc)
+    certAuditAppend("cert.crl.import", "warn", certActor(), "", "", "", "", "info", "imported CRL entries", "count=" + str(imported))
+    return imported
+}

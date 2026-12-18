@@ -1,0 +1,237 @@
+# Certificate lifecycle automation: zero-downtime key rotation (dual-cert overlap + reload hook + atomic rollback) and diagnostics
+
+import file
+import path
+import time
+import process
+import uppedCertRegistryFile, uppedCertPolicyFile, setPrivateFilePerms, fileModeUnsafe, writePrivateFileAtomic from paths
+import hostFindConflicts from host
+import certAuditAppend from cert_audit
+import CERT_EXPIRING_SOON_SEC, CertRecord, CertRotateResult, certActor, certLoadRegistry, certSaveRegistry, certRecordFromJson, certRegisterHex, certIssueDevice, certList, certFind, certIsLockdown, certLockdownReason, certSanMatchesHost from cert.registry
+import certRevoke from cert.access
+
+class CertDiagFinding {
+    level: str
+    code: str
+    certId: str
+    message: str
+    fixCmd: str
+
+    func init(level: str, code: str, certId: str, message: str, fixCmd: str) {
+        this.level = level
+        this.code = code
+        this.certId = certId
+        this.message = message
+        this.fixCmd = fixCmd
+    }
+}
+
+func certRemainingSec(rec: CertRecord, nowSec: int) -> int {
+    if rec.expiresAt <= 0 { return -1 }
+    rem = rec.expiresAt - nowSec
+    if rem <= 0 { return 0 }
+    return rem
+}
+
+func certIsExpiringSoon(rec: CertRecord, nowSec: int, thresholdSec: int) -> bool {
+    if rec.status == "revoked" || rec.expiresAt <= 0 { return false }
+    rem = rec.expiresAt - nowSec
+    return rem > 0 && rem <= thresholdSec
+}
+
+func certFixUnsafePerms() -> int {
+    fixed = 0
+    reg = uppedCertRegistryFile()
+    if fileModeUnsafe(reg) != "" {
+        setPrivateFilePerms(reg)
+        fixed += 1
+    }
+    pol = uppedCertPolicyFile()
+    if fileModeUnsafe(pol) != "" {
+        setPrivateFilePerms(pol)
+        fixed += 1
+    }
+    certs = certList(true)
+    for i in range(len(certs)) {
+        fp = certs[i].filePath
+        if fp != "" && fileModeUnsafe(fp) != "" {
+            setPrivateFilePerms(fp)
+            fixed += 1
+        }
+    }
+    return fixed
+}
+
+func certDiagnoseOne(r: CertRecord, now: int, win: int, targetHost: str, out: List<CertDiagFinding>) {
+    if r.status == "revoked" {
+        out.push(CertDiagFinding("err", "CERT_REVOKED", r.id, "certificate '" + r.name + "' is revoked (" + r.revokeReason + ")", "upped cert rotate " + r.id))
+        return
+    }
+    if r.filePath == "" || !file.exists(r.filePath) {
+        out.push(CertDiagFinding("err", "CERT_FILE_MISSING", r.id, "certificate file missing for '" + r.name + "'", "upped cert rotate " + r.id))
+    } else {
+        badMode = fileModeUnsafe(r.filePath)
+        if badMode != "" {
+            out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", r.id, "key/cert '" + r.name + "' has permissions " + badMode + " (expected 0600)", "chmod 600 " + r.filePath))
+        }
+    }
+    if r.status == "expired" {
+        out.push(CertDiagFinding("err", "CERT_EXPIRED", r.id, "certificate '" + r.name + "' (" + r.id + ") has expired", "upped cert rotate " + r.id + " --ttl 2592000"))
+    } else if certIsExpiringSoon(r, now, win) {
+        remHrs = (r.expiresAt - now + 3599) / 3600
+        out.push(CertDiagFinding("warn", "CERT_EXPIRING_SOON", r.id, "certificate '" + r.name + "' (" + r.id + ") expires in ~" + str(remHrs) + "h", "upped cert rotate " + r.id + " --ttl 2592000"))
+    }
+    hConf = hostFindConflicts(r.hosts)
+    for ci in range(len(hConf)) {
+        out.push(CertDiagFinding("err", "CERT_HOST_CONFLICT", r.id, r.name + ": " + hConf[ci], "upped cert issue " + r.name + " --hosts <pattern>"))
+    }
+    if targetHost.trim() != "" && !certSanMatchesHost(r.sans, r.subject, targetHost.trim()) {
+        expStr = r.subject
+        if len(r.sans) > 0 { expStr = r.sans.join(", ") }
+        out.push(CertDiagFinding("err", "CERT_SAN_MISMATCH", r.id, "SAN mismatch for host '" + targetHost.trim() + "' (allowed: " + expStr + ")", "upped cert issue " + r.name + " --san " + targetHost.trim()))
+    }
+}
+
+func certDiagnose(idOrFp: str, targetHost: str, warnWindowSec: int) -> List<CertDiagFinding> {
+    out = List<CertDiagFinding>()
+    now = time.nowSec()
+    win = warnWindowSec
+    if win <= 0 { win = CERT_EXPIRING_SOON_SEC }
+
+    if idOrFp.trim() == "" {
+        if certIsLockdown() {
+            out.push(CertDiagFinding("warn", "CERT_LOCKDOWN", "", "emergency lockdown active: " + certLockdownReason(), "upped cert lockdown off"))
+        }
+        regMode = fileModeUnsafe(uppedCertRegistryFile())
+        if regMode != "" {
+            out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", "registry.json", "registry.json permissions are " + regMode + " (must be 0600)", "chmod 600 " + uppedCertRegistryFile()))
+        }
+        polMode = fileModeUnsafe(uppedCertPolicyFile())
+        if polMode != "" {
+            out.push(CertDiagFinding("err", "CERT_KEY_PERMS_UNSAFE", "policy.json", "policy.json permissions are " + polMode + " (must be 0600)", "chmod 600 " + uppedCertPolicyFile()))
+        }
+    }
+
+    targets = List<CertRecord>()
+    if idOrFp.trim() != "" {
+        one = certFind(idOrFp)
+        if one.id == "" {
+            out.push(CertDiagFinding("err", "CERT_NOT_FOUND", idOrFp, "certificate not found: " + idOrFp, "upped cert ls --all"))
+            return out
+        }
+        targets.push(one)
+    } else {
+        targets = certList(false)
+    }
+    for i in range(len(targets)) {
+        certDiagnoseOne(targets[i], now, win, targetHost, out)
+    }
+    return out
+}
+
+func certRollbackRotation(regBackup: str, newRec: CertRecord, oldId: str, reason: str) {
+    if newRec.filePath != "" && file.exists(newRec.filePath) {
+        _ = file.remove(newRec.filePath)
+    }
+    if regBackup != "" {
+        _ = writePrivateFileAtomic(uppedCertRegistryFile(), regBackup)
+    }
+    certAuditAppend("cert.rotate.rollback", "warn", certActor(), "", "", oldId, "", "deny", "rolled back rotation: " + reason, "preserved original active key")
+}
+
+# Zero-downtime key rotation:
+# - Validates replacement inputs BEFORE mutating existing active key
+# - Snapshots registry for atomic rollback if staging or reloadHook fails
+# - Supports dual-cert overlap window (overlapSec > 0 keeps old cert valid until now + overlapSec)
+# - Runs optional graceful reloadHook; non-zero exit triggers full atomic rollback preserving existing key
+func certRotateGraceful(idOrFp: str, newFilePath: str, ttlSec: int, overlapSec: int, reloadHook: str, reason: str) -> CertRotateResult {
+    res = CertRotateResult()
+    old = certFind(idOrFp)
+    if old.id == "" {
+        res.message = "certificate not found: " + idOrFp
+        return res
+    }
+    if newFilePath.trim() != "" && (!file.exists(newFilePath) || file.isDir(newFilePath)) {
+        res.message = "replacement file not found: " + newFilePath
+        res.rolledBack = true
+        return res
+    }
+    rsn = reason.trim()
+    if rsn == "" { rsn = "superseded-by-rotation" }
+    regPath = uppedCertRegistryFile()
+    regBackup = ""
+    if file.exists(regPath) { regBackup = file.readAll(regPath) }
+
+    nxt = CertRecord()
+    if newFilePath.trim() != "" {
+        rawHex = file.readHex(newFilePath)
+        if rawHex == "" {
+            res.message = "replacement file is empty or unreadable: " + newFilePath
+            res.rolledBack = true
+            return res
+        }
+        nxt = certRegisterHex(rawHex, path.base(newFilePath), old.name, old.kind, old.subject, ttlSec, old.hosts, old.id)
+    } else {
+        nxt = certIssueDevice(old.name, old.subject, ttlSec, old.hosts)
+        if nxt.id != "" {
+            doc2 = certLoadRegistry()
+            cs2 = doc2.get("certs")
+            nxt.replaces = old.id
+            nxt.sans = old.sans
+            cs2.set(nxt.id, nxt.toJson())
+            doc2.set("certs", cs2)
+            certSaveRegistry(doc2)
+        }
+    }
+    if nxt.id == "" {
+        certRollbackRotation(regBackup, nxt, old.id, "failed staging replacement certificate")
+        res.rolledBack = true
+        res.message = "failed staging replacement certificate; rolled back to " + old.id
+        return res
+    }
+
+    if reloadHook.trim() != "" {
+        rc = process.exec(reloadHook.trim())
+        if rc != 0 {
+            certRollbackRotation(regBackup, nxt, old.id, "reload hook exited " + str(rc))
+            res.rolledBack = true
+            res.message = "reload hook failed (exit " + str(rc) + "); atomically preserved existing certificate " + old.id
+            return res
+        }
+    }
+
+    overlapEnd = 0
+    if overlapSec > 0 {
+        overlapEnd = time.nowSec() + overlapSec
+        doc = certLoadRegistry()
+        certs = doc.get("certs")
+        oldUpd = certRecordFromJson(certs.get(old.id))
+        oldUpd.status = "overlapping"
+        oldUpd.overlapUntil = overlapEnd
+        oldUpd.replacedBy = nxt.id
+        certs.set(old.id, oldUpd.toJson())
+        doc.set("certs", certs)
+        certSaveRegistry(doc)
+    } else {
+        certRevoke(old.id, rsn, false, false, false)
+        doc = certLoadRegistry()
+        certs = doc.get("certs")
+        oldUpd = certRecordFromJson(certs.get(old.id))
+        oldUpd.replacedBy = nxt.id
+        certs.set(old.id, oldUpd.toJson())
+        doc.set("certs", certs)
+        certSaveRegistry(doc)
+    }
+
+    certAuditAppend("cert.rotate", "info", certActor(), old.subject, "", nxt.id, nxt.fingerprint, "allow", rsn, "replaces=" + old.id + " overlapSec=" + str(overlapSec))
+    res.ok = true
+    res.oldId = old.id
+    res.newRecord = nxt
+    res.overlapUntil = overlapEnd
+    res.message = "rotated " + old.id + " -> " + nxt.id
+    return res
+}
+
+func certRotate(idOrFp: str, newFilePath: str, ttlSec: int, reason: str) -> CertRotateResult {
+    return certRotateGraceful(idOrFp, newFilePath, ttlSec, 0, "", reason)
+}

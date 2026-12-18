@@ -1,0 +1,441 @@
+# CLI handlers for `upped comm` powered by built-in upcom (local IPC + E2EE TCP)
+
+import os
+import io
+import term
+import signal
+import time
+import asyncio
+import codeDecode, codeIsIpv6, codeFormatHostPort from upcom.core.code
+import net6LocalIpv6 from upcom.transport.net6
+import protoEnvelopeToJson from upcom.core.protocol
+import GroupHub from upcom.session.hub
+import GroupClient from upcom.session.client
+import storeResolveCode, storeResolvePassphrase, storeReadInbox, storeClearInbox, storeHistoryFile from upcom.session.store
+import clipRead from upcom.platform.clipboard
+import fwRunDoctor, fwFallbackSteps from upcom.platform.firewall
+import fileModeUnsafe from paths
+import commChatLine, commShellRunHost, commShellRunClient from comm.shell
+import uiHeader, uiSection, uiOk, uiWarn, uiErr, uiInfo, uiKv, uiRow from ui
+
+func commPrintHelp() {
+    print(uiHeader("upped comm", "built-in upcom agent & peer communication (fast local IPC + E2EE TCP)"))
+    print(uiSection("commands"))
+    print(uiRow("comm host [flags]", "", "start group (--local IPC, --ipv6, --name, --port, --ip, --pass, --web, --chat)"))
+    print(uiRow("comm join [code]", "", "join group (auto local IPC or E2EE TCP; --listen for headless daemon mode)"))
+    print(uiRow("comm send <p> <m>", "", "send one-shot message to peer or all (auto local IPC or E2EE TCP)"))
+    print(uiRow("comm file <p> <f>", "", "transfer binary file with SHA-256 verification"))
+    print(uiRow("comm clip <p> [t]", "", "push clipboard or text to remote peer"))
+    print(uiRow("comm peers", "", "list distinct peer handles in active group"))
+    print(uiRow("comm inbox", "", "read buffered incoming messages and files (--json, --clear)"))
+    print(uiRow("comm code [code]", "", "inspect active session or decode a join code"))
+    print(uiRow("comm doctor [code]", "", "diagnose sockets, clipboard, and reachability"))
+}
+
+func commResolveCode(explicitCode: str) -> str {
+    return storeResolveCode(explicitCode)
+}
+
+func commResolvePassphrase(explicitPass: str) -> str {
+    if explicitPass != "" { return explicitPass }
+    v = os.env("UPPED_COMM_PASS")
+    if v != "" { return v }
+    return os.env("UPPED_FED_PASS")
+}
+
+func commSyncInitialPeers(cli: GroupClient, maxWaitMs: int) -> nil {
+    if !cli.isConnected() || cli.loopId == 0 { return }
+    if cli.channel.rxFrames > 0 { return }
+    n = asyncio.loopWait(cli.loopId, maxWaitMs)
+    if n > 0 { _ = cli.drainReadable() }
+}
+
+func commFlushBeforeDisconnect(cli: GroupClient) -> nil {
+    if !cli.channel.fastPlain && os.platform() == "windows" {
+        time.sleepMs(5)
+    }
+}
+
+func commPrintHostInbox(hub: GroupHub) {
+    if len(hub.hostInbox) == 0 { return }
+    for hi in range(len(hub.hostInbox)) {
+        m = hub.hostInbox[hi]
+        if m.kind == "file" { print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body)) }
+        else { print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body)) }
+    }
+    io.flush()
+    hub.hostInbox.clear()
+}
+
+func commHostServeLoop(hub: GroupHub, onceMs: int, chatMode: bool) -> int {
+    if onceMs > 0 {
+        endMs = time.nowMs() + onceMs
+        while time.nowMs() < endMs {
+            hub.step(20)
+            commPrintHostInbox(hub)
+        }
+        hub.stop()
+        return 0
+    }
+    if chatMode {
+        commShellRunHost(hub)
+        hub.stop()
+        return 0
+    }
+    signal.watch(signal.sigInt())
+    signal.watch(signal.sigTerm())
+    while hub.running {
+        if signal.received(signal.sigInt()) || signal.received(signal.sigTerm()) { break }
+        hub.step(100)
+        commPrintHostInbox(hub)
+    }
+    hub.stop()
+    return 0
+}
+
+func commHost(args: List<str>) -> int {
+    name = os.hostname()
+    bindHost = "0.0.0.0"
+    advIp = ""
+    port = 0
+    passphrase = ""
+    webOn = false
+    webPort = 0
+    localOnly = false
+    preferIpv6 = false
+    chatMode = false
+    onceMs = 0
+
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--bind" && i + 1 < len(args) { i += 1; bindHost = args[i] }
+        else if a == "--ip" && i + 1 < len(args) { i += 1; advIp = args[i] }
+        else if a == "--ipv6" || a == "-6" { preferIpv6 = true }
+        else if a == "--port" && i + 1 < len(args) { i += 1; port = args[i].toInt() }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--local" || a == "--ipc" { localOnly = true; webOn = false }
+        else if a == "--web" { webOn = true }
+        else if a == "--no-web" { webOn = false }
+        else if a == "--web-port" && i + 1 < len(args) { i += 1; webOn = true; webPort = args[i].toInt() }
+        else if a == "--chat" { chatMode = true }
+        else if a == "--serve-ms" && i + 1 < len(args) { i += 1; onceMs = args[i].toInt() }
+        i += 1
+    }
+
+    if preferIpv6 {
+        if bindHost == "0.0.0.0" { bindHost = "::" }
+        if advIp == "" {
+            v6 = net6LocalIpv6()
+            if v6 != "" { advIp = v6 }
+            else { advIp = "::1" }
+        }
+    } else if codeIsIpv6(advIp) && bindHost == "0.0.0.0" {
+        bindHost = "::"
+    }
+
+    hub = GroupHub(name, bindHost, advIp, port, commResolvePassphrase(passphrase), webOn, webPort)
+    if localOnly { hub.setLocalOnly(true) }
+    if !hub.start() {
+        print(uiErr("failed to bind " + codeFormatHostPort(bindHost, port)))
+        return 1
+    }
+    print(uiHeader("upped comm host", hub.hostName + " ready (upcom built-in)"))
+    print(uiKv("code", term.bold(term.green(hub.joinCode))))
+    if hub.ipcPath != "" {
+        trDesc = "tcp + local ipc"
+        if hub.tcpIsV6 { trDesc = "dual-stack ipv6/ipv4 + local ipc" }
+        if hub.localOnly && hub.tcpListenFd < 0 { trDesc = "local ipc only (zero network ports)" }
+        print(uiKv("transport", trDesc + " (" + hub.ipcPath + ")"))
+    }
+    print(uiKv("join", "upped comm join " + hub.joinCode))
+    if hub.webEnabled { print(uiKv("mobile web", "http://" + codeFormatHostPort(hub.advertisedHost, hub.webPort) + "/#code=" + hub.joinCode)) }
+    io.flush()
+    return commHostServeLoop(hub, onceMs, chatMode)
+}
+
+func commJoinListenLoop(cli: GroupClient, onceMs: int) -> int {
+    signal.watch(signal.sigInt())
+    signal.watch(signal.sigTerm())
+    endMs = 0
+    if onceMs > 0 { endMs = time.nowMs() + onceMs }
+    disconnected = false
+    while cli.isConnected() {
+        if signal.received(signal.sigInt()) || signal.received(signal.sigTerm()) { break }
+        if endMs > 0 && time.nowMs() >= endMs { break }
+        cli.waitReactive(100)
+        if len(cli.inbox) > 0 {
+            for ci in range(len(cli.inbox)) {
+                m = cli.inbox[ci]
+                if m.kind == "file" { print(commChatLine(m.fromPeer, m.toPeer, "file", m.fileName + " (" + str(m.fileSize) + " B) -> " + m.body)) }
+                else { print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body)) }
+            }
+            io.flush()
+            cli.inbox.clear()
+        }
+        if !cli.isConnected() { disconnected = true; break }
+    }
+    cli.disconnect()
+    if disconnected && onceMs == 0 { return 1 }
+    return 0
+}
+
+func commJoin(args: List<str>) -> int {
+    rawCode = ""
+    name = os.hostname()
+    passphrase = ""
+    toMs = 2500
+    listenMode = false
+    onceMs = 0
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else if a == "--timeout" && i + 1 < len(args) { i += 1; toMs = args[i].toInt() }
+        else if a == "--listen" || a == "--daemon" { listenMode = true }
+        else if a == "--serve-ms" && i + 1 < len(args) { i += 1; listenMode = true; onceMs = args[i].toInt() }
+        else if !a.startsWith("-") && rawCode == "" { rawCode = a }
+        i += 1
+    }
+    codeStr = commResolveCode(rawCode)
+    if codeStr == "" { print(uiErr("usage: upped comm join [code] [--name N] [--pass S] [--listen]")); return 1 }
+    passphrase = storeResolvePassphrase(rawCode, commResolvePassphrase(passphrase))
+
+    cli = GroupClient()
+    if !cli.connect(codeStr, name, passphrase, toMs) {
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor " + codeStr)))
+        jc = codeDecode(codeStr)
+        steps = fwFallbackSteps(jc.host, jc.port, cli.channel.errKind)
+        for s in range(len(steps)) { print("  " + term.dim(steps[s])) }
+        return 1
+    }
+    commSyncInitialPeers(cli, 80)
+    print(uiHeader("upped comm", cli.channel.peerId + " connected to " + cli.channel.remotePeer + " via " + cli.channel.transport))
+    print(uiKv("peers", cli.peers.join(", ")))
+    io.flush()
+    if listenMode { return commJoinListenLoop(cli, onceMs) }
+    commShellRunClient(cli)
+    cli.disconnect()
+    return 0
+}
+
+func commSend(args: List<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    if len(pos) < 2 { print(uiErr("usage: upped comm send <peer|all> <message> [--code C]")); return 1 }
+    target = pos[0].stripPrefix("@")
+    msgParts = List<str>()
+    for j in range(1, len(pos)) { msgParts.push(pos[j]) }
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("[COMM_NO_JOIN_CODE] no active join code; pass --code <code>"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, name, storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase)), 2500) {
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor")))
+        return 1
+    }
+    ok = cli.sendMessage(target, msgParts.join(" "))
+    commFlushBeforeDisconnect(cli)
+    cli.disconnect()
+    if !ok { print(uiErr("failed to send message")); return 1 }
+    print(uiOk("sent -> " + target))
+    return 0
+}
+
+func commFile(args: List<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    if len(pos) < 2 { print(uiErr("usage: upped comm file <peer|all> <path> [--code C]")); return 1 }
+    rc = commResolveCode(codeStr)
+    if rc == "" { print(uiErr("no active join code; pass --code <code>")); return 1 }
+    cli = GroupClient()
+    if !cli.connect(rc, name, storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase)), 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    n = cli.sendFile(pos[0].stripPrefix("@"), pos[1])
+    commFlushBeforeDisconnect(cli)
+    cli.disconnect()
+    if n == 0 { print(uiErr("failed to send file: " + pos[1])); return 1 }
+    print(uiOk("sent file " + pos[1] + " -> " + pos[0].stripPrefix("@")))
+    return 0
+}
+
+func commClip(args: List<str>) -> int {
+    codeStr = ""
+    name = os.hostname()
+    passphrase = ""
+    pos = List<str>()
+    i = 0
+    while i < len(args) {
+        a = args[i]
+        if a == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if a == "--name" && i + 1 < len(args) { i += 1; name = args[i] }
+        else if a == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        else { pos.push(a) }
+        i += 1
+    }
+    target = "all"
+    txt = ""
+    if len(pos) >= 1 { target = pos[0].stripPrefix("@") }
+    if len(pos) >= 2 {
+        rest = List<str>()
+        for j in range(1, len(pos)) { rest.push(pos[j]) }
+        txt = rest.join(" ")
+    }
+    if txt == "" { txt = clipRead() }
+    if txt == "" { print(uiWarn("clipboard is empty")); return 1 }
+    rc = commResolveCode(codeStr)
+    if rc == "" { print(uiErr("no active join code; pass --code <code>")); return 1 }
+    cli = GroupClient()
+    if !cli.connect(rc, name, storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase)), 2500) {
+        print(uiErr(cli.channel.err))
+        return 1
+    }
+    ok = cli.sendClipboard(target, txt)
+    commFlushBeforeDisconnect(cli)
+    cli.disconnect()
+    if !ok { print(uiErr("failed pushing clipboard")); return 1 }
+    print(uiOk("clipboard pushed (" + str(len(txt)) + " B) -> " + target))
+    return 0
+}
+
+func commCode(args: List<str>) -> int {
+    raw = ""
+    if len(args) >= 1 { raw = args[0] }
+    else { raw = commResolveCode("") }
+    if raw == "" { print(uiWarn("no active session code")); return 1 }
+    jc = codeDecode(raw)
+    if !jc.valid { print(uiErr(jc.err)); return 1 }
+    print(uiHeader("upped comm code", "valid v" + str(jc.version)))
+    print(uiKv("endpoint", jc.host + ":" + str(jc.port)))
+    webStr = "off"
+    if jc.webEnabled { webStr = "on" }
+    print(uiKv("web ui", webStr))
+    passStr = "none"
+    if jc.hasPassphrase { passStr = "required" }
+    print(uiKv("passphrase", passStr))
+    return 0
+}
+
+func commDoctor(args: List<str>) -> int {
+    codeStr = ""
+    if len(args) >= 1 { codeStr = args[0] }
+    rep = fwRunDoctor(codeStr, 1500)
+    print(uiHeader("upped comm doctor", "built-in upcom network check"))
+    print(uiKv("local ip", rep.localIp))
+    if rep.tcpBindOk { print(uiOk("tcp listener bind")) }
+    else { print(uiErr("[COMM_TCP_BIND_FAILED] tcp listener bind failed")); print(uiKv("fix", term.cyan("upped comm host --local"))) }
+    if rep.udpBindOk { print(uiOk("udp probe bind")) }
+    else { print(uiErr("[COMM_UDP_BIND_FAILED] udp probe bind failed")); print(uiKv("fix", term.cyan("upped comm host --local"))) }
+    print(uiKv("clipboard", rep.clipBackend))
+    histPath = storeHistoryFile()
+    badHist = fileModeUnsafe(histPath)
+    if badHist != "" {
+        print(uiWarn("[COMM_PERMS_UNSAFE] comm history mode is " + badHist + " (expected 0600)"))
+        print(uiKv("fix", term.cyan("chmod 600 " + histPath)))
+    }
+    if rep.targetChecked {
+        if rep.targetReachable { print(uiOk("reachable " + rep.targetHost + ":" + str(rep.targetPort))) }
+        else { print(uiWarn("[COMM_TARGET_UNREACHABLE] unreachable " + rep.targetHost + ":" + str(rep.targetPort))); print(uiKv("fix", term.cyan("upped comm host --local"))) }
+    }
+    for i in range(len(rep.notes)) { print("  " + term.dim(rep.notes[i])) }
+    return 0
+}
+
+func commInbox(args: List<str>) -> int {
+    doClear = false
+    jsonMode = false
+    for i in range(len(args)) {
+        if args[i] == "--clear" { doClear = true }
+        else if args[i] == "--json" { jsonMode = true }
+    }
+    items = storeReadInbox()
+    if len(items) == 0 {
+        if !jsonMode { print(uiInfo("inbox empty")) }
+        return 0
+    }
+    for i in range(len(items)) {
+        m = items[i]
+        if jsonMode { print(protoEnvelopeToJson(m)) }
+        else { print(commChatLine(m.fromPeer, m.toPeer, m.kind, m.body)) }
+    }
+    io.flush()
+    if doClear { storeClearInbox() }
+    return 0
+}
+
+func commPeers(args: List<str>) -> int {
+    codeStr = ""
+    passphrase = ""
+    i = 0
+    while i < len(args) {
+        if args[i] == "--code" && i + 1 < len(args) { i += 1; codeStr = args[i] }
+        else if args[i] == "--pass" && i + 1 < len(args) { i += 1; passphrase = args[i] }
+        i += 1
+    }
+    rc = commResolveCode(codeStr)
+    if rc == "" {
+        print(uiErr("[COMM_NO_JOIN_CODE] no active join code; pass --code <code>"))
+        print(uiKv("fix", term.cyan("upped comm host --local")))
+        return 1
+    }
+    cli = GroupClient()
+    if !cli.connect(rc, "probe", storeResolvePassphrase(codeStr, commResolvePassphrase(passphrase)), 2500) {
+        print(uiErr("[COMM_CONNECT_FAILED] " + cli.channel.err))
+        print(uiKv("fix", term.cyan("upped comm doctor")))
+        return 1
+    }
+    commSyncInitialPeers(cli, 80)
+    print(uiInfo("peers (" + str(len(cli.peers)) + "): " + cli.peers.join(", ")))
+    cli.disconnect()
+    return 0
+}
+
+func cmdComm(args: List<str>) -> int {
+    if len(args) < 2 { commPrintHelp(); return 0 }
+    sub = args[1]
+    rest = List<str>()
+    for i in range(2, len(args)) { rest.push(args[i]) }
+    if sub == "help" || sub == "-h" || sub == "--help" { commPrintHelp(); return 0 }
+    if sub == "host" { return commHost(rest) }
+    if sub == "join" { return commJoin(rest) }
+    if sub == "send" { return commSend(rest) }
+    if sub == "file" { return commFile(rest) }
+    if sub == "clip" { return commClip(rest) }
+    if sub == "peers" { return commPeers(rest) }
+    if sub == "inbox" { return commInbox(rest) }
+    if sub == "code" { return commCode(rest) }
+    if sub == "doctor" { return commDoctor(rest) }
+    print(uiErr("unknown comm subcommand: " + sub + " (run `upped comm help`)"))
+    return 1
+}

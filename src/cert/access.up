@@ -1,0 +1,521 @@
+# Zero-trust access policy: approve/deny lists, IPv4/IPv6 CIDR rules, revocation, and stage evaluator
+
+import file
+import json
+import crypto
+import time
+import uppedCertPolicyFile, uppedEnsureCertDirs, writePrivateFileAtomic, fileModeUnsafe from paths
+import hostMatches from host
+import IpRule, IpEvalResult, ipRuleFromJson, ipCidrIsValid, ipEvalRules, ipNormalize from cert_net
+import certAuditAppend from cert_audit
+import CertRecord, CertRevokeResult, certActor, certLoadRegistry, certSaveRegistry, certRecordFromJson, certFind, certIsRevoked, certIsLockdown, certLockdownReason, certSanMatchesHost from cert.registry
+
+class AccessEntry {
+    target: str
+    kind: str
+    note: str
+    createdAt: int
+    expiresAt: int
+
+    func init(target: str, kind: str, note: str, createdAt: int, expiresAt: int) {
+        this.target = target
+        this.kind = kind
+        this.note = note
+        this.createdAt = createdAt
+        this.expiresAt = expiresAt
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("target", this.target)
+        o.setStr("kind", this.kind)
+        if this.note != "" { o.setStr("note", this.note) }
+        o.setInt("createdAt", this.createdAt)
+        if this.expiresAt > 0 { o.setInt("expiresAt", this.expiresAt) }
+        return o
+    }
+}
+
+class PendingRequest {
+    id: str
+    peer: str
+    ip: str
+    certId: str
+    fingerprint: str
+    requestedAt: int
+
+    func init(id: str, peer: str, ip: str, certId: str, fingerprint: str, requestedAt: int) {
+        this.id = id
+        this.peer = peer
+        this.ip = ip
+        this.certId = certId
+        this.fingerprint = fingerprint
+        this.requestedAt = requestedAt
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("id", this.id)
+        o.setStr("peer", this.peer)
+        o.setStr("ip", this.ip)
+        if this.certId != "" { o.setStr("certId", this.certId) }
+        if this.fingerprint != "" { o.setStr("fingerprint", this.fingerprint) }
+        o.setInt("requestedAt", this.requestedAt)
+        return o
+    }
+}
+
+class AccessDecision {
+    decision: str
+    allowed: bool
+    code: str
+    reason: str
+    requestId: str
+    remediation: str
+
+    func init(decision: str, allowed: bool, code: str, reason: str) {
+        this.decision = decision
+        this.allowed = allowed
+        this.code = code
+        this.reason = reason
+        this.requestId = ""
+        this.remediation = ""
+    }
+}
+
+func certDefaultPolicy() -> Json {
+    doc = json.object()
+    doc.setStr("schema", "upped-cert-policy/v1")
+    doc.setStr("ipDefaultPolicy", "allow")
+    doc.setStr("accessMode", "open")
+    doc.set("ipRules", json.array())
+    doc.set("approveList", json.array())
+    doc.set("denyList", json.array())
+    doc.set("pendingList", json.array())
+    return doc
+}
+
+func certLoadPolicy() -> Json {
+    fp = uppedCertPolicyFile()
+    if !file.exists(fp) { return certDefaultPolicy() }
+    doc = json.parse(file.readAll(fp))
+    if !doc.isValid() || doc.kind() != "object" { return certDefaultPolicy() }
+    if !doc.has("ipDefaultPolicy") { doc.setStr("ipDefaultPolicy", "allow") }
+    if !doc.has("accessMode") { doc.setStr("accessMode", "open") }
+    if !doc.has("ipRules") || doc.get("ipRules").kind() != "array" { doc.set("ipRules", json.array()) }
+    if !doc.has("approveList") || doc.get("approveList").kind() != "array" { doc.set("approveList", json.array()) }
+    if !doc.has("denyList") || doc.get("denyList").kind() != "array" { doc.set("denyList", json.array()) }
+    if !doc.has("pendingList") || doc.get("pendingList").kind() != "array" { doc.set("pendingList", json.array()) }
+    return doc
+}
+
+func certSavePolicy(doc: Json) -> bool {
+    uppedEnsureCertDirs()
+    return writePrivateFileAtomic(uppedCertPolicyFile(), doc.stringify() + "\n")
+}
+
+func certAddAccessEntryToJson(arr: Json, target: str, kind: str, note: str, ttlSec: int) -> Json {
+    now = time.nowSec()
+    exp = 0
+    if ttlSec > 0 { exp = now + ttlSec }
+    cleanTarget = target.trim().toLower()
+    k = kind.trim().toLower()
+    if k == "" { k = "peer" }
+    out = json.array()
+    for i in range(arr.len()) {
+        item = arr.at(i)
+        if item.get("target").asStr().toLower() == cleanTarget && item.get("kind").asStr().toLower() == k {
+            continue
+        }
+        out.push(item)
+    }
+    ent = AccessEntry(cleanTarget, k, note.trim(), now, exp)
+    out.push(ent.toJson())
+    return out
+}
+
+func certRemoveTargetFromJson(arr: Json, target: str) -> Json {
+    cleanTarget = target.trim().toLower()
+    out = json.array()
+    for i in range(arr.len()) {
+        item = arr.at(i)
+        t = ""
+        if item.has("target") { t = item.get("target").asStr().toLower() }
+        else if item.has("peer") { t = item.get("peer").asStr().toLower() }
+        idv = ""
+        if item.has("id") { idv = item.get("id").asStr().toLower() }
+        if t == cleanTarget || idv == cleanTarget { continue }
+        out.push(item)
+    }
+    return out
+}
+
+func certResolvePendingTarget(pend: Json, target: str) -> str {
+    tLow = target.toLower()
+    for i in range(pend.len()) {
+        it = pend.at(i)
+        if it.get("id").asStr().toLower() == tLow {
+            return it.get("peer").asStr()
+        }
+    }
+    return target
+}
+
+func certAccessApprove(target: str, kind: str, note: str, ttlSec: int) -> bool {
+    t = target.trim()
+    if t == "" { return false }
+    doc = certLoadPolicy()
+    resolved = certResolvePendingTarget(doc.get("pendingList"), t)
+    doc.set("denyList", certRemoveTargetFromJson(doc.get("denyList"), resolved))
+    doc.set("pendingList", certRemoveTargetFromJson(doc.get("pendingList"), t))
+    doc.set("pendingList", certRemoveTargetFromJson(doc.get("pendingList"), resolved))
+    doc.set("approveList", certAddAccessEntryToJson(doc.get("approveList"), resolved, kind, note, ttlSec))
+    ok = certSavePolicy(doc)
+    certAuditAppend("access.approve", "info", certActor(), resolved, "", "", "", "allow", note, "kind=" + kind + " ttl=" + str(ttlSec))
+    return ok
+}
+
+func certAccessDeny(target: str, kind: str, reason: str, ttlSec: int) -> bool {
+    t = target.trim()
+    if t == "" { return false }
+    doc = certLoadPolicy()
+    resolved = certResolvePendingTarget(doc.get("pendingList"), t)
+    doc.set("approveList", certRemoveTargetFromJson(doc.get("approveList"), resolved))
+    doc.set("pendingList", certRemoveTargetFromJson(doc.get("pendingList"), t))
+    doc.set("pendingList", certRemoveTargetFromJson(doc.get("pendingList"), resolved))
+    rsn = reason.trim()
+    if rsn == "" { rsn = "explicitly denied" }
+    doc.set("denyList", certAddAccessEntryToJson(doc.get("denyList"), resolved, kind, rsn, ttlSec))
+    ok = certSavePolicy(doc)
+    certAuditAppend("access.deny", "warn", certActor(), resolved, "", "", "", "deny", rsn, "kind=" + kind + " ttl=" + str(ttlSec))
+    return ok
+}
+
+func certAccessRemove(target: str) -> bool {
+    t = target.trim()
+    if t == "" { return false }
+    doc = certLoadPolicy()
+    before = doc.get("approveList").len() + doc.get("denyList").len() + doc.get("pendingList").len()
+    doc.set("approveList", certRemoveTargetFromJson(doc.get("approveList"), t))
+    doc.set("denyList", certRemoveTargetFromJson(doc.get("denyList"), t))
+    doc.set("pendingList", certRemoveTargetFromJson(doc.get("pendingList"), t))
+    after = doc.get("approveList").len() + doc.get("denyList").len() + doc.get("pendingList").len()
+    if after == before { return false }
+    ok = certSavePolicy(doc)
+    certAuditAppend("access.remove", "info", certActor(), t, "", "", "", "info", "removed from access lists", "")
+    return ok
+}
+
+func certAccessSetMode(mode: str) -> bool {
+    m = mode.trim().toLower()
+    if m != "strict" && m != "open" { return false }
+    doc = certLoadPolicy()
+    doc.setStr("accessMode", m)
+    ok = certSavePolicy(doc)
+    certAuditAppend("access.mode", "info", certActor(), "", "", "", "", "info", "updated access mode", "mode=" + m)
+    return ok
+}
+
+func certIpAddRule(action: str, cidr: str, priority: int, note: str, ttlSec: int) -> str {
+    act = action.trim().toLower()
+    if act != "allow" && act != "deny" { return "" }
+    c = cidr.trim()
+    if !ipCidrIsValid(c) { return "" }
+    prio = priority
+    if prio <= 0 { prio = 100 }
+    now = time.nowSec()
+    exp = 0
+    if ttlSec > 0 { exp = now + ttlSec }
+    rid = "ip-" + crypto.randomHex(3)
+    rule = IpRule(rid, act, c, prio, note.trim(), now, exp)
+    doc = certLoadPolicy()
+    rules = doc.get("ipRules")
+    rules.push(rule.toJson())
+    doc.set("ipRules", rules)
+    if !certSavePolicy(doc) { return "" }
+    sev = "info"
+    if act == "deny" { sev = "warn" }
+    certAuditAppend("ip.rule.add", sev, certActor(), "", c, "", "", act, note, "id=" + rid + " priority=" + str(prio) + " ttl=" + str(ttlSec))
+    return rid
+}
+
+func certIpRemoveRule(idOrCidr: str) -> bool {
+    q = idOrCidr.trim().toLower()
+    if q == "" { return false }
+    doc = certLoadPolicy()
+    rules = doc.get("ipRules")
+    out = json.array()
+    removed = false
+    for i in range(rules.len()) {
+        it = rules.at(i)
+        if it.get("id").asStr().toLower() == q || it.get("cidr").asStr().toLower() == q {
+            removed = true
+            continue
+        }
+        out.push(it)
+    }
+    if !removed { return false }
+    doc.set("ipRules", out)
+    ok = certSavePolicy(doc)
+    certAuditAppend("ip.rule.rm", "info", certActor(), "", idOrCidr, "", "", "info", "removed ip rule", "")
+    return ok
+}
+
+func certIpSetDefaultPolicy(pol: str) -> bool {
+    p = pol.trim().toLower()
+    if p != "allow" && p != "deny" { return false }
+    doc = certLoadPolicy()
+    doc.setStr("ipDefaultPolicy", p)
+    ok = certSavePolicy(doc)
+    certAuditAppend("ip.policy", "warn", certActor(), "", "*", "", "", p, "updated default IP policy", "policy=" + p)
+    return ok
+}
+
+func certIpLoadRules() -> List<IpRule> {
+    out = List<IpRule>()
+    doc = certLoadPolicy()
+    arr = doc.get("ipRules")
+    for i in range(arr.len()) { out.push(ipRuleFromJson(arr.at(i))) }
+    return out
+}
+
+func certIpCheck(remoteIp: str) -> IpEvalResult {
+    doc = certLoadPolicy()
+    return ipEvalRules(certIpLoadRules(), doc.get("ipDefaultPolicy").asStr(), remoteIp, time.nowSec())
+}
+
+func certRevoke(idOrFp: str, reason: str, cascade: bool, autoDeny: bool, wipeFile: bool) -> CertRevokeResult {
+    res = CertRevokeResult()
+    rec = certFind(idOrFp)
+    rsn = reason.trim()
+    if rsn == "" { rsn = "compromised" }
+    if rec.id == "" {
+        rawFp = idOrFp.trim().toLower()
+        if len(rawFp) < 16 {
+            res.message = "certificate not found: " + idOrFp
+            return res
+        }
+        doc = certLoadRegistry()
+        crl = doc.get("crl")
+        ent = json.object()
+        ent.setStr("fingerprint", rawFp)
+        ent.setStr("reason", rsn)
+        ent.setInt("revokedAt", time.nowSec())
+        ent.setStr("revokedBy", certActor())
+        crl.set(rawFp, ent)
+        doc.set("crl", crl)
+        certSaveRegistry(doc)
+        if autoDeny {
+            certAccessDeny(rawFp, "fingerprint", "revoked: " + rsn, 0)
+            res.deniedTargets.push(rawFp)
+        }
+        certAuditAppend("cert.revoke", "critical", certActor(), "", "", "", rawFp, "revoked", rsn, "direct-crl-entry")
+        res.ok = true
+        res.revokedIds.push(rawFp)
+        res.message = "added fingerprint " + rawFp + " to CRL"
+        return res
+    }
+
+    now = time.nowSec()
+    actor = certActor()
+    doc = certLoadRegistry()
+    certs = doc.get("certs")
+    crl = doc.get("crl")
+    targets = [rec]
+    if cascade && rec.subject != "" {
+        ks = certs.keys()
+        for i in range(len(ks)) {
+            cand = certRecordFromJson(certs.get(ks[i]))
+            if cand.id != rec.id && cand.subject.toLower() == rec.subject.toLower() && cand.status != "revoked" {
+                targets.push(cand)
+            }
+        }
+    }
+    for i in range(len(targets)) {
+        t = targets[i]
+        t.status = "revoked"
+        t.revokedAt = now
+        t.revokedBy = actor
+        t.revokeReason = rsn
+        if wipeFile && t.filePath != "" && file.exists(t.filePath) {
+            file.remove(t.filePath)
+            res.wipedFiles += 1
+        }
+        certs.set(t.id, t.toJson())
+        crlEnt = json.object()
+        crlEnt.setStr("certId", t.id)
+        crlEnt.setStr("name", t.name)
+        crlEnt.setStr("subject", t.subject)
+        crlEnt.setStr("fingerprint", t.fingerprint)
+        crlEnt.setStr("reason", rsn)
+        crlEnt.setInt("revokedAt", now)
+        crlEnt.setStr("revokedBy", actor)
+        crl.set(t.fingerprint, crlEnt)
+        res.revokedIds.push(t.id)
+        certAuditAppend("cert.revoke", "critical", actor, t.subject, "", t.id, t.fingerprint, "revoked", rsn, "cascade=" + str(cascade) + " wipe=" + str(wipeFile))
+        if autoDeny {
+            certAccessDeny(t.fingerprint, "fingerprint", "cert revoked: " + rsn, 0)
+            res.deniedTargets.push(t.fingerprint)
+            if t.subject != "" {
+                certAccessDeny(t.subject, "peer", "cert revoked: " + rsn, 0)
+                res.deniedTargets.push(t.subject)
+            }
+        }
+    }
+    doc.set("certs", certs)
+    doc.set("crl", crl)
+    certSaveRegistry(doc)
+    res.ok = true
+    res.message = "revoked " + str(len(res.revokedIds)) + " certificate(s) (" + res.revokedIds.join(", ") + ")"
+    return res
+}
+
+func certAccessListContains(arr: Json, peerName: str, certId: str, fingerprint: str, nowSec: int) -> str {
+    pLow = peerName.trim().toLower()
+    cLow = certId.trim().toLower()
+    fLow = fingerprint.trim().toLower()
+    for i in range(arr.len()) {
+        it = arr.at(i)
+        exp = 0
+        if it.has("expiresAt") { exp = it.get("expiresAt").asInt() }
+        if exp > 0 && nowSec > 0 && exp <= nowSec { continue }
+        t = it.get("target").asStr().toLower()
+        k = it.get("kind").asStr().toLower()
+        if t == "" { continue }
+        if k == "fingerprint" {
+            if fLow != "" && (fLow == t || fLow.startsWith(t)) { return t }
+            if cLow != "" && cLow == t { return t }
+        } else {
+            if pLow != "" && (pLow == t || hostMatches([t], pLow)) { return t }
+            if cLow != "" && cLow == t { return t }
+        }
+    }
+    return ""
+}
+
+func certRecordPendingRequest(peerName: str, remoteIp: str, certId: str, fingerprint: str) -> str {
+    doc = certLoadPolicy()
+    pend = doc.get("pendingList")
+    pLow = peerName.trim().toLower()
+    for i in range(pend.len()) {
+        it = pend.at(i)
+        if it.get("peer").asStr().toLower() == pLow && it.get("certId").asStr() == certId {
+            return it.get("id").asStr()
+        }
+    }
+    reqId = "req-" + crypto.randomHex(3)
+    req = PendingRequest(reqId, peerName.trim(), ipNormalize(remoteIp), certId, fingerprint, time.nowSec())
+    pend.push(req.toJson())
+    doc.set("pendingList", pend)
+    certSavePolicy(doc)
+    return reqId
+}
+
+func certEvalCertStage(peerName: str, ipNorm: str, certId: str, fpCheck: str, rec: CertRecord, logDecision: bool) -> AccessDecision {
+    if (certId.trim() != "" && certIsRevoked(certId)) || (fpCheck != "" && certIsRevoked(fpCheck)) {
+        rsn = "certificate is revoked"
+        if rec.revokeReason != "" { rsn = rsn + " (" + rec.revokeReason + ")" }
+        d = AccessDecision("revoked", false, "revoked", rsn)
+        tgt = certId
+        if rec.id != "" { tgt = rec.id }
+        d.remediation = "upped cert rotate " + tgt + " --ttl 2592000"
+        if logDecision { certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fpCheck, "revoked", rsn, "stage=crl") }
+        return d
+    }
+    if rec.id != "" && rec.status == "expired" {
+        rsn = "certificate '" + rec.name + "' has expired"
+        d = AccessDecision("deny", false, "expired", rsn)
+        d.remediation = "upped cert rotate " + rec.id + " --ttl 2592000"
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=expiry") }
+        return d
+    }
+    if rec.id != "" && rec.filePath != "" {
+        badMode = fileModeUnsafe(rec.filePath)
+        if badMode != "" {
+            rsn = "certificate key file permissions are " + badMode + " (must be 0600)"
+            d = AccessDecision("deny", false, "key-perms-unsafe", rsn)
+            d.remediation = "chmod 600 " + rec.filePath
+            if logDecision { certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=perms mode=" + badMode) }
+            return d
+        }
+    }
+    if rec.id != "" && len(rec.sans) > 0 && peerName.trim() != "" && !certSanMatchesHost(rec.sans, rec.subject, peerName.trim()) {
+        rsn = "peer '" + peerName + "' does not match certificate SANs [" + rec.sans.join(", ") + "]"
+        d = AccessDecision("deny", false, "san-mismatch", rsn)
+        d.remediation = "upped cert issue " + rec.name + " --san " + peerName.trim()
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=san") }
+        return d
+    }
+    if rec.id != "" && len(rec.hosts) > 0 && peerName.trim() != "" && !hostMatches(rec.hosts, peerName.trim()) {
+        rsn = "peer '" + peerName + "' not in certificate host scope [" + rec.hosts.join(", ") + "]"
+        d = AccessDecision("deny", false, "host-scope", rsn)
+        d.remediation = "upped cert issue " + rec.name + " --hosts " + peerName.trim()
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=host-scope") }
+        return d
+    }
+    return AccessDecision("pass", true, "", "")
+}
+
+func certEvaluateAccess(peerName: str, remoteIp: str, certId: str, fingerprint: str, requireApproval: bool, logDecision: bool) -> AccessDecision {
+    now = time.nowSec()
+    ipNorm = ipNormalize(remoteIp)
+    if ipNorm == "" { ipNorm = "127.0.0.1" }
+
+    if certIsLockdown() {
+        rsn = "emergency lockdown active: " + certLockdownReason()
+        d = AccessDecision("deny", false, "lockdown", rsn)
+        d.remediation = "upped cert lockdown off"
+        if logDecision { certAuditAppend("access.eval", "critical", certActor(), peerName, ipNorm, certId, fingerprint, "deny", rsn, "stage=lockdown") }
+        return d
+    }
+
+    fpCheck = fingerprint.trim()
+    rec = CertRecord()
+    if certId.trim() != "" {
+        rec = certFind(certId)
+        if fpCheck == "" && rec.fingerprint != "" { fpCheck = rec.fingerprint }
+    }
+    certStage = certEvalCertStage(peerName, ipNorm, certId, fpCheck, rec, logDecision)
+    if !certStage.allowed { return certStage }
+
+    pol = certLoadPolicy()
+    deniedHit = certAccessListContains(pol.get("denyList"), peerName, certId, fpCheck, now)
+    if deniedHit != "" {
+        rsn = "blocked by deny list entry '" + deniedHit + "'"
+        d = AccessDecision("deny", false, "deny-list", rsn)
+        d.remediation = "upped cert access rm " + deniedHit
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", rsn, "stage=deny-list") }
+        return d
+    }
+
+    ipRes = ipEvalRules(certIpLoadRules(), pol.get("ipDefaultPolicy").asStr(), ipNorm, now)
+    if !ipRes.allowed {
+        d = AccessDecision("deny", false, "ip-rule", ipRes.reason)
+        d.remediation = "upped cert ip allow " + ipNorm + "/32 --priority 10"
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "deny", ipRes.reason, "stage=ip-rule rule=" + ipRes.matchedRuleId) }
+        return d
+    }
+
+    accessMode = pol.get("accessMode").asStr()
+    approvedHit = certAccessListContains(pol.get("approveList"), peerName, certId, fpCheck, now)
+    if approvedHit != "" {
+        rsn = "permitted by approve list entry '" + approvedHit + "' and " + ipRes.reason
+        d = AccessDecision("allow", true, "approved", rsn)
+        if logDecision { certAuditAppend("access.eval", "info", certActor(), peerName, ipNorm, certId, fpCheck, "allow", rsn, "stage=approve-list") }
+        return d
+    }
+    if accessMode == "strict" || requireApproval {
+        reqId = certRecordPendingRequest(peerName, ipNorm, certId, fpCheck)
+        rsn = "peer '" + peerName + "' requires approval (request " + reqId + "; run `upped cert approve " + peerName + "`)"
+        d = AccessDecision("pending", false, "approval-required", rsn)
+        d.requestId = reqId
+        d.remediation = "upped cert approve " + peerName
+        if logDecision { certAuditAppend("access.eval", "warn", certActor(), peerName, ipNorm, certId, fpCheck, "pending", rsn, "stage=approve-list req=" + reqId) }
+        return d
+    }
+
+    rsn = "allowed (" + ipRes.reason + ")"
+    d = AccessDecision("allow", true, "policy-allow", rsn)
+    if logDecision { certAuditAppend("access.eval", "info", certActor(), peerName, ipNorm, certId, fpCheck, "allow", rsn, "stage=open") }
+    return d
+}

@@ -10,7 +10,8 @@ import process
 import term
 import shellQuote, isWindows, execBin, removeDirTree from paths
 import cmdDispatch from commands
-import CommSessionState, commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commChatLine from comm
+import CommSessionState from comm.mcp_tools
+import commSplit, CommShellPrompt, commShellExecHostLine, commShellExecClientLine, commChatLine from comm.shell
 import mcpHandleRequestWithState from mcp
 import protoMakeMsg from upcom.core.protocol
 import GroupHub from upcom.session.hub
@@ -177,7 +178,7 @@ test "compiled binary E2E: upped comm host + send + MCP stateful agent communica
     hostLog = path.join(iso, "host.log")
     sendPayload = path.join(iso, "note.txt")
     file.writeAll(sendPayload, "e2ee built-in payload\n")
-    hostCmd = binExec + " comm host --name agent-host --bind 127.0.0.1 --ip 127.0.0.1 --serve-ms 2500 --no-color > " + shellQuote(hostLog) + " 2>&1"
+    hostCmd = binExec + " comm host --name agent-host --bind 127.0.0.1 --ip 127.0.0.1 --serve-ms 4000 --no-color > " + shellQuote(hostLog) + " 2>&1"
     fHost = up bgRunCommCmd(hostCmd)
     code = ""
     for _ in range(60) {
@@ -218,7 +219,7 @@ test "compiled binary E2E: upped comm host + send + MCP stateful agent communica
     if !isWindows() {
         localLog = path.join(iso, "local_host.log")
         envPrefix = "UPCOM_IPC_DIR=" + shellQuote(iso) + " "
-        localHostCmd = envPrefix + binExec + " comm host --local --name local-a --serve-ms 2500 --no-color > " + shellQuote(localLog) + " 2>&1"
+        localHostCmd = envPrefix + binExec + " comm host --local --name local-a --serve-ms 4000 --no-color > " + shellQuote(localLog) + " 2>&1"
         fLocal = up bgRunCommCmd(localHostCmd)
         for _ in range(60) {
             if file.exists(localLog) && file.readAll(localLog).contains("local ipc only") { break }

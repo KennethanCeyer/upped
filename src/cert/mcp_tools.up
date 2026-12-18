@@ -1,0 +1,344 @@
+# Built-in MCP tools (`upped_cert_*`) with automatic zero-leak private key DLP masking
+
+import os
+import file
+import json
+import hostParseList from host
+import certAuditQuery, certAuditVerify, certAuditStats, certAuditExport, certAuditRotate, certAuditPrune from cert_audit
+import certActor, certLoadRegistry, certRegisterFile, certIssueDevice, certList, certFind, certIsLockdown, certLockdownReason, certSetLockdown, certUnrevoke, certExportCrlJson, certImportCrlJson from cert.registry
+import certLoadPolicy, certRevoke, certAccessApprove, certAccessDeny, certAccessRemove, certAccessSetMode, certIpAddRule, certIpRemoveRule, certIpSetDefaultPolicy, certIpCheck, certEvaluateAccess from cert.access
+import certRotateGraceful from cert.lifecycle
+import certSendToActiveGroup, certReceiveFromHost, certBroadcastRevocation from cert.transfer
+import dlpMaskPrivateKeys from cert.dlp
+
+func certMcpProp(ty: str, desc: str) -> Json {
+    p = json.object()
+    p.setStr("type", ty)
+    p.setStr("description", desc)
+    return p
+}
+
+func certMcpMakeTool(name: str, desc: str, props: Json, required: List<str>) -> Json {
+    t = json.object()
+    t.setStr("name", name)
+    t.setStr("description", desc)
+    schema = json.object()
+    schema.setStr("type", "object")
+    schema.set("properties", props)
+    reqArr = json.array()
+    for i in range(len(required)) { reqArr.pushStr(required[i]) }
+    schema.set("required", reqArr)
+    t.set("inputSchema", schema)
+    return t
+}
+
+func certMcpTextResult(text: str, isErr: bool) -> Json {
+    safe = dlpMaskPrivateKeys(text)
+    res = json.object()
+    content = json.array()
+    item = json.object()
+    item.setStr("type", "text")
+    item.setStr("text", safe)
+    content.push(item)
+    res.set("content", content)
+    if isErr { res.setBool("isError", true) }
+    return res
+}
+
+func certAppendMcpTools(tools: Json) {
+    pList = json.object()
+    pList.set("includeRevoked", certMcpProp("boolean", "Include revoked certificates in listing"))
+    tools.push(certMcpMakeTool("upped_cert_list", "List managed certificates, CRL count, lockdown state, IP rules, and approve/deny counts", pList, List<str>()))
+
+    pMgmt = json.object()
+    pMgmt.set("action", certMcpProp("string", "Action: add, issue, info, revoke, unrevoke, rotate, lockdown_on, lockdown_off"))
+    pMgmt.set("target", certMcpProp("string", "Certificate ID, name, fingerprint, or local file path"))
+    pMgmt.set("name", certMcpProp("string", "Friendly certificate name"))
+    pMgmt.set("kind", certMcpProp("string", "Certificate kind (tls, mtls, ssh, bundle, device, generic)"))
+    pMgmt.set("subject", certMcpProp("string", "Certificate subject or owner"))
+    pMgmt.set("ttlSec", certMcpProp("integer", "Optional TTL in seconds"))
+    pMgmt.set("overlapSec", certMcpProp("integer", "Optional zero-downtime dual-cert overlap seconds for rotate"))
+    pMgmt.set("hosts", certMcpProp("string", "Comma-separated host patterns allowed to receive this cert"))
+    pMgmt.set("reason", certMcpProp("string", "Reason for revocation, rotation, or lockdown"))
+    pMgmt.set("cascade", certMcpProp("boolean", "Revoke all active certs sharing the same subject"))
+    pMgmt.set("autoDeny", certMcpProp("boolean", "Also add revoked fingerprint and subject to deny list"))
+    pMgmt.set("wipe", certMcpProp("boolean", "Delete local stored certificate file upon revocation"))
+    pMgmt.set("replacementFile", certMcpProp("string", "Optional replacement file path for rotate"))
+    tools.push(certMcpMakeTool("upped_cert_manage", "Register, issue, inspect, revoke, unrevoke, rotate certificates, or toggle emergency lockdown", pMgmt, ["action"]))
+
+    pPol = json.object()
+    pPol.set("action", certMcpProp("string", "Action: ip_list, ip_allow, ip_deny, ip_rm, ip_policy, ip_check, access_list, approve, deny, access_rm, access_mode, pending, check"))
+    pPol.set("target", certMcpProp("string", "IP/CIDR, rule ID, peer handle, host, fingerprint, or pending request ID"))
+    pPol.set("kind", certMcpProp("string", "Access target kind: peer, host, or fingerprint"))
+    pPol.set("ip", certMcpProp("string", "Remote IP address for check or ip_check"))
+    pPol.set("certId", certMcpProp("string", "Optional certificate ID for access check"))
+    pPol.set("priority", certMcpProp("integer", "IP rule priority (lower evaluated first, default 100)"))
+    pPol.set("note", certMcpProp("string", "Note or reason"))
+    pPol.set("ttlSec", certMcpProp("integer", "Optional TTL expiry in seconds"))
+    tools.push(certMcpMakeTool("upped_cert_policy", "Manage IPv4/IPv6 CIDR rules, approve/deny lists, pending approvals, and dry-run zero-trust access checks", pPol, ["action"]))
+
+    pAud = json.object()
+    pAud.set("action", certMcpProp("string", "Action: list, verify, stats, export, rotate, prune"))
+    pAud.set("limit", certMcpProp("integer", "Maximum entries to return"))
+    pAud.set("event", certMcpProp("string", "Filter by event substring"))
+    pAud.set("severity", certMcpProp("string", "Filter by severity (info, warn, critical)"))
+    pAud.set("peer", certMcpProp("string", "Filter by peer handle"))
+    pAud.set("ip", certMcpProp("string", "Filter by IP address"))
+    pAud.set("certId", certMcpProp("string", "Filter by cert ID or fingerprint"))
+    pAud.set("decision", certMcpProp("string", "Filter by decision (allow, deny, revoked, pending)"))
+    pAud.set("path", certMcpProp("string", "Export destination file path"))
+    pAud.set("format", certMcpProp("string", "Export format: jsonl, json, or csv"))
+    pAud.set("keep", certMcpProp("integer", "Archives to keep on rotate/prune"))
+    pAud.set("maxEntries", certMcpProp("integer", "Max active entries to retain on prune"))
+    tools.push(certMcpMakeTool("upped_cert_audit", "Query, cryptographically verify hash-chain integrity, summarize, export, rotate, or prune certificate security audit logs", pAud, ["action"]))
+
+    pTx = json.object()
+    pTx.set("action", certMcpProp("string", "Action: send, recv, broadcast_revoke, crl_export, crl_import"))
+    pTx.set("code", certMcpProp("string", "upcom join code"))
+    pTx.set("peer", certMcpProp("string", "Target peer handle (for send) or local peer name (for recv)"))
+    pTx.set("target", certMcpProp("string", "Certificate ID, file path, or CRL file path"))
+    pTx.set("outDir", certMcpProp("string", "Optional output directory for received certificate"))
+    pTx.set("passphrase", certMcpProp("string", "Optional shared upcom passphrase"))
+    pTx.set("reason", certMcpProp("string", "Reason for revocation broadcast"))
+    pTx.set("timeoutMs", certMcpProp("integer", "Timeout in milliseconds"))
+    tools.push(certMcpMakeTool("upped_cert_transfer", "Transfer certificates over built-in upcom E2EE channels, broadcast revocations, or export/import CRLs", pTx, ["action"]))
+}
+
+func certIsMcpTool(name: str) -> bool {
+    return name.startsWith("upped_cert_")
+}
+
+func certMcpHandleList(args: Json) -> Json {
+    incRev = false
+    if args.has("includeRevoked") { incRev = args.get("includeRevoked").asBool() }
+    items = certList(incRev)
+    reg = certLoadRegistry()
+    pol = certLoadPolicy()
+    out = json.object()
+    out.setBool("lockdown", certIsLockdown())
+    if certIsLockdown() { out.setStr("lockdownReason", certLockdownReason()) }
+    out.setStr("ipDefaultPolicy", pol.get("ipDefaultPolicy").asStr())
+    out.setStr("accessMode", pol.get("accessMode").asStr())
+    out.setInt("ipRuleCount", pol.get("ipRules").len())
+    out.setInt("approvedCount", pol.get("approveList").len())
+    out.setInt("deniedCount", pol.get("denyList").len())
+    out.setInt("pendingCount", pol.get("pendingList").len())
+    out.setInt("crlCount", len(reg.get("crl").keys()))
+    arr = json.array()
+    for i in range(len(items)) { arr.push(items[i].toJson()) }
+    out.set("certs", arr)
+    return certMcpTextResult(out.stringify(), false)
+}
+
+func certMcpHandleManage(args: Json) -> Json {
+    act = args.get("action").asStr().trim().toLower()
+    target = args.get("target").asStr().trim()
+    nm = args.get("name").asStr().trim()
+    kd = args.get("kind").asStr().trim()
+    subj = args.get("subject").asStr().trim()
+    ttl = args.get("ttlSec").asInt()
+    overlap = args.get("overlapSec").asInt()
+    hs = hostParseList(args.get("hosts").asStr())
+    rsn = args.get("reason").asStr().trim()
+
+    if act == "add" {
+        rec = certRegisterFile(target, nm, kd, subj, ttl, hs)
+        if rec.id == "" { return certMcpTextResult("failed to register file: " + target, true) }
+        return certMcpTextResult(rec.toJson().stringify(), false)
+    }
+    if act == "issue" {
+        if nm == "" { nm = target }
+        rec = certIssueDevice(nm, subj, ttl, hs)
+        if rec.id == "" { return certMcpTextResult("failed to issue device cert", true) }
+        return certMcpTextResult(rec.toJson().stringify(), false)
+    }
+    if act == "info" {
+        rec = certFind(target)
+        if rec.id == "" { return certMcpTextResult("certificate not found: " + target, true) }
+        return certMcpTextResult(rec.toJson().stringify(), false)
+    }
+    if act == "revoke" {
+        rr = certRevoke(target, rsn, args.get("cascade").asBool(), args.get("autoDeny").asBool(), args.get("wipe").asBool())
+        return certMcpTextResult(rr.message, !rr.ok)
+    }
+    if act == "unrevoke" {
+        if !certUnrevoke(target, rsn) { return certMcpTextResult("certificate not found: " + target, true) }
+        return certMcpTextResult("restored " + target, false)
+    }
+    if act == "rotate" {
+        repFile = args.get("replacementFile").asStr().trim()
+        rr = certRotateGraceful(target, repFile, ttl, overlap, "", rsn)
+        if !rr.ok { return certMcpTextResult(rr.message, true) }
+        return certMcpTextResult(rr.newRecord.toJson().stringify(), false)
+    }
+    if act == "lockdown_on" {
+        certSetLockdown(true, rsn)
+        return certMcpTextResult("emergency lockdown enabled", false)
+    }
+    if act == "lockdown_off" {
+        certSetLockdown(false, rsn)
+        return certMcpTextResult("emergency lockdown lifted", false)
+    }
+    return certMcpTextResult("unknown cert manage action: " + act, true)
+}
+
+func certMcpHandlePolicy(args: Json) -> Json {
+    act = args.get("action").asStr().trim().toLower()
+    target = args.get("target").asStr().trim()
+    kind = args.get("kind").asStr().trim()
+    if kind == "" { kind = "peer" }
+    note = args.get("note").asStr().trim()
+    prio = args.get("priority").asInt()
+    ttl = args.get("ttlSec").asInt()
+
+    if act == "ip_list" || act == "access_list" || act == "pending" {
+        return certMcpTextResult(certLoadPolicy().stringify(), false)
+    }
+    if act == "ip_allow" || act == "ip_deny" {
+        ruleAct = "allow"
+        if act == "ip_deny" { ruleAct = "deny" }
+        rid = certIpAddRule(ruleAct, target, prio, note, ttl)
+        if rid == "" { return certMcpTextResult("invalid CIDR or IP: " + target, true) }
+        return certMcpTextResult("added " + rid + " (" + ruleAct + " " + target + ")", false)
+    }
+    if act == "ip_rm" {
+        if !certIpRemoveRule(target) { return certMcpTextResult("IP rule not found: " + target, true) }
+        return certMcpTextResult("removed IP rule " + target, false)
+    }
+    if act == "ip_policy" {
+        if !certIpSetDefaultPolicy(target) { return certMcpTextResult("invalid IP policy: " + target, true) }
+        return certMcpTextResult("default IP policy set to " + target, false)
+    }
+    if act == "ip_check" {
+        ipStr = args.get("ip").asStr().trim()
+        if ipStr == "" { ipStr = target }
+        ev = certIpCheck(ipStr)
+        o = json.object()
+        o.setBool("allowed", ev.allowed)
+        o.setStr("action", ev.action)
+        o.setStr("ruleId", ev.matchedRuleId)
+        o.setStr("reason", ev.reason)
+        return certMcpTextResult(o.stringify(), false)
+    }
+    if act == "approve" {
+        if !certAccessApprove(target, kind, note, ttl) { return certMcpTextResult("failed approving: " + target, true) }
+        return certMcpTextResult("approved " + target, false)
+    }
+    if act == "deny" {
+        if !certAccessDeny(target, kind, note, ttl) { return certMcpTextResult("failed denying: " + target, true) }
+        return certMcpTextResult("denied " + target, false)
+    }
+    if act == "access_rm" {
+        if !certAccessRemove(target) { return certMcpTextResult("target not found: " + target, true) }
+        return certMcpTextResult("removed " + target, false)
+    }
+    if act == "access_mode" {
+        if !certAccessSetMode(target) { return certMcpTextResult("invalid access mode: " + target, true) }
+        return certMcpTextResult("access mode set to " + target, false)
+    }
+    if act == "check" {
+        dec = certEvaluateAccess(target, args.get("ip").asStr().trim(), args.get("certId").asStr().trim(), "", false, false)
+        o = json.object()
+        o.setStr("decision", dec.decision)
+        o.setBool("allowed", dec.allowed)
+        o.setStr("code", dec.code)
+        o.setStr("reason", dec.reason)
+        return certMcpTextResult(o.stringify(), false)
+    }
+    return certMcpTextResult("unknown policy action: " + act, true)
+}
+
+func certMcpHandleAudit(args: Json) -> Json {
+    act = args.get("action").asStr().trim().toLower()
+    if act == "verify" {
+        vr = certAuditVerify()
+        o = json.object()
+        o.setBool("ok", vr.ok)
+        o.setInt("entriesChecked", vr.entriesChecked)
+        o.setInt("brokenLine", vr.brokenLine)
+        o.setStr("tipHash", vr.tipHash)
+        o.setStr("message", vr.message)
+        return certMcpTextResult(o.stringify(), !vr.ok)
+    }
+    if act == "stats" {
+        st = certAuditStats()
+        o = json.object()
+        o.setInt("total", st.total)
+        o.setBool("chainValid", st.chainValid)
+        o.setInt("uniquePeers", st.uniquePeers)
+        o.setInt("uniqueIps", st.uniqueIps)
+        return certMcpTextResult(o.stringify(), false)
+    }
+    if act == "list" {
+        lim = args.get("limit").asInt()
+        if lim <= 0 { lim = 50 }
+        items = certAuditQuery(lim, args.get("event").asStr(), args.get("severity").asStr(), args.get("peer").asStr(), args.get("ip").asStr(), args.get("certId").asStr(), args.get("decision").asStr(), 0)
+        arr = json.array()
+        for i in range(len(items)) { arr.push(items[i].toJson()) }
+        return certMcpTextResult(arr.stringify(), false)
+    }
+    if act == "export" {
+        p = args.get("path").asStr().trim()
+        items = certAuditQuery(args.get("limit").asInt(), "", "", "", "", "", "", 0)
+        if !certAuditExport(p, args.get("format").asStr().trim(), items) {
+            return certMcpTextResult("failed exporting audit log to " + p, true)
+        }
+        return certMcpTextResult("exported " + str(len(items)) + " entries to " + p, false)
+    }
+    if act == "rotate" {
+        keep = args.get("keep").asInt()
+        if keep <= 0 { keep = 10 }
+        rr = certAuditRotate(keep, certActor())
+        return certMcpTextResult(rr.message, !rr.ok)
+    }
+    if act == "prune" {
+        rem = certAuditPrune(args.get("maxEntries").asInt(), args.get("keep").asInt(), certActor())
+        return certMcpTextResult("pruned " + str(rem) + " item(s)", false)
+    }
+    return certMcpTextResult("unknown audit action: " + act, true)
+}
+
+func certMcpHandleTransfer(args: Json) -> Json {
+    act = args.get("action").asStr().trim().toLower()
+    codeStr = args.get("code").asStr().trim()
+    peer = args.get("peer").asStr().trim()
+    target = args.get("target").asStr().trim()
+    passphrase = args.get("passphrase").asStr()
+    outDir = args.get("outDir").asStr().trim()
+    toMs = args.get("timeoutMs").asInt()
+    if act == "send" {
+        sr = certSendToActiveGroup(codeStr, peer, target, os.hostname(), passphrase, toMs)
+        return certMcpTextResult(sr.message, !sr.ok)
+    }
+    if act == "recv" {
+        rr = certReceiveFromHost(codeStr, peer, passphrase, outDir, toMs)
+        return certMcpTextResult(rr.message, !rr.ok)
+    }
+    if act == "broadcast_revoke" {
+        rec = certFind(target)
+        fp = rec.fingerprint
+        if fp == "" { fp = target }
+        ok = certBroadcastRevocation(codeStr, rec.id, fp, args.get("reason").asStr(), os.hostname(), passphrase, toMs)
+        if !ok { return certMcpTextResult("failed to broadcast revocation notice", true) }
+        return certMcpTextResult("broadcasted revocation for " + target, false)
+    }
+    if act == "crl_export" {
+        return certMcpTextResult(certExportCrlJson(), false)
+    }
+    if act == "crl_import" {
+        if !file.exists(target) { return certMcpTextResult("CRL file not found: " + target, true) }
+        n = certImportCrlJson(file.readAll(target))
+        if n < 0 { return certMcpTextResult("invalid CRL JSON", true) }
+        return certMcpTextResult("imported " + str(n) + " CRL entry(s)", false)
+    }
+    return certMcpTextResult("unknown transfer action: " + act, true)
+}
+
+func certDispatchMcpTool(name: str, args: Json) -> Json {
+    if name == "upped_cert_list" { return certMcpHandleList(args) }
+    if name == "upped_cert_manage" { return certMcpHandleManage(args) }
+    if name == "upped_cert_policy" { return certMcpHandlePolicy(args) }
+    if name == "upped_cert_audit" { return certMcpHandleAudit(args) }
+    if name == "upped_cert_transfer" { return certMcpHandleTransfer(args) }
+    return certMcpTextResult("unknown cert tool: " + name, true)
+}

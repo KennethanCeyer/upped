@@ -1,0 +1,717 @@
+# Pure-Up PEM/Base64 decoder and ASN.1/DER parser for X.509v3 certificates, PKCS#10 CSRs, and X.509 CRLs
+
+class DerElem {
+    ok: bool
+    tag: int
+    start: int
+    valStart: int
+    valLen: int
+    end: int
+
+    func init() {
+        this.ok = false
+        this.tag = 0
+        this.start = 0
+        this.valStart = 0
+        this.valLen = 0
+        this.end = 0
+    }
+}
+
+class X509ParsedCert {
+    valid: bool
+    parseErr: str
+    version: int
+    serialHex: str
+    sigAlgOid: str
+    sigAlgName: str
+    issuerCn: str
+    issuerDn: str
+    subjectCn: str
+    subjectDn: str
+    notBefore: int
+    notAfter: int
+    keyAlg: str
+    keyBits: int
+    keyCurve: str
+    isCa: bool
+    hasBasicConstraints: bool
+    pathLenConstraint: int
+    hasKeyUsage: bool
+    keyUsages: List<str>
+    extKeyUsages: List<str>
+    dnsSans: List<str>
+    ipSans: List<str>
+    crlUrls: List<str>
+    ocspUrls: List<str>
+    isSelfIssued: bool
+
+    func init() {
+        this.valid = false
+        this.parseErr = ""
+        this.version = 1
+        this.serialHex = ""
+        this.sigAlgOid = ""
+        this.sigAlgName = ""
+        this.issuerCn = ""
+        this.issuerDn = ""
+        this.subjectCn = ""
+        this.subjectDn = ""
+        this.notBefore = 0
+        this.notAfter = 0
+        this.keyAlg = ""
+        this.keyBits = 0
+        this.keyCurve = ""
+        this.isCa = false
+        this.hasBasicConstraints = false
+        this.pathLenConstraint = -1
+        this.hasKeyUsage = false
+        this.keyUsages = List<str>()
+        this.extKeyUsages = List<str>()
+        this.dnsSans = List<str>()
+        this.ipSans = List<str>()
+        this.crlUrls = List<str>()
+        this.ocspUrls = List<str>()
+        this.isSelfIssued = false
+    }
+}
+
+class X509ParsedCsr {
+    valid: bool
+    parseErr: str
+    subjectCn: str
+    subjectDn: str
+    keyAlg: str
+    keyBits: int
+    keyCurve: str
+    sigAlgOid: str
+    sigAlgName: str
+    dnsSans: List<str>
+    ipSans: List<str>
+    extKeyUsages: List<str>
+
+    func init() {
+        this.valid = false
+        this.parseErr = ""
+        this.subjectCn = ""
+        this.subjectDn = ""
+        this.keyAlg = ""
+        this.keyBits = 0
+        this.keyCurve = ""
+        this.sigAlgOid = ""
+        this.sigAlgName = ""
+        this.dnsSans = List<str>()
+        this.ipSans = List<str>()
+        this.extKeyUsages = List<str>()
+    }
+}
+
+class X509ParsedCrl {
+    valid: bool
+    parseErr: str
+    issuerDn: str
+    sigAlgName: str
+    thisUpdate: int
+    nextUpdate: int
+    revokedSerials: List<str>
+
+    func init() {
+        this.valid = false
+        this.parseErr = ""
+        this.issuerDn = ""
+        this.sigAlgName = ""
+        this.thisUpdate = 0
+        this.nextUpdate = 0
+        this.revokedSerials = List<str>()
+    }
+}
+
+func b64Val(b: int) -> int {
+    if b >= 65 && b <= 90 { return b - 65 }
+    if b >= 97 && b <= 122 { return b - 71 }
+    if b >= 48 && b <= 57 { return b + 4 }
+    if b == 43 { return 62 }
+    if b == 47 { return 63 }
+    return -1
+}
+
+func b64DecodeBytes(raw: str) -> List<int> {
+    out = List<int>()
+    quad = [0, 0, 0, 0]
+    qLen = 0
+    pad = 0
+    for i in range(len(raw)) {
+        b = raw.byteAt(i)
+        if b == 61 {
+            pad += 1
+            quad[qLen] = 0
+            qLen += 1
+        } else {
+            v = b64Val(b)
+            if v < 0 { continue }
+            quad[qLen] = v
+            qLen += 1
+        }
+        if qLen == 4 {
+            v0 = (quad[0] << 2) | (quad[1] >> 4)
+            v1 = ((quad[1] & 15) << 4) | (quad[2] >> 2)
+            v2 = ((quad[2] & 3) << 6) | quad[3]
+            out.push(v0 & 255)
+            if pad < 2 { out.push(v1 & 255) }
+            if pad < 1 { out.push(v2 & 255) }
+            qLen = 0
+            pad = 0
+        }
+    }
+    return out
+}
+
+func pemDecodeFirst(pemText: str, label: str) -> List<int> {
+    hdr = "-----BEGIN " + label + "-----"
+    ftr = "-----END " + label + "-----"
+    bIdx = pemText.indexOf(hdr)
+    if bIdx < 0 { return List<int>() }
+    bodyStart = bIdx + len(hdr)
+    tail = pemText.slice(bodyStart, len(pemText))
+    eIdx = tail.indexOf(ftr)
+    if eIdx < 0 { return List<int>() }
+    return b64DecodeBytes(tail.slice(0, eIdx))
+}
+
+func derReadElem(buf: List<int>, pos: int, limit: int) -> DerElem {
+    el = DerElem()
+    if pos < 0 || pos + 2 > limit || limit > len(buf) { return el }
+    el.start = pos
+    el.tag = buf[pos]
+    lenByte = buf[pos + 1]
+    valStart = pos + 2
+    valLen = 0
+    if lenByte < 128 {
+        valLen = lenByte
+    } else {
+        numBytes = lenByte & 127
+        if numBytes == 0 || numBytes > 4 || valStart + numBytes > limit { return el }
+        for i in range(numBytes) {
+            valLen = (valLen << 8) | buf[valStart + i]
+        }
+        valStart += numBytes
+    }
+    if valStart + valLen > limit || valLen < 0 { return el }
+    el.valStart = valStart
+    el.valLen = valLen
+    el.end = valStart + valLen
+    el.ok = true
+    return el
+}
+
+func derBytesToHex(buf: List<int>, start: int, length: int) -> str {
+    hexChars = "0123456789ABCDEF"
+    sb = StrBuf()
+    s = start
+    e = start + length
+    while s < e - 1 && buf[s] == 0 { s += 1 }
+    for i in range(s, e) {
+        b = buf[i]
+        sb.append(hexChars.readN((b >> 4) & 15, 1).toStr())
+        sb.append(hexChars.readN(b & 15, 1).toStr())
+    }
+    return sb.str()
+}
+
+func derBytesToStr(buf: List<int>, start: int, length: int) -> str {
+    sb = StrBuf()
+    for i in range(start, start + length) {
+        sb.appendByte(byte(buf[i]))
+    }
+    return sb.str()
+}
+
+func derDecodeOid(buf: List<int>, start: int, length: int) -> str {
+    if length <= 0 || start + length > len(buf) { return "" }
+    first = buf[start]
+    c1 = first / 40
+    c2 = first % 40
+    if c1 > 2 {
+        c1 = 2
+        c2 = first - 80
+    }
+    parts = [str(c1), str(c2)]
+    val = 0
+    for i in range(start + 1, start + length) {
+        b = buf[i]
+        val = (val << 7) | (b & 127)
+        if (b & 128) == 0 {
+            parts.push(str(val))
+            val = 0
+        }
+    }
+    return parts.join(".")
+}
+
+func derOidToSigAlg(oid: str) -> str {
+    if oid == "1.2.840.113549.1.1.2" { return "md2WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.4" { return "md5WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.5" { return "sha1WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.11" { return "sha256WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.12" { return "sha384WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.13" { return "sha512WithRSAEncryption" }
+    if oid == "1.2.840.113549.1.1.10" { return "rsassaPss" }
+    if oid == "1.2.840.10045.4.1" { return "ecdsa-with-SHA1" }
+    if oid == "1.2.840.10045.4.3.2" { return "ecdsa-with-SHA256" }
+    if oid == "1.2.840.10045.4.3.3" { return "ecdsa-with-SHA384" }
+    if oid == "1.2.840.10045.4.3.4" { return "ecdsa-with-SHA512" }
+    if oid == "1.3.101.112" { return "ed25519" }
+    if oid == "1.3.101.113" { return "ed448" }
+    return oid
+}
+
+func derDaysFromCivil(y: int, m: int, d: int) -> int {
+    yr = y
+    if m <= 2 { yr -= 1 }
+    era = yr / 400
+    if yr < 0 { era = (yr - 399) / 400 }
+    yoe = yr - era * 400
+    mp = m - 3
+    if m <= 2 { mp = m + 9 }
+    doy = (153 * mp + 2) / 5 + d - 1
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+func derDecodeTimeEpoch(buf: List<int>, el: DerElem) -> int {
+    s = derBytesToStr(buf, el.valStart, el.valLen)
+    if el.tag == 23 && len(s) >= 12 {
+        yy = s.slice(0, 2).toInt()
+        yr = 2000 + yy
+        if yy >= 50 { yr = 1900 + yy }
+        mo = s.slice(2, 4).toInt()
+        da = s.slice(4, 6).toInt()
+        ho = s.slice(6, 8).toInt()
+        mi = s.slice(8, 10).toInt()
+        sc = s.slice(10, 12).toInt()
+        return derDaysFromCivil(yr, mo, da) * 86400 + ho * 3600 + mi * 60 + sc
+    }
+    if el.tag == 24 && len(s) >= 14 {
+        yr = s.slice(0, 4).toInt()
+        mo = s.slice(4, 6).toInt()
+        da = s.slice(6, 8).toInt()
+        ho = s.slice(8, 10).toInt()
+        mi = s.slice(10, 12).toInt()
+        sc = s.slice(12, 14).toInt()
+        return derDaysFromCivil(yr, mo, da) * 86400 + ho * 3600 + mi * 60 + sc
+    }
+    return 0
+}
+
+func derParseName(buf: List<int>, seqEl: DerElem) -> List<str> {
+    # Returns [dnStr, cnStr]
+    cn = ""
+    parts = List<str>()
+    pos = seqEl.valStart
+    while pos < seqEl.end {
+        rdnSet = derReadElem(buf, pos, seqEl.end)
+        if !rdnSet.ok { break }
+        sPos = rdnSet.valStart
+        while sPos < rdnSet.end {
+            atv = derReadElem(buf, sPos, rdnSet.end)
+            if !atv.ok { break }
+            oidEl = derReadElem(buf, atv.valStart, atv.end)
+            if oidEl.ok && oidEl.tag == 6 {
+                valEl = derReadElem(buf, oidEl.end, atv.end)
+                if valEl.ok {
+                    oid = derDecodeOid(buf, oidEl.valStart, oidEl.valLen)
+                    val = derBytesToStr(buf, valEl.valStart, valEl.valLen)
+                    lbl = oid
+                    if oid == "2.5.4.3" { lbl = "CN"; cn = val }
+                    else if oid == "2.5.4.10" { lbl = "O" }
+                    else if oid == "2.5.4.11" { lbl = "OU" }
+                    else if oid == "2.5.4.6" { lbl = "C" }
+                    parts.push(lbl + "=" + val)
+                }
+            }
+            sPos = atv.end
+        }
+        pos = rdnSet.end
+    }
+    return [parts.join(","), cn]
+}
+
+func derParseSpki(buf: List<int>, spkiEl: DerElem) -> List<str> {
+    # Returns [keyAlg, keyBitsStr, keyCurve]
+    algSeq = derReadElem(buf, spkiEl.valStart, spkiEl.end)
+    if !algSeq.ok { return ["", "0", ""] }
+    oidEl = derReadElem(buf, algSeq.valStart, algSeq.end)
+    if !oidEl.ok || oidEl.tag != 6 { return ["", "0", ""] }
+    algOid = derDecodeOid(buf, oidEl.valStart, oidEl.valLen)
+    bitStr = derReadElem(buf, algSeq.end, spkiEl.end)
+
+    if algOid == "1.3.101.112" { return ["ed25519", "256", "ed25519"] }
+    if algOid == "1.3.101.113" { return ["ed448", "448", "ed448"] }
+    if algOid == "1.2.840.10045.2.1" {
+        curveEl = derReadElem(buf, oidEl.end, algSeq.end)
+        if curveEl.ok && curveEl.tag == 6 {
+            cOid = derDecodeOid(buf, curveEl.valStart, curveEl.valLen)
+            if cOid == "1.2.840.10045.3.1.7" { return ["ecdsa", "256", "P-256"] }
+            if cOid == "1.3.132.0.34" { return ["ecdsa", "384", "P-384"] }
+            if cOid == "1.3.132.0.35" { return ["ecdsa", "521", "P-521"] }
+            if cOid == "1.3.132.0.33" { return ["ecdsa", "224", "P-224"] }
+            if cOid == "1.2.840.10045.3.1.1" { return ["ecdsa", "192", "P-192"] }
+            return ["ecdsa", "0", cOid]
+        }
+        return ["ecdsa", "0", ""]
+    }
+    if algOid == "1.2.840.113549.1.1.1" && bitStr.ok && bitStr.tag == 3 && bitStr.valLen > 2 {
+        rsaSeq = derReadElem(buf, bitStr.valStart + 1, bitStr.end)
+        if rsaSeq.ok {
+            modEl = derReadElem(buf, rsaSeq.valStart, rsaSeq.end)
+            if modEl.ok && modEl.tag == 2 {
+                s = modEl.valStart
+                e = modEl.end
+                while s < e && buf[s] == 0 { s += 1 }
+                if s < e {
+                    firstByte = buf[s]
+                    topBits = 0
+                    tmp = firstByte
+                    while tmp > 0 { topBits += 1; tmp = tmp >> 1 }
+                    bits = (e - s - 1) * 8 + topBits
+                    return ["rsa", str(bits), ""]
+                }
+            }
+        }
+        return ["rsa", "0", ""]
+    }
+    return [algOid, "0", ""]
+}
+
+func derFormatIpBytes(buf: List<int>, start: int, length: int) -> str {
+    if length == 4 {
+        return str(buf[start]) + "." + str(buf[start + 1]) + "." + str(buf[start + 2]) + "." + str(buf[start + 3])
+    }
+    if length == 16 {
+        hexChars = "0123456789abcdef"
+        groups = List<str>()
+        for i in range(8) {
+            hi = buf[start + i * 2]
+            lo = buf[start + i * 2 + 1]
+            v = (hi << 8) | lo
+            if v == 0 {
+                groups.push("0")
+            } else {
+                g = StrBuf()
+                started = false
+                for shift in [12, 8, 4, 0] {
+                    nib = (v >> shift) & 15
+                    if nib != 0 || started {
+                        g.append(hexChars.readN(nib, 1).toStr())
+                        started = true
+                    }
+                }
+                groups.push(g.str())
+            }
+        }
+        return groups.join(":")
+    }
+    return ""
+}
+
+func derParseSanExt(buf: List<int>, extVal: DerElem, dnsOut: List<str>, ipOut: List<str>) {
+    seq = derReadElem(buf, extVal.valStart, extVal.end)
+    if !seq.ok { return }
+    pos = seq.valStart
+    while pos < seq.end {
+        gn = derReadElem(buf, pos, seq.end)
+        if !gn.ok { break }
+        if gn.tag == 130 {
+            dnsOut.push(derBytesToStr(buf, gn.valStart, gn.valLen))
+        } else if gn.tag == 135 {
+            ipStr = derFormatIpBytes(buf, gn.valStart, gn.valLen)
+            if ipStr != "" { ipOut.push(ipStr) }
+        }
+        pos = gn.end
+    }
+}
+
+func derParseEkuExt(buf: List<int>, extVal: DerElem, ekuOut: List<str>) {
+    seq = derReadElem(buf, extVal.valStart, extVal.end)
+    if !seq.ok { return }
+    pos = seq.valStart
+    while pos < seq.end {
+        oidEl = derReadElem(buf, pos, seq.end)
+        if !oidEl.ok { break }
+        if oidEl.tag == 6 {
+            oid = derDecodeOid(buf, oidEl.valStart, oidEl.valLen)
+            if oid == "1.3.6.1.5.5.7.3.1" { ekuOut.push("serverAuth") }
+            else if oid == "1.3.6.1.5.5.7.3.2" { ekuOut.push("clientAuth") }
+            else if oid == "1.3.6.1.5.5.7.3.3" { ekuOut.push("codeSigning") }
+            else if oid == "1.3.6.1.5.5.7.3.4" { ekuOut.push("emailProtection") }
+            else if oid == "1.3.6.1.5.5.7.3.8" { ekuOut.push("timeStamping") }
+            else if oid == "1.3.6.1.5.5.7.3.9" { ekuOut.push("ocspSigning") }
+            else { ekuOut.push(oid) }
+        }
+        pos = oidEl.end
+    }
+}
+
+func derParseKeyUsageExt(buf: List<int>, extVal: DerElem, out: List<str>) {
+    bs = derReadElem(buf, extVal.valStart, extVal.end)
+    if !bs.ok || bs.tag != 3 || bs.valLen < 2 { return }
+    b0 = buf[bs.valStart + 1]
+    if (b0 & 128) != 0 { out.push("digitalSignature") }
+    if (b0 & 64) != 0 { out.push("contentCommitment") }
+    if (b0 & 32) != 0 { out.push("keyEncipherment") }
+    if (b0 & 16) != 0 { out.push("dataEncipherment") }
+    if (b0 & 8) != 0 { out.push("keyAgreement") }
+    if (b0 & 4) != 0 { out.push("keyCertSign") }
+    if (b0 & 2) != 0 { out.push("cRLSign") }
+}
+
+func derParseAiaAndCrlUrls(buf: List<int>, oid: str, extVal: DerElem, crlOut: List<str>, ocspOut: List<str>) {
+    seq = derReadElem(buf, extVal.valStart, extVal.end)
+    if !seq.ok { return }
+    pos = seq.valStart
+    while pos < seq.end {
+        item = derReadElem(buf, pos, seq.end)
+        if !item.ok { break }
+        if oid == "1.3.6.1.5.5.7.1.1" {
+            mOidEl = derReadElem(buf, item.valStart, item.end)
+            if mOidEl.ok && mOidEl.tag == 6 && derDecodeOid(buf, mOidEl.valStart, mOidEl.valLen) == "1.3.6.1.5.5.7.48.1" {
+                locEl = derReadElem(buf, mOidEl.end, item.end)
+                if locEl.ok && locEl.tag == 134 {
+                    ocspOut.push(derBytesToStr(buf, locEl.valStart, locEl.valLen))
+                }
+            }
+        } else if oid == "2.5.29.31" {
+            rawS = derBytesToStr(buf, item.valStart, item.valLen)
+            httpIdx = rawS.indexOf("http")
+            if httpIdx >= 0 {
+                crlOut.push(rawS.readN(httpIdx, len(rawS) - httpIdx).toStr())
+            }
+        }
+        pos = item.end
+    }
+}
+
+func derParseCertExtensions(buf: List<int>, extsSeq: DerElem, cert: X509ParsedCert) {
+    pos = extsSeq.valStart
+    while pos < extsSeq.end {
+        ext = derReadElem(buf, pos, extsSeq.end)
+        if !ext.ok { break }
+        oidEl = derReadElem(buf, ext.valStart, ext.end)
+        if oidEl.ok && oidEl.tag == 6 {
+            oid = derDecodeOid(buf, oidEl.valStart, oidEl.valLen)
+            nxt = derReadElem(buf, oidEl.end, ext.end)
+            if nxt.ok && nxt.tag == 1 { nxt = derReadElem(buf, nxt.end, ext.end) }
+            if nxt.ok && nxt.tag == 4 {
+                if oid == "2.5.29.19" {
+                    cert.hasBasicConstraints = true
+                    bcSeq = derReadElem(buf, nxt.valStart, nxt.end)
+                    if bcSeq.ok {
+                        bPos = bcSeq.valStart
+                        while bPos < bcSeq.end {
+                            f = derReadElem(buf, bPos, bcSeq.end)
+                            if !f.ok { break }
+                            if f.tag == 1 && f.valLen >= 1 { cert.isCa = buf[f.valStart] != 0 }
+                            else if f.tag == 2 && f.valLen >= 1 {
+                                pl = 0
+                                for k in range(f.valStart, f.end) { pl = (pl << 8) | buf[k] }
+                                cert.pathLenConstraint = pl
+                            }
+                            bPos = f.end
+                        }
+                    }
+                } else if oid == "2.5.29.15" {
+                    cert.hasKeyUsage = true
+                    derParseKeyUsageExt(buf, nxt, cert.keyUsages)
+                } else if oid == "2.5.29.37" {
+                    derParseEkuExt(buf, nxt, cert.extKeyUsages)
+                } else if oid == "2.5.29.17" {
+                    derParseSanExt(buf, nxt, cert.dnsSans, cert.ipSans)
+                } else if oid == "1.3.6.1.5.5.7.1.1" || oid == "2.5.29.31" {
+                    derParseAiaAndCrlUrls(buf, oid, nxt, cert.crlUrls, cert.ocspUrls)
+                }
+            }
+        }
+        pos = ext.end
+    }
+}
+
+func x509ParseCertDer(buf: List<int>) -> X509ParsedCert {
+    cert = X509ParsedCert()
+    if len(buf) < 16 { cert.parseErr = "DER buffer too short"; return cert }
+    root = derReadElem(buf, 0, len(buf))
+    if !root.ok || root.tag != 48 { cert.parseErr = "expected outer SEQUENCE"; return cert }
+    tbs = derReadElem(buf, root.valStart, root.end)
+    if !tbs.ok || tbs.tag != 48 { cert.parseErr = "expected TBSCertificate SEQUENCE"; return cert }
+
+    pos = tbs.valStart
+    first = derReadElem(buf, pos, tbs.end)
+    if !first.ok { cert.parseErr = "truncated TBSCertificate"; return cert }
+    if first.tag == 160 {
+        vInt = derReadElem(buf, first.valStart, first.end)
+        if vInt.ok && vInt.valLen >= 1 { cert.version = buf[vInt.valStart] + 1 }
+        pos = first.end
+    }
+    serialEl = derReadElem(buf, pos, tbs.end)
+    if !serialEl.ok || serialEl.tag != 2 { cert.parseErr = "missing serialNumber"; return cert }
+    cert.serialHex = derBytesToHex(buf, serialEl.valStart, serialEl.valLen)
+
+    sigEl = derReadElem(buf, serialEl.end, tbs.end)
+    if !sigEl.ok { cert.parseErr = "missing signature algorithm"; return cert }
+    sigOidEl = derReadElem(buf, sigEl.valStart, sigEl.end)
+    if sigOidEl.ok && sigOidEl.tag == 6 {
+        cert.sigAlgOid = derDecodeOid(buf, sigOidEl.valStart, sigOidEl.valLen)
+        cert.sigAlgName = derOidToSigAlg(cert.sigAlgOid)
+    }
+
+    issEl = derReadElem(buf, sigEl.end, tbs.end)
+    valEl = derReadElem(buf, issEl.end, tbs.end)
+    subEl = derReadElem(buf, valEl.end, tbs.end)
+    spkiEl = derReadElem(buf, subEl.end, tbs.end)
+    if !issEl.ok || !valEl.ok || !subEl.ok || !spkiEl.ok {
+        cert.parseErr = "missing core TBSCertificate fields"
+        return cert
+    }
+    issInfo = derParseName(buf, issEl)
+    cert.issuerDn = issInfo[0]
+    cert.issuerCn = issInfo[1]
+    subInfo = derParseName(buf, subEl)
+    cert.subjectDn = subInfo[0]
+    cert.subjectCn = subInfo[1]
+    cert.isSelfIssued = cert.issuerDn != "" && cert.issuerDn == cert.subjectDn
+
+    nbEl = derReadElem(buf, valEl.valStart, valEl.end)
+    naEl = derReadElem(buf, nbEl.end, valEl.end)
+    if nbEl.ok { cert.notBefore = derDecodeTimeEpoch(buf, nbEl) }
+    if naEl.ok { cert.notAfter = derDecodeTimeEpoch(buf, naEl) }
+
+    pkInfo = derParseSpki(buf, spkiEl)
+    cert.keyAlg = pkInfo[0]
+    cert.keyBits = pkInfo[1].toInt()
+    cert.keyCurve = pkInfo[2]
+
+    ePos = spkiEl.end
+    while ePos < tbs.end {
+        optEl = derReadElem(buf, ePos, tbs.end)
+        if !optEl.ok { break }
+        if optEl.tag == 163 {
+            extsSeq = derReadElem(buf, optEl.valStart, optEl.end)
+            if extsSeq.ok && extsSeq.tag == 48 {
+                derParseCertExtensions(buf, extsSeq, cert)
+            }
+        }
+        ePos = optEl.end
+    }
+    cert.valid = true
+    return cert
+}
+
+func x509ParseCertPem(pemText: str) -> X509ParsedCert {
+    der = pemDecodeFirst(pemText, "CERTIFICATE")
+    if len(der) == 0 {
+        c = X509ParsedCert()
+        c.parseErr = "no CERTIFICATE PEM block found"
+        return c
+    }
+    return x509ParseCertDer(der)
+}
+
+func x509ParseCsrPem(pemText: str) -> X509ParsedCsr {
+    csr = X509ParsedCsr()
+    der = pemDecodeFirst(pemText, "CERTIFICATE REQUEST")
+    if len(der) == 0 { der = pemDecodeFirst(pemText, "NEW CERTIFICATE REQUEST") }
+    if len(der) == 0 { csr.parseErr = "no CERTIFICATE REQUEST PEM block found"; return csr }
+    root = derReadElem(der, 0, len(der))
+    if !root.ok || root.tag != 48 { csr.parseErr = "invalid CSR outer SEQUENCE"; return csr }
+    info = derReadElem(der, root.valStart, root.end)
+    if !info.ok || info.tag != 48 { csr.parseErr = "invalid CertificationRequestInfo"; return csr }
+    sigAlgSeq = derReadElem(der, info.end, root.end)
+    if sigAlgSeq.ok {
+        sOid = derReadElem(der, sigAlgSeq.valStart, sigAlgSeq.end)
+        if sOid.ok && sOid.tag == 6 {
+            csr.sigAlgOid = derDecodeOid(der, sOid.valStart, sOid.valLen)
+            csr.sigAlgName = derOidToSigAlg(csr.sigAlgOid)
+        }
+    }
+    verEl = derReadElem(der, info.valStart, info.end)
+    subEl = derReadElem(der, verEl.end, info.end)
+    spkiEl = derReadElem(der, subEl.end, info.end)
+    if !subEl.ok || !spkiEl.ok { csr.parseErr = "truncated CSR info"; return csr }
+    subInfo = derParseName(der, subEl)
+    csr.subjectDn = subInfo[0]
+    csr.subjectCn = subInfo[1]
+    pkInfo = derParseSpki(der, spkiEl)
+    csr.keyAlg = pkInfo[0]
+    csr.keyBits = pkInfo[1].toInt()
+    csr.keyCurve = pkInfo[2]
+
+    attrs = derReadElem(der, spkiEl.end, info.end)
+    if attrs.ok && attrs.tag == 160 {
+        aPos = attrs.valStart
+        while aPos < attrs.end {
+            attr = derReadElem(der, aPos, attrs.end)
+            if !attr.ok { break }
+            aOid = derReadElem(der, attr.valStart, attr.end)
+            if aOid.ok && aOid.tag == 6 && derDecodeOid(der, aOid.valStart, aOid.valLen) == "1.2.840.113549.1.9.14" {
+                setEl = derReadElem(der, aOid.end, attr.end)
+                if setEl.ok {
+                    exSeq = derReadElem(der, setEl.valStart, setEl.end)
+                    if exSeq.ok {
+                        tmp = X509ParsedCert()
+                        derParseCertExtensions(der, exSeq, tmp)
+                        csr.dnsSans = tmp.dnsSans
+                        csr.ipSans = tmp.ipSans
+                        csr.extKeyUsages = tmp.extKeyUsages
+                    }
+                }
+            }
+            aPos = attr.end
+        }
+    }
+    csr.valid = true
+    return csr
+}
+
+func x509ParseCrlPem(pemText: str) -> X509ParsedCrl {
+    crl = X509ParsedCrl()
+    der = pemDecodeFirst(pemText, "X509 CRL")
+    if len(der) == 0 { crl.parseErr = "no X509 CRL PEM block found"; return crl }
+    root = derReadElem(der, 0, len(der))
+    if !root.ok || root.tag != 48 { crl.parseErr = "invalid CRL outer SEQUENCE"; return crl }
+    tbs = derReadElem(der, root.valStart, root.end)
+    if !tbs.ok || tbs.tag != 48 { crl.parseErr = "invalid TBSCertList"; return crl }
+    pos = tbs.valStart
+    el = derReadElem(der, pos, tbs.end)
+    if el.ok && el.tag == 2 { pos = el.end }
+    sigEl = derReadElem(der, pos, tbs.end)
+    if sigEl.ok {
+        so = derReadElem(der, sigEl.valStart, sigEl.end)
+        if so.ok && so.tag == 6 { crl.sigAlgName = derOidToSigAlg(derDecodeOid(der, so.valStart, so.valLen)) }
+    }
+    issEl = derReadElem(der, sigEl.end, tbs.end)
+    if !issEl.ok { crl.parseErr = "missing CRL issuer"; return crl }
+    crl.issuerDn = derParseName(der, issEl)[0]
+    tuEl = derReadElem(der, issEl.end, tbs.end)
+    if !tuEl.ok { crl.parseErr = "missing CRL thisUpdate"; return crl }
+    crl.thisUpdate = derDecodeTimeEpoch(der, tuEl)
+    nextPos = tuEl.end
+    nuEl = derReadElem(der, nextPos, tbs.end)
+    if nuEl.ok && (nuEl.tag == 23 || nuEl.tag == 24) {
+        crl.nextUpdate = derDecodeTimeEpoch(der, nuEl)
+        nextPos = nuEl.end
+    }
+    revSeq = derReadElem(der, nextPos, tbs.end)
+    if revSeq.ok && revSeq.tag == 48 {
+        rPos = revSeq.valStart
+        while rPos < revSeq.end {
+            entry = derReadElem(der, rPos, revSeq.end)
+            if !entry.ok { break }
+            serEl = derReadElem(der, entry.valStart, entry.end)
+            if serEl.ok && serEl.tag == 2 {
+                crl.revokedSerials.push(derBytesToHex(der, serEl.valStart, serEl.valLen))
+            }
+            rPos = entry.end
+        }
+    }
+    crl.valid = true
+    return crl
+}

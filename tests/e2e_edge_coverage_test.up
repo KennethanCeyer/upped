@@ -17,7 +17,8 @@ import usageRecord from usage
 import doctorRun, doctorFormat from doctor
 import routeLoadConfig, routeModeArgs, routeBinaryAvailable, routeSortedIndices, routeExecute, routeUpsertRule, routeSetWindow, routeDefaultConfig, routeSaveConfig from router
 import mcpHandleRequest from mcp
-import cmdDispatch, cmdTruncate from commands
+import cmdDispatch from commands
+import cmdTruncate from cli.subcommands
 
 func makeEdgeSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_edge_" + tag + "_" + str(os.pid()))

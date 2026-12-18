@@ -5,7 +5,8 @@ import path
 import json
 import crypto
 import time
-import uppedCertAuditFile, uppedCertAuditArchiveDir, uppedEnsureCertDirs, setPrivateFilePerms from paths
+import uppedCertAuditFile, uppedCertAuditArchiveDir, uppedEnsureCertDirs, setPrivateFilePerms, writePrivateFileAtomic from paths
+import dlpMaskPrivateKeys from cert.dlp
 
 func certAuditGenesisHash() -> str {
     return "0000000000000000000000000000000000000000000000000000000000000000"
@@ -191,23 +192,22 @@ func certAuditAppend(event: str, severity: str, actor: str, peer: str, ip: str, 
     e.event = event
     e.severity = severity
     if e.severity == "" { e.severity = "info" }
-    e.actor = actor
-    e.peer = peer
+    e.actor = dlpMaskPrivateKeys(actor)
+    e.peer = dlpMaskPrivateKeys(peer)
     e.ip = ip
     e.certId = certId
     e.fingerprint = fingerprint
     e.decision = decision
     if e.decision == "" { e.decision = "info" }
-    e.reason = reason
-    e.detail = detail
+    e.reason = dlpMaskPrivateKeys(reason)
+    e.detail = dlpMaskPrivateKeys(detail)
     e.prevHash = lastHash
     e.hash = e.computeHash()
 
     if prevRaw != "" && !prevRaw.endsWith("\n") {
         prevRaw = prevRaw + "\n"
     }
-    file.writeAll(fp, prevRaw + e.toJson().stringify() + "\n")
-    setPrivateFilePerms(fp)
+    _ = writePrivateFileAtomic(fp, prevRaw + e.toJson().stringify() + "\n")
     return e
 }
 
@@ -225,7 +225,8 @@ func certAuditVerify() -> CertAuditVerifyResult {
     expectedPrev = certAuditGenesisHash()
     prevSeq = 0
     for i in range(len(lines)) {
-        ln = lines[i].trim()
+        rawLine = lines[i].replace("\r", "")
+        ln = rawLine.trim()
         if ln == "" { continue }
         lineNo = i + 1
         doc = json.parse(ln)
@@ -256,6 +257,13 @@ func certAuditVerify() -> CertAuditVerifyResult {
             res.brokenLine = lineNo
             res.brokenSeq = e.seq
             res.message = "tampered entry hash at line " + str(lineNo) + " (seq=" + str(e.seq) + ")"
+            return res
+        }
+        if e.toJson().stringify() != rawLine {
+            res.ok = false
+            res.brokenLine = lineNo
+            res.brokenSeq = e.seq
+            res.message = "tampered canonical JSON at line " + str(lineNo) + " (seq=" + str(e.seq) + ")"
             return res
         }
         expectedPrev = e.hash

@@ -1,0 +1,143 @@
+# Per-agent circuit breaker state machine (closed -> open -> half-open -> closed) for resilient multi-agent routing
+
+import file
+import json
+import time
+import uppedRouterCircuitFile, uppedEnsureDirs from paths
+
+const ROUTE_CB_DEFAULT_THRESHOLD = 3
+const ROUTE_CB_DEFAULT_COOLDOWN_SEC = 60
+
+class CircuitEntry {
+    agent: str
+    failures: int
+    openedAt: int
+    threshold: int
+    cooldownSec: int
+    lastError: str
+
+    func init(agent: str) {
+        this.agent = agent
+        this.failures = 0
+        this.openedAt = 0
+        this.threshold = ROUTE_CB_DEFAULT_THRESHOLD
+        this.cooldownSec = ROUTE_CB_DEFAULT_COOLDOWN_SEC
+        this.lastError = ""
+    }
+
+    func toJson() -> Json {
+        o = json.object()
+        o.setStr("agent", this.agent)
+        o.setInt("failures", this.failures)
+        o.setInt("openedAt", this.openedAt)
+        o.setInt("threshold", this.threshold)
+        o.setInt("cooldownSec", this.cooldownSec)
+        if this.lastError != "" { o.setStr("lastError", this.lastError) }
+        return o
+    }
+}
+
+func routeCbEntryFromJson(agent: str, o: Json) -> CircuitEntry {
+    e = CircuitEntry(agent)
+    if !o.isValid() || o.kind() != "object" { return e }
+    if o.has("failures") { e.failures = o.get("failures").asInt() }
+    if o.has("openedAt") { e.openedAt = o.get("openedAt").asInt() }
+    if o.has("threshold") && o.get("threshold").asInt() > 0 { e.threshold = o.get("threshold").asInt() }
+    if o.has("cooldownSec") && o.get("cooldownSec").asInt() > 0 { e.cooldownSec = o.get("cooldownSec").asInt() }
+    if o.has("lastError") { e.lastError = o.get("lastError").asStr() }
+    return e
+}
+
+func routeCbLoadDoc() -> Json {
+    fp = uppedRouterCircuitFile()
+    if !file.exists(fp) { return json.object() }
+    doc = json.parse(file.readAll(fp))
+    if !doc.isValid() || doc.kind() != "object" { return json.object() }
+    return doc
+}
+
+func routeCbSaveDoc(doc: Json) -> bool {
+    uppedEnsureDirs()
+    return file.writeAll(uppedRouterCircuitFile(), doc.stringify() + "\n") >= 0
+}
+
+func routeCbGet(agent: str) -> CircuitEntry {
+    ag = agent.toLower().trim()
+    doc = routeCbLoadDoc()
+    if !doc.has(ag) { return CircuitEntry(ag) }
+    return routeCbEntryFromJson(ag, doc.get(ag))
+}
+
+func routeCbStateAt(e: CircuitEntry, nowSec: int) -> str {
+    if e.openedAt <= 0 { return "closed" }
+    now = nowSec
+    if now <= 0 { now = time.nowSec() }
+    if now < e.openedAt + e.cooldownSec { return "open" }
+    return "half-open"
+}
+
+func routeCbState(agent: str, nowSec: int) -> str {
+    return routeCbStateAt(routeCbGet(agent), nowSec)
+}
+
+func routeCbRemainingCooldown(agent: str, nowSec: int) -> int {
+    e = routeCbGet(agent)
+    if e.openedAt <= 0 { return 0 }
+    now = nowSec
+    if now <= 0 { now = time.nowSec() }
+    rem = (e.openedAt + e.cooldownSec) - now
+    if rem < 0 { return 0 }
+    return rem
+}
+
+func routeCbIsOpen(agent: str, nowSec: int) -> bool {
+    return routeCbState(agent, nowSec) == "open"
+}
+
+func routeCbRecordFailure(agent: str, errMsg: str, threshold: int, cooldownSec: int, nowSec: int) -> str {
+    ag = agent.toLower().trim()
+    if ag == "" { return "closed" }
+    now = nowSec
+    if now <= 0 { now = time.nowSec() }
+    th = threshold
+    if th <= 0 { th = ROUTE_CB_DEFAULT_THRESHOLD }
+    cd = cooldownSec
+    if cd <= 0 { cd = ROUTE_CB_DEFAULT_COOLDOWN_SEC }
+
+    doc = routeCbLoadDoc()
+    e = CircuitEntry(ag)
+    if doc.has(ag) { e = routeCbEntryFromJson(ag, doc.get(ag)) }
+    wasHalfOpen = routeCbStateAt(e, now) == "half-open"
+    e.threshold = th
+    e.cooldownSec = cd
+    e.failures += 1
+    e.lastError = errMsg.trim()
+    if len(e.lastError) > 160 { e.lastError = e.lastError.slice(0, 160) }
+    if wasHalfOpen || e.failures >= th {
+        e.openedAt = now
+    }
+    doc.set(ag, e.toJson())
+    _ = routeCbSaveDoc(doc)
+    return routeCbStateAt(e, now)
+}
+
+func routeCbRecordSuccess(agent: str) {
+    ag = agent.toLower().trim()
+    if ag == "" { return }
+    doc = routeCbLoadDoc()
+    if !doc.has(ag) { return }
+    e = CircuitEntry(ag)
+    doc.set(ag, e.toJson())
+    _ = routeCbSaveDoc(doc)
+}
+
+func routeCbReset(agent: str) -> bool {
+    ag = agent.toLower().trim()
+    if ag == "" {
+        return routeCbSaveDoc(json.object())
+    }
+    doc = routeCbLoadDoc()
+    e = CircuitEntry(ag)
+    doc.set(ag, e.toJson())
+    return routeCbSaveDoc(doc)
+}

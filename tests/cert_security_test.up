@@ -14,11 +14,13 @@ import syncEnsureGitRepo from sync
 import doctorRun from doctor
 import cmdDispatch from commands
 import mcpHandleRequest, mcpHandleRequestWithState from mcp
-import CommSessionState from comm
+import CommSessionState from comm.mcp_tools
 import IpRule, ipRuleFromJson, ipNormalize, ipParseIpv4, ipParseIpv6, ipIsValid, ipCidrIsValid, ipMatchesCidr, ipEvalRules from cert_net
 import certAuditAppend, certAuditReadAll, certAuditQuery, certAuditVerify, certAuditStats, certAuditExport, certAuditRotate, certAuditPrune from cert_audit
-import certRegisterFile, certIssueDevice, certList, certFind, certIsRevoked, certIsLockdown, certSetLockdown, certRevoke, certUnrevoke, certRotate, certExportCrlJson, certImportCrlJson, certAccessApprove, certAccessDeny, certAccessRemove, certAccessSetMode, certIpAddRule, certIpRemoveRule, certIpSetDefaultPolicy, certIpCheck, certEvaluateAccess, certLoadPolicy from cert_policy
-import CertShareSession, certBuildBundlePayload, certBuildRevokePayload, certApplyRevocationNotice, certInstallReceivedBundle, certReceiveFromHost, certSendToActiveGroup, certBroadcastRevocation from cert_transfer
+import certRegisterFile, certIssueDevice, certList, certFind, certIsRevoked, certIsLockdown, certSetLockdown, certUnrevoke, certExportCrlJson, certImportCrlJson from cert.registry
+import certRevoke, certAccessApprove, certAccessDeny, certAccessRemove, certAccessSetMode, certIpAddRule, certIpRemoveRule, certIpSetDefaultPolicy, certIpCheck, certEvaluateAccess, certLoadPolicy from cert.access
+import certRotate from cert.lifecycle
+import CertShareSession, certBuildBundlePayload, certBuildRevokePayload, certApplyRevocationNotice, certInstallReceivedBundle, certReceiveFromHost, certSendToActiveGroup, certBroadcastRevocation from cert.transfer
 import GroupHub from upcom.session.hub
 
 func makeCertSandbox(tag: str) -> str {

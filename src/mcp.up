@@ -16,9 +16,11 @@ import usageSummarize, usageFormatDashboard from usage
 import doctorRun, doctorFormat from doctor
 import auditRun, auditFormatForLlm, auditFormatJson from audit
 import tuneRun, tuneFormat from tune
-import routeLoadConfig, routeFormatTable, routeFormatJson, routeExplain, routeFormatExplain, routeFormatExplainJson, routeExecuteTagged from router
-import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm
-import certAppendMcpTools, certIsMcpTool, certDispatchMcpTool from cert_transfer
+import routeLoadConfig, routeExecuteTagged from router
+import routeFormatTable, routeFormatJson, routeExplain, routeFormatExplain, routeFormatExplainJson from router_explain
+import CommSessionState, commAppendMcpTools, commIsMcpTool, commDispatchMcpTool from comm.mcp_tools
+import certAppendMcpTools, certIsMcpTool, certDispatchMcpTool from cert.mcp_tools
+import dlpMaskPrivateKeys from cert.dlp
 import totpAppendMcpTools, totpIsMcpTool, totpDispatchMcpTool from totp
 import learnRun, learnFormat, learnSyncNow, learnSyncNote, learnAutoSyncEnabled, learnSetAutoSync from learn
 
@@ -138,28 +140,125 @@ func mcpToolTextResult(text: str, isErr: bool) -> Json {
     content = json.array()
     item = json.object()
     item.setStr("type", "text")
-    item.setStr("text", text)
+    item.setStr("text", dlpMaskPrivateKeys(text))
     content.push(item)
     res.set("content", content)
     if isErr { res.setBool("isError", true) }
     return res
 }
 
-func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) -> Json {
-    term.setColor(false)
-    if commIsMcpTool(name) {
-        return commDispatchMcpTool(state, name, args)
+func mcpHandleHostTool(args: Json) -> Json {
+    act = "list"
+    if args.has("action") && args.get("action").asStr().trim() != "" { act = args.get("action").asStr().trim().toLower() }
+    cur = hostCurrent()
+    if act == "set" {
+        kind = args.get("kind").asStr()
+        nm = args.get("name").asStr()
+        pats = hostParseList(args.get("hosts").asStr())
+        if kind == "" || nm == "" || len(pats) == 0 { return mcpToolTextResult("kind, name, and hosts are required for action=set", true) }
+        if !storeSetHosts(kind, nm, pats) { return mcpToolTextResult("failed to set host rule for " + kind + " '" + nm + "'", true) }
+        return mcpToolTextResult("Scoped " + kind + " '" + nm + "' to host(s): " + pats.join(", "), false)
     }
-    if certIsMcpTool(name) {
-        return certDispatchMcpTool(name, args)
+    if act == "clear" {
+        kind = args.get("kind").asStr()
+        nm = args.get("name").asStr()
+        if kind == "" || nm == "" { return mcpToolTextResult("kind and name are required for action=clear", true) }
+        if !storeSetHosts(kind, nm, List<str>()) { return mcpToolTextResult("failed to clear host rule for " + kind + " '" + nm + "'", true) }
+        return mcpToolTextResult("Cleared host restriction for " + kind + " '" + nm + "'", false)
     }
-    if totpIsMcpTool(name) {
-        return totpDispatchMcpTool(name, args)
+    if act == "check" {
+        pats = hostParseList(args.get("hosts").asStr())
+        if len(pats) == 0 { return mcpToolTextResult("hosts pattern is required for action=check", true) }
+        verdict = "NO_MATCH"
+        if hostMatches(pats, cur) { verdict = "MATCH" }
+        return mcpToolTextResult(verdict + ": current host '" + cur + "' against [" + pats.join(", ") + "]", false)
     }
+    doc = storeLoadManifest()
+    sb = StrBuf()
+    sb.append("current host: " + hostShort(cur) + " (" + cur + ")\n")
+    sections = ["skills", "mcp", "plugins", "packs"]
+    labels = ["skill", "mcp", "plugin", "pack"]
+    count = 0
+    for si in range(len(sections)) {
+        obj = doc.get(sections[si])
+        ks = obj.keys()
+        ks.sort()
+        for ki in range(len(ks)) {
+            kn = ks[ki]
+            ent = obj.get(kn)
+            hs = hostEntryHosts(ent)
+            if len(hs) == 0 { continue }
+            st = "active"
+            if !hostEntryActive(ent) { st = "inactive" }
+            sb.append("  " + labels[si] + ":" + kn + " [" + st + "] -> " + hs.join(", ") + "\n")
+            count += 1
+        }
+    }
+    if count == 0 { sb.append("  no host-specific rules configured\n") }
+    return mcpToolTextResult(sb.str().trim(), false)
+}
+
+func mcpHandleSyncTool(args: Json) -> Json {
+    repo = args.get("repo").asStr()
+    wantPub = args.has("public") && args.get("public").asBool()
+    accPub = args.has("acceptPublic") && args.get("acceptPublic").asBool()
+    llmRev = args.has("llmReviewed") && args.get("llmReviewed").asBool()
+    msg = args.get("message").asStr()
+
+    doc = storeLoadManifest()
+    tier = syncCheckPrivateTier()
+    manifestPublic = doc.has("visibility") && doc.get("visibility").asStr() == "public"
+    isPublic = wantPub || manifestPublic || (tier.ok && !tier.canPrivate)
+
+    aud = auditRun(isPublic, false)
+    if aud.criticalCount > 0 || (isPublic && aud.highCount > 0) {
+        return mcpToolTextResult(
+            "BLOCKED: Stage 1 rule-based audit detected sensitive/private data (" +
+            str(aud.criticalCount) + " critical, " + str(aud.highCount) + " high). " +
+            "Present these findings to the user and offer two choices: AUTOFIX (call upped_audit with public=" +
+            str(isPublic) + ", autofix=true and inspect remaining items) or CANCEL.\n\n" +
+            auditFormatForLlm(aud), true
+        )
+    }
+    if isPublic && (!accPub || !llmRev) {
+        reasonTxt = "Public publishing requested."
+        if tier.ok && !tier.canPrivate { reasonTxt = "Private repository is unavailable on this GitHub tier (" + tier.reason + ")." }
+        return mcpToolTextResult(
+            "CAUTION / LLM REVIEW REQUIRED: " + reasonTxt + " " +
+            "Perform Stage 2 semantic review of every item in the public inventory below (skills, MCP configs, memory) for any implicit private/personal/company information, " +
+            "present findings to the user with explicit AUTOFIX or CANCEL choices, and only after explicit approval re-call upped_sync with acceptPublic=true and llmReviewed=true.\n\n" +
+            auditFormatForLlm(aud), true
+        )
+    }
+    sr = syncPush(repo, wantPub, accPub, msg)
+    return mcpToolTextResult(sr.message, !sr.ok)
+}
+
+func mcpHandleRouteAndRunTool(name: str, args: Json) -> Json {
+    if name == "upped_route" {
+        cfg = routeLoadConfig()
+        doExplain = args.has("explain") && args.get("explain").asBool()
+        tagFlt = args.get("tag").asStr()
+        fmt = "text"
+        if args.has("format") && args.get("format").asStr() != "" { fmt = args.get("format").asStr().toLower() }
+        if doExplain || tagFlt != "" {
+            rep = routeExplain(cfg, args.get("prompt").asStr(), "", "", args.get("mode").asStr(), tagFlt, false)
+            if fmt == "json" { return mcpToolTextResult(routeFormatExplainJson(rep), !rep.ok) }
+            return mcpToolTextResult(routeFormatExplain(rep).trim(), !rep.ok)
+        }
+        if fmt == "json" { return mcpToolTextResult(routeFormatJson(cfg), false) }
+        return mcpToolTextResult(routeFormatTable(cfg).trim(), false)
+    }
+    dry = args.has("dryRun") && args.get("dryRun").asBool()
+    rr = routeExecuteTagged(args.get("prompt").asStr(), args.get("agent").asStr(), args.get("model").asStr(), args.get("mode").asStr(), args.get("tag").asStr(), List<str>(), dry)
+    if !rr.ok { return mcpToolTextResult(rr.message, true) }
+    if dry { return mcpToolTextResult(rr.message + "\ncommand: " + rr.commandLine, false) }
+    return mcpToolTextResult(rr.output + "\n[" + rr.message + "]", false)
+}
+
+func mcpDispatchCoreTool(name: str, args: Json) -> Json {
     if name == "upped_scan" {
-        ag = ""
-        if args.has("agent") { ag = args.get("agent").asStr() }
-        rep = scannerScanAll(ag)
+        rep = scannerScanAll(args.get("agent").asStr())
         out = "Scanned " + str(len(rep.agentsDetected)) + " agent(s): " + str(rep.skillsImported) + " skill(s), " + str(rep.mcpsImported) + " mcp(s), " + str(rep.secretsRedacted) + " secret(s) redacted."
         note = learnSyncNote(learnSyncNow("scan"))
         if note != "" { out = out + "\n" + note }
@@ -167,17 +266,12 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
     }
     if name == "upped_learn" {
         if args.has("autoSync") {
-            on = args.get("autoSync").asBool()
-            if !learnSetAutoSync(on) { return mcpToolTextResult("failed to update auto-sync setting", true) }
+            if !learnSetAutoSync(args.get("autoSync").asBool()) { return mcpToolTextResult("failed to update auto-sync setting", true) }
             st = "off"
             if learnAutoSyncEnabled() { st = "on" }
             return mcpToolTextResult("learn auto-sync turned " + st, false)
         }
-        dry = false
-        noSync = false
-        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
-        if args.has("noSync") { noSync = args.get("noSync").asBool() }
-        rep = learnRun(dry, noSync)
+        rep = learnRun(args.has("dryRun") && args.get("dryRun").asBool(), args.has("noSync") && args.get("noSync").asBool())
         return mcpToolTextResult(learnFormat(rep).trim(), rep.status == "blocked" || rep.status == "failed")
     }
     if name == "upped_list" {
@@ -185,253 +279,70 @@ func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) ->
         skills = storeSortedKeys(doc.get("skills"))
         mcps = storeSortedKeys(doc.get("mcp"))
         packs = storeSortedKeys(doc.get("packs"))
-        mems = memList()
-        agents = scannerDetectAgents()
-        out = "agents: " + agents.join(", ") + "\n" +
-            "skills (" + str(len(skills)) + "): " + skills.join(", ") + "\n" +
-            "mcp (" + str(len(mcps)) + "): " + mcps.join(", ") + "\n" +
-            "packs (" + str(len(packs)) + "): " + packs.join(", ") + "\n" +
-            "memory (" + str(len(mems)) + ", ~" + str(memTotalTokens()) + " tokens)"
+        out = "agents: " + scannerDetectAgents().join(", ") + "\nskills (" + str(len(skills)) + "): " + skills.join(", ") + "\nmcp (" + str(len(mcps)) + "): " + mcps.join(", ") + "\npacks (" + str(len(packs)) + "): " + packs.join(", ") + "\nmemory (" + str(len(memList())) + ", ~" + str(memTotalTokens()) + " tokens)"
         return mcpToolTextResult(out, false)
     }
     if name == "upped_apply" {
         ag = "all"
-        dry = false
         if args.has("agent") && args.get("agent").asStr() != "" { ag = args.get("agent").asStr() }
-        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
+        dry = args.has("dryRun") && args.get("dryRun").asBool()
         rep = applyToAgents(ag, dry)
         mode = "Applied"
         if dry { mode = "Dry-run" }
         skipped = rep.skillsSkipped + rep.mcpsSkipped + rep.pluginsSkipped
         skipSuffix = ""
         if skipped > 0 { skipSuffix = " (" + str(skipped) + " skipped by host rules)" }
-        out = mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipSuffix + "."
-        return mcpToolTextResult(out, false)
-    }
-    if name == "upped_host" {
-        act = "list"
-        if args.has("action") && args.get("action").asStr().trim() != "" {
-            act = args.get("action").asStr().trim().toLower()
-        }
-        cur = hostCurrent()
-        if act == "set" {
-            kind = ""
-            nm = ""
-            rawH = ""
-            if args.has("kind") { kind = args.get("kind").asStr() }
-            if args.has("name") { nm = args.get("name").asStr() }
-            if args.has("hosts") { rawH = args.get("hosts").asStr() }
-            pats = hostParseList(rawH)
-            if kind == "" || nm == "" || len(pats) == 0 {
-                return mcpToolTextResult("kind, name, and hosts are required for action=set", true)
-            }
-            if !storeSetHosts(kind, nm, pats) {
-                return mcpToolTextResult("failed to set host rule for " + kind + " '" + nm + "'", true)
-            }
-            return mcpToolTextResult("Scoped " + kind + " '" + nm + "' to host(s): " + pats.join(", "), false)
-        }
-        if act == "clear" {
-            kind = ""
-            nm = ""
-            if args.has("kind") { kind = args.get("kind").asStr() }
-            if args.has("name") { nm = args.get("name").asStr() }
-            if kind == "" || nm == "" {
-                return mcpToolTextResult("kind and name are required for action=clear", true)
-            }
-            if !storeSetHosts(kind, nm, List<str>()) {
-                return mcpToolTextResult("failed to clear host rule for " + kind + " '" + nm + "'", true)
-            }
-            return mcpToolTextResult("Cleared host restriction for " + kind + " '" + nm + "'", false)
-        }
-        if act == "check" {
-            rawH = ""
-            if args.has("hosts") { rawH = args.get("hosts").asStr() }
-            pats = hostParseList(rawH)
-            if len(pats) == 0 {
-                return mcpToolTextResult("hosts pattern is required for action=check", true)
-            }
-            ok = hostMatches(pats, cur)
-            verdict = "NO_MATCH"
-            if ok { verdict = "MATCH" }
-            return mcpToolTextResult(verdict + ": current host '" + cur + "' against [" + pats.join(", ") + "]", false)
-        }
-        doc = storeLoadManifest()
-        sb = StrBuf()
-        sb.append("current host: " + hostShort(cur) + " (" + cur + ")\n")
-        sections = ["skills", "mcp", "plugins", "packs"]
-        labels = ["skill", "mcp", "plugin", "pack"]
-        count = 0
-        for si in range(len(sections)) {
-            obj = doc.get(sections[si])
-            ks = obj.keys()
-            ks.sort()
-            for ki in range(len(ks)) {
-                kn = ks[ki]
-                ent = obj.get(kn)
-                hs = hostEntryHosts(ent)
-                if len(hs) == 0 { continue }
-                st = "active"
-                if !hostEntryActive(ent) { st = "inactive" }
-                sb.append("  " + labels[si] + ":" + kn + " [" + st + "] -> " + hs.join(", ") + "\n")
-                count += 1
-            }
-        }
-        if count == 0 {
-            sb.append("  no host-specific rules configured\n")
-        }
-        return mcpToolTextResult(sb.str().trim(), false)
-    }
-    if name == "upped_audit" {
-        forPub = true
-        autoFix = false
-        fmt = "text"
-        if args.has("public") { forPub = args.get("public").asBool() }
-        if args.has("autofix") { autoFix = args.get("autofix").asBool() }
-        if args.has("format") && args.get("format").asStr() != "" { fmt = args.get("format").asStr() }
-        rep = auditRun(forPub, autoFix)
-        txt = auditFormatForLlm(rep).trim()
-        if fmt == "json" { txt = auditFormatJson(rep) }
-        return mcpToolTextResult(txt, rep.status == "BLOCKED_SECRETS")
-    }
-    if name == "upped_sync" {
-        repo = ""
-        wantPub = false
-        accPub = false
-        llmRev = false
-        msg = ""
-        if args.has("repo") { repo = args.get("repo").asStr() }
-        if args.has("public") { wantPub = args.get("public").asBool() }
-        if args.has("acceptPublic") { accPub = args.get("acceptPublic").asBool() }
-        if args.has("llmReviewed") { llmRev = args.get("llmReviewed").asBool() }
-        if args.has("message") { msg = args.get("message").asStr() }
-        # Never block on stdin confirmation inside MCP stdio server: enforce 2-stage public safety gate
-        doc = storeLoadManifest()
-        tier = syncCheckPrivateTier()
-        manifestPublic = doc.has("visibility") && doc.get("visibility").asStr() == "public"
-        isPublic = wantPub || manifestPublic || (tier.ok && !tier.canPrivate)
-
-        # Stage 1: Deterministic rule-based secret & privacy scan across entire store
-        aud = auditRun(isPublic, false)
-        if aud.criticalCount > 0 || (isPublic && aud.highCount > 0) {
-            return mcpToolTextResult(
-                "BLOCKED: Stage 1 rule-based audit detected sensitive/private data (" +
-                str(aud.criticalCount) + " critical, " + str(aud.highCount) + " high). " +
-                "Present these findings to the user and offer two choices: AUTOFIX (call upped_audit with public=" +
-                str(isPublic) + ", autofix=true and inspect remaining items) or CANCEL.\n\n" +
-                auditFormatForLlm(aud),
-                true
-            )
-        }
-
-        # Stage 2: Mandatory LLM semantic review + explicit user consent for any public publish
-        if isPublic && (!accPub || !llmRev) {
-            reasonTxt = "Public publishing requested."
-            if tier.ok && !tier.canPrivate {
-                reasonTxt = "Private repository is unavailable on this GitHub tier (" + tier.reason + ")."
-            }
-            return mcpToolTextResult(
-                "CAUTION / LLM REVIEW REQUIRED: " + reasonTxt + " " +
-                "Perform Stage 2 semantic review of every item in the public inventory below (skills, MCP configs, memory) for any implicit private/personal/company information, " +
-                "present findings to the user with explicit AUTOFIX or CANCEL choices, and only after explicit approval re-call upped_sync with acceptPublic=true and llmReviewed=true.\n\n" +
-                auditFormatForLlm(aud),
-                true
-            )
-        }
-        sr = syncPush(repo, wantPub, accPub, msg)
-        return mcpToolTextResult(sr.message, !sr.ok)
+        return mcpToolTextResult(mode + " to " + str(len(rep.agentsUpdated)) + " agent(s): " + str(rep.skillsWritten) + " skill(s), " + str(rep.mcpsWritten) + " mcp(s), " + str(rep.memoryInjected) + " memory block(s)" + skipSuffix + ".", false)
     }
     if name == "upped_get" {
-        spec = ""
-        hosts = List<str>()
-        if args.has("spec") { spec = args.get("spec").asStr() }
-        if args.has("hosts") { hosts = hostParseList(args.get("hosts").asStr()) }
-        er = extGetWithOpts(spec, true, hosts)
+        er = extGetWithOpts(args.get("spec").asStr(), true, hostParseList(args.get("hosts").asStr()))
         return mcpToolTextResult(er.message, !er.ok)
     }
     if name == "upped_memory_save" {
-        txt = ""
-        tag = ""
-        if args.has("text") { txt = args.get("text").asStr() }
-        if args.has("tag") { tag = args.get("tag").asStr() }
-        id = memAdd(txt, tag)
+        id = memAdd(args.get("text").asStr(), args.get("tag").asStr())
         if id == "" { return mcpToolTextResult("memory text is required", true) }
         note = learnSyncNote(learnSyncNow("memory " + id))
         if note != "" { return mcpToolTextResult("saved memory " + id + "\n" + note, false) }
         return mcpToolTextResult("saved memory " + id, false)
     }
     if name == "upped_memory_search" {
-        q = ""
-        if args.has("query") { q = args.get("query").asStr() }
-        hits = memFind(q)
+        hits = memFind(args.get("query").asStr())
         if len(hits) == 0 { return mcpToolTextResult("no matching memory entries", false) }
         sb = StrBuf()
         for i in range(len(hits)) {
-            h = hits[i]
             tagS = ""
-            if h.tag != "" { tagS = " [" + h.tag + "]" }
-            sb.append(h.id + tagS + ": " + h.text + "\n")
+            if hits[i].tag != "" { tagS = " [" + hits[i].tag + "]" }
+            sb.append(hits[i].id + tagS + ": " + hits[i].text + "\n")
         }
         return mcpToolTextResult(sb.str().trim(), false)
+    }
+    if name == "upped_audit" {
+        forPub = true
+        if args.has("public") { forPub = args.get("public").asBool() }
+        rep = auditRun(forPub, args.has("autofix") && args.get("autofix").asBool())
+        txt = auditFormatForLlm(rep).trim()
+        if args.get("format").asStr() == "json" { txt = auditFormatJson(rep) }
+        return mcpToolTextResult(txt, rep.status == "BLOCKED_SECRETS")
     }
     if name == "upped_usage" {
         days = 30
         if args.has("days") { days = args.get("days").asInt() }
-        sum = usageSummarize(days)
-        return mcpToolTextResult(usageFormatDashboard(sum, days).trim(), false)
+        return mcpToolTextResult(usageFormatDashboard(usageSummarize(days), days).trim(), false)
     }
-    if name == "upped_doctor" {
-        fix = false
-        if args.has("fix") { fix = args.get("fix").asBool() }
-        rep = doctorRun(fix)
-        return mcpToolTextResult(doctorFormat(rep).trim(), false)
-    }
-    if name == "upped_tune" {
-        doAp = false
-        if args.has("apply") { doAp = args.get("apply").asBool() }
-        rep = tuneRun(doAp)
-        return mcpToolTextResult(tuneFormat(rep).trim(), false)
-    }
-    if name == "upped_route" {
-        cfg = routeLoadConfig()
-        doExplain = false
-        tagFlt = ""
-        pr = ""
-        md = ""
-        fmt = "text"
-        if args.has("explain") { doExplain = args.get("explain").asBool() }
-        if args.has("tag") { tagFlt = args.get("tag").asStr() }
-        if args.has("prompt") { pr = args.get("prompt").asStr() }
-        if args.has("mode") { md = args.get("mode").asStr() }
-        if args.has("format") && args.get("format").asStr() != "" { fmt = args.get("format").asStr().toLower() }
-        if doExplain || tagFlt != "" {
-            rep = routeExplain(cfg, pr, "", "", md, tagFlt, false)
-            if fmt == "json" { return mcpToolTextResult(routeFormatExplainJson(rep), !rep.ok) }
-            return mcpToolTextResult(routeFormatExplain(rep).trim(), !rep.ok)
-        }
-        if fmt == "json" { return mcpToolTextResult(routeFormatJson(cfg), false) }
-        return mcpToolTextResult(routeFormatTable(cfg).trim(), false)
-    }
-    if name == "upped_run" {
-        pr = ""
-        ag = ""
-        mdl = ""
-        md = ""
-        tagFlt = ""
-        dry = false
-        if args.has("prompt") { pr = args.get("prompt").asStr() }
-        if args.has("agent") { ag = args.get("agent").asStr() }
-        if args.has("model") { mdl = args.get("model").asStr() }
-        if args.has("mode") { md = args.get("mode").asStr() }
-        if args.has("tag") { tagFlt = args.get("tag").asStr() }
-        if args.has("dryRun") { dry = args.get("dryRun").asBool() }
-        rr = routeExecuteTagged(pr, ag, mdl, md, tagFlt, List<str>(), dry)
-        if !rr.ok { return mcpToolTextResult(rr.message, true) }
-        if dry {
-            return mcpToolTextResult(rr.message + "\ncommand: " + rr.commandLine, false)
-        }
-        return mcpToolTextResult(rr.output + "\n[" + rr.message + "]", false)
-    }
+    if name == "upped_doctor" { return mcpToolTextResult(doctorFormat(doctorRun(args.has("fix") && args.get("fix").asBool())).trim(), false) }
+    if name == "upped_tune" { return mcpToolTextResult(tuneFormat(tuneRun(args.has("apply") && args.get("apply").asBool())).trim(), false) }
     return mcpToolTextResult("unknown tool: " + name, true)
+}
+
+func mcpDispatchToolWithState(state: CommSessionState, name: str, args: Json) -> Json {
+    term.setColor(false)
+    if commIsMcpTool(name) { return commDispatchMcpTool(state, name, args) }
+    if certIsMcpTool(name) { return certDispatchMcpTool(name, args) }
+    if totpIsMcpTool(name) { return totpDispatchMcpTool(name, args) }
+    if name == "upped_host" { return mcpHandleHostTool(args) }
+    if name == "upped_sync" { return mcpHandleSyncTool(args) }
+    if name == "upped_route" || name == "upped_run" { return mcpHandleRouteAndRunTool(name, args) }
+    return mcpDispatchCoreTool(name, args)
 }
 
 func mcpDispatchTool(name: str, args: Json) -> Json {

@@ -12,11 +12,15 @@ import term
 import isWindows, removeDirTree, fileModeOctal, fileModeIsPrivate, fileModeUnsafe, setFileMode, setPrivateFilePerms, uppedCertRegistryFile, uppedCertPolicyFile, uppedManifestPath from paths
 import storeInit, storeSaveSkill, storeLoadManifest, storeSaveManifest from store
 import hostFindConflicts, hostListToJson from host
-import CERT_EXPIRING_SOON_SEC, certIssueDevice, certRegisterFile, certFind, certSetSans, certExtractSansFromText, certSanPatternMatches, certSanMatchesHost, certIsExpiringSoon, certRemainingSec, certDiagnose, certFixUnsafePerms, certEvaluateAccess, certLoadRegistry, certSaveRegistry, certRevoke, certSetLockdown from cert_policy
-import CertShareSession, certBuildBundlePayload, certInstallReceivedBundle from cert_transfer
-import RouteRule, RouteConfig, RouteDiag, routeDefaultConfig, routeSaveConfig, routeLoadConfig, routeValidateConfig, routeFormatValidation, routeTagsOverlap from router
+import CERT_EXPIRING_SOON_SEC, certIssueDevice, certRegisterFile, certFind, certSetSans, certExtractSansFromText, certSanPatternMatches, certSanMatchesHost, certLoadRegistry, certSaveRegistry, certSetLockdown from cert.registry
+import certEvaluateAccess, certRevoke from cert.access
+import certIsExpiringSoon, certRemainingSec, certDiagnose, certFixUnsafePerms from cert.lifecycle
+import CertShareSession, certBuildBundlePayload, certInstallReceivedBundle from cert.transfer
+import RouteRule, RouteConfig, routeDefaultConfig, routeSaveConfig, routeLoadConfig from router
+import RouteDiag, routeValidateConfig, routeFormatValidation, routeTagsOverlap from router_explain
 import doctorRun, doctorFormat from doctor
-import cmdDispatch, cmdApplyColorFlags, cmdEditDistance, cmdSuggest, cmdUnknownMessage, cmdCompletionScript from commands
+import cmdDispatch, cmdApplyColorFlags from commands
+import cmdEditDistance, cmdSuggest, cmdUnknownMessage, cmdCompletionScript from cli.completion
 
 func makeQaSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_qa_" + tag + "_" + str(os.pid()))
