@@ -8,6 +8,7 @@ import storeLoadManifest, storeReadSkill from store
 import AgentSpec, scannerAllAgents, scannerAgentPresent from scanner
 import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
 import plugDetachOne, plugRemoveCodexMcp from plug
+import isPlaceholderVal from secrets
 
 class ApplyReport {
     agentsUpdated: List<str>
@@ -15,6 +16,7 @@ class ApplyReport {
     skillsSkipped: int
     mcpsWritten: int
     mcpsSkipped: int
+    secretsPreserved: int
     pluginsSkipped: int
     memoryInjected: int
     dryRun: bool
@@ -26,6 +28,7 @@ class ApplyReport {
         this.skillsSkipped = 0
         this.mcpsWritten = 0
         this.mcpsSkipped = 0
+        this.secretsPreserved = 0
         this.pluginsSkipped = 0
         this.memoryInjected = 0
         this.dryRun = dryRun
@@ -146,6 +149,35 @@ func applyMcpMissingLocalTarget(cmd: str, args: Json) -> bool {
     return false
 }
 
+func applyMergePreservedMap(srcMap: Json, existingMap: Json, expandHome: bool, rep: ApplyReport) -> Json {
+    merged = json.object()
+    hasExisting = existingMap.isValid() && existingMap.kind() == "object"
+    sks = srcMap.keys()
+    for i in range(len(sks)) {
+        k = sks[i]
+        v = srcMap.get(k)
+        if v.kind() == "string" {
+            incoming = v.asStr()
+            if isPlaceholderVal(incoming) && hasExisting && existingMap.has(k) && existingMap.get(k).kind() == "string" {
+                localVal = existingMap.get(k).asStr()
+                if localVal.trim() != "" && !isPlaceholderVal(localVal) {
+                    merged.setStr(k, localVal)
+                    rep.secretsPreserved += 1
+                    continue
+                }
+            }
+            if expandHome {
+                merged.setStr(k, applyExpandHome(incoming))
+            } else {
+                merged.setStr(k, incoming)
+            }
+        } else {
+            merged.set(k, v)
+        }
+    }
+    return merged
+}
+
 func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryRun: bool, rep: ApplyReport) {
     ks = mcpsDoc.keys()
     ks.sort()
@@ -177,12 +209,28 @@ func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryR
             }
             continue
         }
+        existingEntry = json.object()
+        if servers.has(name) && servers.get(name).kind() == "object" {
+            existingEntry = servers.get(name)
+        }
+        existingHeaders = json.object()
+        if existingEntry.has("headers") && existingEntry.get("headers").kind() == "object" {
+            existingHeaders = existingEntry.get("headers")
+        }
+        existingEnv = json.object()
+        if existingEntry.has("env") && existingEntry.get("env").kind() == "object" {
+            existingEnv = existingEntry.get("env")
+        }
+
         entry = json.object()
         cmd = applyExpandHome(src.get("command").asStr())
         if cmd.startsWith("http://") || cmd.startsWith("https://") {
             entry.setStr("url", cmd)
             if src.has("headers") && src.get("headers").kind() == "object" {
-                entry.set("headers", src.get("headers"))
+                entry.set("headers", applyMergePreservedMap(src.get("headers"), existingHeaders, false, rep))
+            } else if len(existingHeaders.keys()) > 0 {
+                entry.set("headers", existingHeaders)
+                rep.secretsPreserved += len(existingHeaders.keys())
             }
         } else {
             expandedArgs = json.array()
@@ -204,19 +252,10 @@ func applyMcpToFile(spec: AgentSpec, mcpsDoc: Json, blockedMcps: List<str>, dryR
             entry.setStr("command", cmd)
             entry.set("args", expandedArgs)
             if src.has("env") && src.get("env").kind() == "object" {
-                rawEnv = src.get("env")
-                expandedEnv = json.object()
-                eks = rawEnv.keys()
-                for ei in range(len(eks)) {
-                    ek = eks[ei]
-                    ev = rawEnv.get(ek)
-                    if ev.kind() == "string" {
-                        expandedEnv.setStr(ek, applyExpandHome(ev.asStr()))
-                    } else {
-                        expandedEnv.set(ek, ev)
-                    }
-                }
-                entry.set("env", expandedEnv)
+                entry.set("env", applyMergePreservedMap(src.get("env"), existingEnv, true, rep))
+            } else if len(existingEnv.keys()) > 0 {
+                entry.set("env", existingEnv)
+                rep.secretsPreserved += len(existingEnv.keys())
             }
         }
         servers.set(name, entry)

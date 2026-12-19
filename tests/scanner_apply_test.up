@@ -196,3 +196,85 @@ test "apply expands tilde paths and prunes MCP servers with missing local target
 
     removeDirTree(iso)
 }
+
+test "apply preserves existing local MCP secrets and headers instead of overwriting with placeholders" {
+    iso = setupMultiAgentSandbox("preserve-secrets")
+    home = path.join(iso, "home")
+
+    # Seed Gemini with real local env tokens, credential path, and remote HTTP MCP headers
+    file.writeAll(path.join(home, ".gemini/config/mcp_config.json"), """{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_TOKEN": "ghp_localtest123",
+        "GOOGLE_CLIENT_SECRET_PATH": "/local/keys/client_secret.json",
+        "REGION": "us"
+      }
+    },
+    "cloudflare": {
+      "url": "https://mcp.cloudflare.com/mcp",
+      "headers": {
+        "Authorization": "Bearer cfut_localtest123"
+      }
+    },
+    "porkbun": {
+      "url": "https://mcp.porkbun.com/mcp",
+      "headers": {
+        "X-API-Key": "pk1_localtest123",
+        "X-Secret-API-Key": "sk1_localtest123"
+      }
+    }
+  }
+}""")
+
+    # Scan into tracked store -> tracked store must hold redacted placeholders
+    scanRep = scannerScanAll("gemini")
+    assertTrue(scanRep.secretsRedacted >= 4)
+    doc = storeLoadManifest()
+    mcps = doc.get("mcp")
+    assertEq(mcps.get("github").get("env").get("GITHUB_TOKEN").asStr(), "${GITHUB_TOKEN}")
+    assertEq(mcps.get("cloudflare").get("headers").get("Authorization").asStr(), "Bearer ${AUTHORIZATION}")
+    assertEq(mcps.get("porkbun").get("headers").get("X-API-Key").asStr(), "${X_API_KEY}")
+
+    # Update a non-secret config key in tracked store to verify normal sync still applies
+    ghEnv = mcps.get("github").get("env")
+    ghEnv.setStr("REGION", "eu")
+    ghEntry = mcps.get("github")
+    ghEntry.set("env", ghEnv)
+    mcps.set("github", ghEntry)
+    doc.set("mcp", mcps)
+    storeSaveManifest(doc)
+
+    # Apply back to Gemini -> all real local secrets/headers must remain intact, while REGION updates to eu
+    repGem = applyToAgents("gemini", false)
+    assertTrue(repGem.secretsPreserved >= 5)
+    gemApplied = json.parse(file.readAll(path.join(home, ".gemini/config/mcp_config.json"))).get("mcpServers")
+    assertEq(gemApplied.get("github").get("env").get("GITHUB_TOKEN").asStr(), "ghp_localtest123")
+    assertEq(gemApplied.get("github").get("env").get("GOOGLE_CLIENT_SECRET_PATH").asStr(), "/local/keys/client_secret.json")
+    assertEq(gemApplied.get("github").get("env").get("REGION").asStr(), "eu")
+    assertEq(gemApplied.get("cloudflare").get("headers").get("Authorization").asStr(), "Bearer cfut_localtest123")
+    assertEq(gemApplied.get("porkbun").get("headers").get("X-API-Key").asStr(), "pk1_localtest123")
+    assertEq(gemApplied.get("porkbun").get("headers").get("X-Secret-API-Key").asStr(), "sk1_localtest123")
+
+    # Apply to Claude (which did not have these servers yet) -> receives safe placeholders as templates
+    applyToAgents("claude", false)
+    clApplied = json.parse(file.readAll(path.join(home, ".claude.json"))).get("mcpServers")
+    assertEq(clApplied.get("github").get("env").get("GITHUB_TOKEN").asStr(), "${GITHUB_TOKEN}")
+    assertEq(clApplied.get("cloudflare").get("headers").get("Authorization").asStr(), "Bearer ${AUTHORIZATION}")
+    assertEq(clApplied.get("porkbun").get("headers").get("X-API-Key").asStr(), "${X_API_KEY}")
+
+    # Manifest omitting headers/env must still keep existing local headers/env intact
+    cfNoHdr = json.object()
+    cfNoHdr.setStr("command", "https://mcp.cloudflare.com/mcp")
+    cfNoHdr.set("args", json.array())
+    mcps.set("cloudflare", cfNoHdr)
+    doc.set("mcp", mcps)
+    storeSaveManifest(doc)
+    applyToAgents("gemini", false)
+    gemAfter = json.parse(file.readAll(path.join(home, ".gemini/config/mcp_config.json"))).get("mcpServers")
+    assertEq(gemAfter.get("cloudflare").get("headers").get("Authorization").asStr(), "Bearer cfut_localtest123")
+
+    removeDirTree(iso)
+}
