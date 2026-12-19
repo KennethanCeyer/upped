@@ -161,7 +161,7 @@ func commMcpHandleHost(state: CommSessionState, args: Json) -> Json {
     if localOnly { webOn = false }
 
     state.hub.configure(hostName, bindHost, advIp, port, passphrase, webOn, 0)
-    if localOnly { state.hub.setLocalOnly(true) }
+    state.hub.setLocalOnly(localOnly)
     if !state.hub.start() {
         return commMcpTextResult("failed to start comm host on " + bindHost + ":" + str(port), true)
     }
