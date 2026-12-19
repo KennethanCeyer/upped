@@ -269,7 +269,30 @@ async function main() {
     }
   }
 
-  // 7. Verify zero literal or double-escaped HTML entities in .upx sources, built HTML, and JS bundles
+  // 7. Verify UpLight token inheritance & UpLight terminal SVG palette parity
+  const globalCssPath = path.join(websiteDir, "src/styles/global.css");
+  const globalCss = fs.readFileSync(globalCssPath, "utf8");
+  if (/^\s*(?:--bg-code|--code-(?:kw|str|num|cmt|type|fn|ann|prop|tag|op))\s*:/m.test(globalCss)) {
+    fail("website/src/styles/global.css must not override wrapup/UpLight --bg-code or --code-* tokens.");
+  }
+  if (/^\s*\.tok-(?:kw|str|num|cmt|type|fn|ann|prop|tag|op)\b/m.test(globalCss)) {
+    fail("website/src/styles/global.css must not override wrapup/UpLight .tok-* classes.");
+  }
+  const LEGACY_SVG_COLORS = ["#22d3ee", "#0891b2", "#eab308", "#ca8a04", "#22c55e", "#16a34a", "#c084fc", "#9333ea", "#ef4444", "#dc2626"];
+  for (const svgName of ["demo_dark.svg", "demo_light.svg", "install_dark.svg", "install_light.svg", "upgrade-demo.svg"]) {
+    const webSvg = fs.readFileSync(path.join(websiteDir, "public/assets", svgName), "utf8");
+    const docsSvg = fs.readFileSync(path.join(repoRoot, "docs/assets", svgName), "utf8");
+    if (webSvg !== docsSvg) {
+      fail(`Asset drift between website/public/assets/${svgName} and docs/assets/${svgName}`);
+    }
+    for (const hex of LEGACY_SVG_COLORS) {
+      if (webSvg.toLowerCase().includes(hex)) {
+        fail(`Legacy minimal terminal color ${hex} found in ${svgName}`);
+      }
+    }
+  }
+
+  // 8. Verify zero literal or double-escaped HTML entities in .upx sources, built HTML, and JS bundles
   const entityRes = verifyEntities();
   for (const ef of entityRes.failures) {
     fail(`HTML entity check: ${ef}`);

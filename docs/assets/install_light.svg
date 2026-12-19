@@ -130,320 +130,320 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 @keyframes k62 { 0%, 79.371% { opacity: 0; } 79.372%, 100% { opacity: 1; } }
 #f62 { animation: k62 8.726s linear infinite; }
 </style>
-<rect x="0.5" y="0.5" width="835" height="301" rx="10" fill="#ffffff" stroke="#eaeaea" stroke-width="1"/>
-<path d="M 1 10.5 Q 1 1 10.5 1 L 825 1 Q 835 1 835 10.5 L 835 38 L 1 38 Z" fill="#fafafa"/>
-<line x1="1" y1="38" x2="835" y2="38" stroke="#eaeaea" stroke-width="1"/>
-<circle cx="20" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
-<circle cx="35" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
-<circle cx="50" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
-<text x="418" y="23" text-anchor="middle" fill="#101216" opacity="0.62" font-size="12">upped install</text>
+<rect x="0.5" y="0.5" width="835" height="301" rx="10" fill="#FFFFFF" stroke="#DFE2E7" stroke-width="1"/>
+<path d="M 1 10.5 Q 1 1 10.5 1 L 825 1 Q 835 1 835 10.5 L 835 38 L 1 38 Z" fill="#F3F4F6"/>
+<line x1="1" y1="38" x2="835" y2="38" stroke="#DFE2E7" stroke-width="1"/>
+<circle cx="20" cy="19" r="4.5" fill="#0E131B" opacity="0.22"/>
+<circle cx="35" cy="19" r="4.5" fill="#0E131B" opacity="0.22"/>
+<circle cx="50" cy="19" r="4.5" fill="#0E131B" opacity="0.22"/>
+<text x="418" y="23" text-anchor="middle" fill="#0E131B" opacity="0.62" font-size="12">upped install</text>
 <g id="f0" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text>
-<rect x="38.9" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text>
+<rect x="38.9" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f1" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">cu</text>
-<rect x="55.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">cu</text>
+<rect x="55.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f2" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text>
-<rect x="72.6" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text>
+<rect x="72.6" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f3" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-</text>
-<rect x="89.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-</text>
+<rect x="89.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f4" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fs</text>
-<rect x="106.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fs</text>
+<rect x="106.3" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f5" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text>
-<rect x="123.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text>
+<rect x="123.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f6" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> h</text>
-<rect x="140.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> h</text>
+<rect x="140.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f7" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> htt</text>
-<rect x="156.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> htt</text>
+<rect x="156.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f8" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https</text>
-<rect x="173.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https</text>
+<rect x="173.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f9" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https:/</text>
-<rect x="190.6" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https:/</text>
+<rect x="190.6" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f10" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://r</text>
-<rect x="207.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://r</text>
+<rect x="207.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f11" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw</text>
-<rect x="224.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw</text>
+<rect x="224.3" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f12" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.g</text>
-<rect x="241.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.g</text>
+<rect x="241.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f13" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.git</text>
-<rect x="258.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.git</text>
+<rect x="258.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f14" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githu</text>
-<rect x="274.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githu</text>
+<rect x="274.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f15" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubu</text>
-<rect x="291.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubu</text>
+<rect x="291.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f16" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubuse</text>
-<rect x="308.6" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubuse</text>
+<rect x="308.6" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f17" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubuserc</text>
-<rect x="325.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubuserc</text>
+<rect x="325.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f18" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercon</text>
-<rect x="342.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercon</text>
+<rect x="342.3" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f19" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubuserconte</text>
-<rect x="359.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubuserconte</text>
+<rect x="359.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f20" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent</text>
-<rect x="376.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent</text>
+<rect x="376.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f21" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.c</text>
-<rect x="392.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.c</text>
+<rect x="392.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f22" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com</text>
-<rect x="409.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com</text>
+<rect x="409.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f23" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/K</text>
-<rect x="426.5" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/K</text>
+<rect x="426.5" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f24" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/Ken</text>
-<rect x="443.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/Ken</text>
+<rect x="443.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f25" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/Kenne</text>
-<rect x="460.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/Kenne</text>
+<rect x="460.3" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f26" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/Kenneth</text>
-<rect x="477.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/Kenneth</text>
+<rect x="477.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f27" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/Kennethan</text>
-<rect x="494.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/Kennethan</text>
+<rect x="494.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f28" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCe</text>
-<rect x="510.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCe</text>
+<rect x="510.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f29" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeye</text>
-<rect x="527.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeye</text>
+<rect x="527.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f30" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/</text>
-<rect x="544.5" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/</text>
+<rect x="544.5" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f31" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/up</text>
-<rect x="561.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/up</text>
+<rect x="561.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f32" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/uppe</text>
-<rect x="578.2" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/uppe</text>
+<rect x="578.2" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f33" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/</text>
-<rect x="595.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/</text>
+<rect x="595.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f34" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/ma</text>
-<rect x="612.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/ma</text>
+<rect x="612.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f35" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main</text>
-<rect x="628.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main</text>
+<rect x="628.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f36" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/i</text>
-<rect x="645.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/i</text>
+<rect x="645.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f37" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/ins</text>
-<rect x="662.5" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/ins</text>
+<rect x="662.5" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f38" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/insta</text>
-<rect x="679.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/insta</text>
+<rect x="679.4" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f39" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install</text>
-<rect x="696.2" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install</text>
+<rect x="696.2" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f40" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.s</text>
-<rect x="713.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.s</text>
+<rect x="713.1" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f41" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh</text>
-<rect x="730.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh</text>
+<rect x="730.0" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f42" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh |</text>
-<rect x="746.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh |</text>
+<rect x="746.8" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f43" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<rect x="763.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<rect x="763.7" y="58.0" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f44" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<rect x="22.0" y="78.7" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<rect x="22.0" y="78.7" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f45" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f46" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text>
-<rect x="38.9" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text>
+<rect x="38.9" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f47" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">up</text>
-<rect x="55.7" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">up</text>
+<rect x="55.7" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f48" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">uppe</text>
-<rect x="72.6" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">uppe</text>
+<rect x="72.6" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f49" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text>
-<rect x="89.4" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text>
+<rect x="89.4" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f50" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">in</text>
-<rect x="106.3" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">in</text>
+<rect x="106.3" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f51" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<rect x="123.1" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<rect x="123.1" y="99.4" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f52" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<rect x="22.0" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<rect x="22.0" y="120.2" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f53" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f54" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text>
-<rect x="38.9" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text>
+<rect x="38.9" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f55" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">up</text>
-<rect x="55.7" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">up</text>
+<rect x="55.7" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f56" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">uppe</text>
-<rect x="72.6" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">uppe</text>
+<rect x="72.6" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f57" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text>
-<rect x="89.4" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text>
+<rect x="89.4" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f58" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text><text x="81.0" y="152.9" fill="#101216"> </text><text x="89.4" y="152.9" fill="#0891b2">pl</text>
-<rect x="106.3" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text><text x="81.0" y="152.9" fill="#0E131B"> </text><text x="89.4" y="152.9" fill="#07718A">pl</text>
+<rect x="106.3" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f59" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text><text x="81.0" y="152.9" fill="#101216"> </text><text x="89.4" y="152.9" fill="#0891b2">plug</text>
-<rect x="123.1" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text><text x="81.0" y="152.9" fill="#0E131B"> </text><text x="89.4" y="152.9" fill="#07718A">plug</text>
+<rect x="123.1" y="140.9" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f60" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text><text x="81.0" y="152.9" fill="#101216"> </text><text x="89.4" y="152.9" fill="#0891b2">plug</text>
-<rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text><text x="81.0" y="152.9" fill="#0E131B"> </text><text x="89.4" y="152.9" fill="#07718A">plug</text>
+<rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f61" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text><text x="81.0" y="152.9" fill="#101216"> </text><text x="89.4" y="152.9" fill="#0891b2">plug</text>
-<text x="22.0" y="173.6" fill="#16a34a" class="b">ok</text><text x="38.9" y="173.6" fill="#101216">   plugged upped skill + local MCP into: gemini, claude</text>
-<rect x="22.0" y="182.3" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text><text x="81.0" y="152.9" fill="#0E131B"> </text><text x="89.4" y="152.9" fill="#07718A">plug</text>
+<text x="22.0" y="173.6" fill="#1E753E" class="b">ok</text><text x="38.9" y="173.6" fill="#0E131B">   plugged upped skill + local MCP into: gemini, claude</text>
+<rect x="22.0" y="182.3" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 <g id="f62" class="fr">
-<text x="22.0" y="70.0" fill="#0891b2" class="b">$</text><text x="30.4" y="70.0" fill="#101216"> </text><text x="38.9" y="70.0" fill="#101216" class="b">curl</text><text x="72.6" y="70.0" fill="#101216"> </text><text x="81.0" y="70.0" fill="#ca8a04">-fsSL</text><text x="123.1" y="70.0" fill="#101216"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
-<text x="22.0" y="90.7" fill="#16a34a" class="b">ok</text><text x="38.9" y="90.7" fill="#101216">   installed </text><text x="148.4" y="90.7" fill="#101216" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#101216"> -&gt; </text><text x="274.8" y="90.7" fill="#0891b2">~/.local/bin/upped</text>
-<text x="22.0" y="111.4" fill="#0891b2" class="b">$</text><text x="30.4" y="111.4" fill="#101216"> </text><text x="38.9" y="111.4" fill="#101216" class="b">upped</text><text x="81.0" y="111.4" fill="#101216"> </text><text x="89.4" y="111.4" fill="#0891b2">init</text>
-<text x="22.0" y="132.2" fill="#16a34a" class="b">ok</text><text x="38.9" y="132.2" fill="#101216">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
-<text x="22.0" y="152.9" fill="#0891b2" class="b">$</text><text x="30.4" y="152.9" fill="#101216"> </text><text x="38.9" y="152.9" fill="#101216" class="b">upped</text><text x="81.0" y="152.9" fill="#101216"> </text><text x="89.4" y="152.9" fill="#0891b2">plug</text>
-<text x="22.0" y="173.6" fill="#16a34a" class="b">ok</text><text x="38.9" y="173.6" fill="#101216">   plugged upped skill + local MCP into: gemini, claude</text>
-<text x="22.0" y="194.3" fill="#0891b2" class="b">$</text>
-<rect x="38.9" y="182.3" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#07718A" class="b">$</text><text x="30.4" y="70.0" fill="#0E131B"> </text><text x="38.9" y="70.0" fill="#0E131B" class="b">curl</text><text x="72.6" y="70.0" fill="#0E131B"> </text><text x="81.0" y="70.0" fill="#9A5D06">-fsSL</text><text x="123.1" y="70.0" fill="#0E131B"> https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh</text>
+<text x="22.0" y="90.7" fill="#1E753E" class="b">ok</text><text x="38.9" y="90.7" fill="#0E131B">   installed </text><text x="148.4" y="90.7" fill="#0E131B" class="b">upped 0.1.0</text><text x="241.1" y="90.7" fill="#0E131B"> -&gt; </text><text x="274.8" y="90.7" fill="#07718A">~/.local/bin/upped</text>
+<text x="22.0" y="111.4" fill="#07718A" class="b">$</text><text x="30.4" y="111.4" fill="#0E131B"> </text><text x="38.9" y="111.4" fill="#0E131B" class="b">upped</text><text x="81.0" y="111.4" fill="#0E131B"> </text><text x="89.4" y="111.4" fill="#07718A">init</text>
+<text x="22.0" y="132.2" fill="#1E753E" class="b">ok</text><text x="38.9" y="132.2" fill="#0E131B">   initialized kit: 2 agent(s), 2 skill(s), 1 mcp(s)</text>
+<text x="22.0" y="152.9" fill="#07718A" class="b">$</text><text x="30.4" y="152.9" fill="#0E131B"> </text><text x="38.9" y="152.9" fill="#0E131B" class="b">upped</text><text x="81.0" y="152.9" fill="#0E131B"> </text><text x="89.4" y="152.9" fill="#07718A">plug</text>
+<text x="22.0" y="173.6" fill="#1E753E" class="b">ok</text><text x="38.9" y="173.6" fill="#0E131B">   plugged upped skill + local MCP into: gemini, claude</text>
+<text x="22.0" y="194.3" fill="#07718A" class="b">$</text>
+<rect x="38.9" y="182.3" width="8.4" height="16.7" fill="#1864CF" opacity="0.78"/>
 </g>
 </svg>
