@@ -49,7 +49,7 @@ func buildIndex() {
                 title: sec.heading,
                 crumb: ch.title,
                 excerpt: cleanText(sec.body || ch.description).slice(0, 115),
-                searchText: (ch.title + " " + sec.heading + " " + (sec.body || "")).toLowerCase(),
+                searchText: (ch.title + " " + ch.group + " " + sec.heading + " " + (sec.body || "") + " " + (sec.code || "")).toLowerCase(),
                 path: "/docs/" + ch.slug,
                 hash: sec.id
             })

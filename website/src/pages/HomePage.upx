@@ -11,14 +11,14 @@ const UPPED_FAQ = [
         id: "upped-secrets",
         title: "Does `upped` ever upload API keys, headers, or private context to GitHub?",
         body: "No. `upped` redacts MCP `env` and `headers` into `${VAR}` placeholders, creates private repositories by default, blocks auto-sync on public repos, and enforces a two-stage public publish guard: Stage 1 rule-based audit (`upped audit --public`) plus Stage 2 LLM semantic review requiring explicit Autofix or Cancel.",
-        docHref: "/docs/memory-and-learning",
-        docLabel: "Show more in Docs"
+        docHref: "/docs/publish-guard",
+        docLabel: "Show more in Publish Guard"
     },
     {
         id: "upped-learn-memory",
         title: "How do personal prompt memory and Learn Auto-Sync work?",
         body: "Store recurring rules once with `upped mem add` and `upped apply` injects them between `<!-- upped:start -->` and `<!-- upped:end -->` markers across all six agents without touching handwritten notes. After any new rule or `SKILL.md` edit, `upped learn` (or MCP `upped_learn`) imports changes in one lookup and pushes automatically only when the remote repository is verified private.",
-        docHref: "/docs/memory-and-learning",
+        docHref: "/docs/learning-workflows",
         docLabel: "Show more in Docs"
     },
     {
@@ -32,7 +32,7 @@ const UPPED_FAQ = [
         id: "upped-certs",
         title: "How do I safely transfer certificates across computers without pushing them to GitHub?",
         body: "Use `upped cert share` and `upped cert recv` powered by built-in `upcom` E2EE channels. Certificates stay strictly local in `~/.upped/certs/` (auto-gitignored, `0600` perms), verify SHA-256 integrity, and enforce 6-stage zero-trust checks: emergency lockdown, CRL revocation, deny-always-wins access lists, IPv4/IPv6 CIDR rules, strict approval queues, and SHA-256 hash-chained audit logs.",
-        docHref: "/docs/cert-security",
+        docHref: "/docs/certs-mtls",
         docLabel: "Show more in Cert Security Docs"
     },
     {
@@ -340,20 +340,20 @@ export func HomePage({ navigate, theme }) {
             <div className="container">
                 <h2 className="section-title section-title-sp">Read the docs.</h2>
                 <div className="feature-grid">
-                    <a href="/docs/memory-and-learning" className="feature-item" onClick={(e) => go(e, "/docs/memory-and-learning")}>
+                    <a href="/docs/learning-workflows" className="feature-item" onClick={(e) => go(e, "/docs/learning-workflows")}>
                         <i className="ri-shield-keyhole-line feature-icon" aria-hidden="true" />
-                        <h3 className="feature-title">Memory, Learn & Publish Guard</h3>
+                        <h3 className="feature-title">Learning & Publish Guard</h3>
                         <p className="feature-text">Propagate prompt memory inside managed markers, auto-sync lessons privately with upped learn, and run two-stage public audits.</p>
                     </a>
-                    <a href="/docs/routing-and-usage" className="feature-item" onClick={(e) => go(e, "/docs/routing-and-usage")}>
+                    <a href="/docs/model-routing" className="feature-item" onClick={(e) => go(e, "/docs/model-routing")}>
                         <i className="ri-equalizer-line feature-icon" aria-hidden="true" />
-                        <h3 className="feature-title">Routing & Mode Translation</h3>
-                        <p className="feature-text">Inspect rolling token budgets, automatic failover chains, agent CLI flags, and token spend dashboards.</p>
+                        <h3 className="feature-title">Model Routing & Quotas</h3>
+                        <p className="feature-text">Inspect rolling token budgets, circuit breakers, automatic failover chains, native CLI flags, and token spend dashboards.</p>
                     </a>
-                    <a href="/docs/cert-security" className="feature-item" onClick={(e) => go(e, "/docs/cert-security")}>
+                    <a href="/docs/certs-mtls" className="feature-item" onClick={(e) => go(e, "/docs/certs-mtls")}>
                         <i className="ri-key-2-line feature-icon" aria-hidden="true" />
-                        <h3 className="feature-title">Cert Transfer & Zero-Trust Security</h3>
-                        <p className="feature-text">Transfer certificates across computers over built-in upcom E2EE with instant revocation, IPv4/IPv6 CIDR rules, approve/deny lists, and hash-chained audit logs.</p>
+                        <h3 className="feature-title">Certificates & mTLS</h3>
+                        <p className="feature-text">Verify X.509v3 chains, issue mTLS bundles, transfer over built-in upcom E2EE with revocation, IPv4/IPv6 CIDR rules, and hash-chained audit logs.</p>
                     </a>
                     <a href="/docs/agent-comm" className="feature-item" onClick={(e) => go(e, "/docs/agent-comm")}>
                         <i className="ri-share-forward-line feature-icon" aria-hidden="true" />

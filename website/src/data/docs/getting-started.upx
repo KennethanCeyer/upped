@@ -1,0 +1,202 @@
+export const GETTING_STARTED_CHAPTERS = [
+    {
+        slug: "quick-start",
+        group: "Getting Started",
+        title: "Quick Start",
+        description: "Go from scattered per-agent configs to a single Git-backed ~/.upped kit in under sixty seconds with non-destructive dry-runs.",
+        summary: [
+            "Scans all six local coding agents into one portable ~/.upped repository",
+            "Parameterizes raw API keys into ${VAR} placeholders automatically on init",
+            "Previews every file change with upped apply --dry-run before touching local configs"
+        ],
+        castKey: "workflow",
+        castTitle: "upped quick start workflow",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run upped init on your primary laptop, review the discovered skills and MCP servers with upped ls, and push once with upped sync to create a private GitHub backup."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Bootstrap every new hire's Claude, Codex, Gemini, and Cursor setup with one upped get org/team-kit command while keeping personal memory isolated in each developer's private store."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Unset ${VAR} placeholders after restoring on a fresh machine",
+                detail: "upped replaces raw tokens with ${VAR} placeholders so secrets never enter Git. If a shell lacks that environment variable, the MCP server fails to authenticate at runtime.",
+                fix: "Export the required variable in your shell profile (or .env loader) and run upped doctor to verify all MCP commands resolve."
+            },
+            {
+                title: "Editing agent config files directly without re-scanning",
+                detail: "Changes added directly in ~/.claude.json or ~/.gemini/config/mcp_config.json stay outside ~/.upped until captured.",
+                fix: "Run upped learn (or upped scan) after manual edits so your canonical store stays the single source of truth."
+            }
+        ],
+        sections: [
+            {
+                id: "initialize-canonical-store",
+                heading: "1. Initialize ~/.upped and Scan Local Agents",
+                body: "Running upped init creates a Git-backed canonical store at ~/.upped (or the directory set in UPPED_HOME) and scans every detected coding agent on your machine. Skills, MCP server definitions, and existing rules are generalized into a single layout while sensitive environment values are immediately parameterized into ${VAR} placeholders.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped init\nupped ls",
+                outputTitle: "Verified output (upped init && upped ls)",
+                output: "ok   initialized kit: 4 agent(s), 1 skill(s), 1 mcp(s)\ninfo redacted 1 secret env value(s) into ${VAR} placeholders\nupped kit  local only\n────────────────────────────────────────────────────\n  host           workstation-dev (workstation-dev)\n  agents         gemini, claude, codex, cursor\n  memory         0 item(s) (~0 tokens)\n\nskills (1)\n  code-review          claude           Check diffs for regressions and missing tests\n\nmcp (1)\n  docs                 eager            npx"
+            },
+            {
+                id: "preview-and-apply",
+                heading: "2. Preview Changes and Apply Across All Agents",
+                body: "Before writing to any agent's native configuration path, run upped apply --dry-run to verify how many skills, MCP servers, and managed memory blocks will propagate. Running upped apply writes cleanly while preserving unrelated MCP servers and handwritten instructions outside managed markers.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped apply --dry-run\nupped apply",
+                outputTitle: "Verified output",
+                output: "ok   dry-run to 4 agent(s): 4 skill(s), 4 mcp(s), 0 memory block(s)\nok   applied to 4 agent(s): 4 skill(s), 4 mcp(s), 0 memory block(s)"
+            },
+            {
+                id: "attach-mcp-and-verify",
+                heading: "3. Attach as an Agent Plugin and Verify Health",
+                body: "Run upped plug to install the bundled upped skill and register the local upped mcp server across every detected agent. Follow with upped doctor to confirm JSON syntax, binary availability, secret hygiene, and GitHub authentication.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped plug\nupped doctor",
+                outputTitle: "Verified output (upped doctor)",
+                output: "upped doctor  score 100/100\n────────────────────────────────────────────────────\n  STATUS   CHECK              DETAIL\n  ──────────────────────────────────────────────────\n  [PASS]   manifest           upped.json valid\n  [PASS]   agents             4 local agent environment(s) detected\n  [PASS]   mcp                1 MCP command(s) verified\n  [PASS]   secrets            no hardcoded secrets detected in tracked store\n  [PASS]   memory             prompt memory footprint ~35 tokens\n  [PASS]   routes             routing priorities and host rules conflict-free\n  [PASS]   github             gh authenticated (private repo available)\n  ──────────────────────────────────────────────────\n  summary        7 pass · 0 warn · 0 fail"
+            }
+        ],
+        related: ["installation", "canonical-store", "agent-profiles", "cli-reference"]
+    },
+    {
+        slug: "installation",
+        group: "Getting Started",
+        title: "Installation",
+        description: "Install the standalone upped binary via curl, wget, or source build with up v0.4.2, verify SHA-256 checksums, and enable shell completions.",
+        summary: [
+            "Prebuilt native binaries for Linux x86_64, macOS arm64, and Windows x86_64",
+            "Automatic SHA-256 checksum verification with clean --from-source fallback",
+            "Built-in bash, zsh, fish, and PowerShell tab completion generators"
+        ],
+        asset: {
+            lightSrc: "/assets/install_light.svg",
+            darkSrc: "/assets/install_dark.svg",
+            alt: "upped one-line installation terminal session",
+            caption: "Prebuilt archive download, SHA-256 verification, and PATH check via install.sh."
+        },
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run the one-line curl installer on macOS or Linux. It installs into ~/.local/bin/upped with zero runtime dependencies (no Node.js, Python, or external upcom binary required)."
+            },
+            team: {
+                title: "Team Workspace & CI",
+                body: "Pin UPPED_VERSION and UPPED_INSTALL_DIR in dotfiles or devcontainer scripts, and set UPPED_NONINTERACTIVE=1 and UPPED_NO_UPDATE_CHECK=1 so CI logs stay deterministic."
+            }
+        },
+        pitfalls: [
+            {
+                title: "upped: command not found after installation",
+                detail: "install.sh places the binary in ~/.local/bin by default, which may not be in PATH on freshly provisioned shells.",
+                fix: "Add export PATH=\"$HOME/.local/bin:$PATH\" to ~/.zshrc or ~/.bashrc and restart your shell."
+            },
+            {
+                title: "Missing sibling repositories during --from-source builds",
+                detail: "upped imports upcom and uplift directly into a single native binary; cloning only upped without sibling dependencies fails source compilation.",
+                fix: "Clone upcom and uplift beside upped (or let install.sh --from-source fetch them automatically)."
+            }
+        ],
+        sections: [
+            {
+                id: "one-line-installer",
+                heading: "One-Line Binary Installer (macOS & Linux)",
+                body: "The installer fetches the matching release archive from GitHub Releases, validates its SHA-256 checksum, and installs a single native executable into ~/.local/bin/upped. Override UPPED_INSTALL_DIR or UPPED_VERSION to customize the destination or pin an exact release.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.sh | sh\n\n# Verify the installed binary\nupped version",
+                outputTitle: "Verified output (upped version)",
+                output: "upped 0.1.0"
+            },
+            {
+                id: "build-from-source",
+                heading: "Build From Source with Standalone up v0.4.2",
+                body: "upped is written in up and compiles to a zero-dependency native binary using standalone up v0.4.2 (which bundles LLVM 18 and LLD 18 internally — no external C or Zig toolchain needed).",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.2/install.sh | UP_VERSION=0.4.2 sh\ngit clone https://github.com/KennethanCeyer/upped.git\ngit clone --depth 1 https://github.com/KennethanCeyer/upcom.git\ngit clone --depth 1 https://github.com/KennethanCeyer/uplift.git\ncd upped\nup build -O2 -o ~/.local/bin/upped src/main.up"
+            },
+            {
+                id: "shell-completions",
+                heading: "Enable Shell Tab Completions",
+                body: "Generate native tab completion scripts for bash, zsh, fish, or PowerShell directly from the upped binary so subcommands like route, cert, comm, host, mem, and pack autocomplete immediately.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Bash\nupped completion bash > ~/.local/share/bash-completion/completions/upped\n\n# Zsh\nupped completion zsh > ~/.zfunc/_upped\n\n# Fish / PowerShell\nupped completion fish > ~/.config/fish/completions/upped.fish\nupped completion pwsh > upped.ps1",
+                outputTitle: "Verified output (upped completion bash preview)",
+                output: "# bash completion for upped\n_upped_completions() {\n  local cur prev\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n  if [ \"${COMP_CWORD}\" -eq 1 ]; then\n    COMPREPLY=( $(compgen -W \"init scan learn ls sync pull apply plug unplug host get pack rm tag history rollback run route comm cert 2fa mem usage doctor audit tune mcp completion upgrade shell version help --no-color --color --help --version\" -- \"${cur}\") )\n    return 0\n  fi"
+            }
+        ],
+        related: ["quick-start", "agent-profiles", "upgrading-troubleshooting", "cli-reference"]
+    },
+    {
+        slug: "canonical-store",
+        group: "Getting Started",
+        title: "Canonical Store Architecture",
+        description: "Understand how ~/.upped acts as a single Git-backed source of truth across six coding agents with ${VAR} redaction and host-scoped rules.",
+        summary: [
+            "One normalized Git repository (~/.upped) feeds all six agent adapters",
+            "Sensitive files (certs/, totp.json) are auto-gitignored with 0600 permissions",
+            "Host-scoped glob rules activate skills, MCPs, and packs only on matching machines"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Use host rules (upped host set) so a single ~/.upped repo carries macOS desktop skills on your MacBook and headless CI/GPU tools on your Linux build server without cluttering either machine."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Store shared organization MCP configs with ${TEAM_TOKEN} placeholders in mcp/*.json so every engineer checks out identical tool definitions while supplying their own local credentials."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Conflicting host rules blocking activation on every machine",
+                detail: "Combining contradictory patterns such as workstation-*,!workstation-* prevents an item from activating anywhere.",
+                fix: "upped host set rejects contradictory patterns immediately; run upped host check \"workstation-*\" and upped route check to verify host matching."
+            },
+            {
+                title: "Accidentally committing raw secrets into ~/.upped/mcp/*.json",
+                detail: "Hand-editing JSON files inside ~/.upped can introduce hardcoded bearer tokens or passwords.",
+                fix: "Run upped audit --public --fix or upped doctor --fix to parameterize raw secrets back into ${VAR} placeholders."
+            }
+        ],
+        sections: [
+            {
+                id: "store-layout",
+                heading: "Directory Layout of ~/.upped",
+                body: "Every tracked artifact lives in a plain-text, diff-friendly structure under ~/.upped (customizable via UPPED_HOME). Private cryptographic material such as TLS/mTLS certificates and optional 2FA secrets is isolated inside automatically gitignored paths so upped sync can never upload it.",
+                codeTitle: "~/.upped layout",
+                codeLang: "text",
+                code: "~/.upped/\n├── .gitignore          # Auto-ignores certs/, totp.json, local caches\n├── upped.json          # Canonical manifest (skills, mcps, packs, host rules, autoSync)\n├── memory.json         # Synced personal prompt memory with tags & token estimates\n├── router.json         # Multi-agent priority order, budgets, modes, circuit breakers\n├── skills/\n│   └── code-review/\n│       └── SKILL.md    # Portable skill definition applied to all agents\n├── mcp/\n│   └── docs.json       # Parameterized MCP server (${VAR} env & headers)\n├── packs/              # Installed community extension packs\n├── certs/              # Local-only 0600 vault, CRL, IP/access policies, audit.jsonl\n└── totp.json           # Local-only 0600 optional 2FA secret & salted recovery hashes"
+            },
+            {
+                id: "secret-parameterization",
+                heading: "Automatic ${VAR} Secret Parameterization",
+                body: "Whenever upped init, upped scan, upped learn, or upped get imports an MCP server definition, keys matching secret patterns (API_KEY, TOKEN, SECRET, PASSWORD, Authorization headers) are automatically rewritten to ${VAR} references. Local agent configs receive the normalized definition while raw credentials remain strictly in your local environment.",
+                codeTitle: "~/.upped/mcp/docs.json",
+                codeLang: "json",
+                code: "{\n  \"name\": \"docs\",\n  \"command\": \"npx\",\n  \"args\": [\"-y\", \"@example/docs-mcp\"],\n  \"env\": {\n    \"DOCS_API_KEY\": \"${DOCS_API_KEY}\"\n  },\n  \"lazy\": false\n}"
+            },
+            {
+                id: "host-scoped-activation",
+                heading: "Host-Scoped Activation Rules",
+                body: "Not every skill or MCP server belongs on every machine. Attach glob patterns (including !negation) to any skill, MCP server, plugin, or pack with upped host set. When upped apply runs on a machine whose hostname (or UPPED_HOST override) does not match, upped automatically skips and prunes that item from local agent configs.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped host set skill code-review \"workstation-*,build-vm\"\nupped host ls\nupped host check \"workstation-*\"",
+                outputTitle: "Verified output",
+                output: "ok   scoped skill 'code-review' to host(s): workstation-*, build-vm\nupped host rules  workstation-dev\n────────────────────────────────────────────────────\n  current        workstation-dev\n  skill:code-review    active           workstation-*, build-vm\nok   host 'workstation-dev' matches [workstation-*]"
+            }
+        ],
+        related: ["quick-start", "agent-profiles", "publish-guard", "sync-backup"]
+    }
+]

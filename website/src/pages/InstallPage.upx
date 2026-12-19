@@ -92,7 +92,7 @@ export func InstallPage({ navigate }) {
                     <h2 className="install-step-title">Install via Agent Plugins</h2>
                 </div>
                 <p style={{ color: "var(--text-secondary)" }}>
-                    Attach the bundled <code className="inline-code">upped</code> skill and local MCP server (<code className="inline-code">upped mcp</code>) across every detected agent in one line without overwriting existing MCP servers. Agents gain access to all twenty-two local MCP tools including built-in <code className="inline-code">upcom</code> communication.
+                    Attach the bundled <code className="inline-code">upped</code> skill and local MCP server (<code className="inline-code">upped mcp</code>) across every detected agent in one line without overwriting existing MCP servers. Agents gain access to all thirty-one local MCP tools including built-in <code className="inline-code">upcom</code> communication, learn auto-sync, and certificate policy controls.
                 </p>
 
                 <CodeBlock title="attach all detected agents" lang="bash" code={AGENT_PLUG_ALL} />

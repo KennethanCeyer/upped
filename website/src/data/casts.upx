@@ -4,6 +4,7 @@ const B = ESC + "[1m"
 const D = ESC + "[2m"
 const G = ESC + "[32m"
 const C = ESC + "[36m"
+const Y = ESC + "[33m"
 const R = ESC + "[0m"
 
 func buildCast(title, width, height, events) {
@@ -28,7 +29,7 @@ export const UPPED_WORKFLOW_CAST = buildCast("upped workflow", 68, 16, [
     [1.20, "o", G + "[store]" + R + " ~/.upped ready (14 skills, 6 MCP, 3 -> ${VAR})" + CR + CR],
     [1.95, "o", B + "$" + R + " upped ls" + CR],
     [2.35, "o", C + "SKILLS " + R + " code-review, test-audit, release-notes (+11)" + CR],
-    [2.65, "o", C + "MCP    " + R + " upped-plug (22 tools), postgres-ro, github" + CR + CR],
+    [2.65, "o", C + "MCP    " + R + " upped-plug (31 tools), postgres-ro, github" + CR + CR],
     [3.45, "o", B + "$" + R + " upped sync" + CR],
     [3.95, "o", G + "[git]  " + R + " pushed 4 updates -> you/upped-kit (private)" + CR + CR],
     [4.85, "o", B + "$" + R + " upped run --auto \"audit tests\"" + CR],
@@ -41,3 +42,74 @@ export const UPPED_WORKFLOW_CAST = buildCast("upped workflow", 68, 16, [
     [8.35, "o", G + "  OK " + R + " 0 raw secrets detected in ~/.upped" + CR],
     [10.20, "o", ""]
 ])
+
+export const UPPED_AUDIT_CAST = buildCast("upped learn & publish guard", 68, 15, [
+    [0.15, "o", B + "$" + R + " upped learn --dry-run" + CR],
+    [0.65, "o", G + "ok  " + R + " learn lookup (dry-run): 4 agents, +1 skill, ~1 mcp" + CR],
+    [0.95, "o", D + "  + skill:perf-check   ~ mcp:docs" + R + CR + CR],
+    [1.75, "o", B + "$" + R + " upped audit --public" + CR],
+    [2.20, "o", Y + "upped audit (public)  BLOCKED_SECRETS" + R + CR],
+    [2.55, "o", D + "  summary  critical=1, high=0, medium=1, autofixable=1" + R + CR],
+    [2.90, "o", Y + "  err  [CRITICAL]" + R + " memory.json:1 (github-token) [autofixable]" + CR + CR],
+    [3.80, "o", B + "$" + R + " upped audit --public --fix" + CR],
+    [4.30, "o", G + "upped audit (public)  NEEDS_LLM_REVIEW" + R + CR],
+    [4.65, "o", G + "  autofixed" + R + " 1 item(s) -> [REDACTED_SECRET]" + CR],
+    [5.00, "o", D + "  stage 2: inspect inventory, then confirm Autofix/Cancel" + R + CR + CR],
+    [5.90, "o", B + "$" + R + " upped sync --public --accept-public" + CR],
+    [6.45, "o", G + "ok  " + R + " verified 0 critical/high findings -> pushed kit" + CR],
+    [8.20, "o", ""]
+])
+
+export const UPPED_CERT_CAST = buildCast("upped cert zero-trust flow", 68, 15, [
+    [0.15, "o", B + "$" + R + " upped cert issue dev-cert --san dev.internal --ttl 604800" + CR],
+    [0.65, "o", G + "ok  " + R + " issued cert-026f40e4 (dev-cert, sha256=026f40e46bed)" + CR + CR],
+    [1.40, "o", B + "$" + R + " upped cert ip policy deny" + CR],
+    [1.80, "o", B + "$" + R + " upped cert ip allow 10.20.0.0/16 --priority 10" + CR],
+    [2.25, "o", G + "ok  " + R + " added IP rule ip-c084b9: allow 10.20.0.0/16 (p=10)" + CR + CR],
+    [3.10, "o", B + "$" + R + " upped cert access mode strict && upped cert approve alice" + CR],
+    [3.60, "o", G + "ok  " + R + " approved alice (peer) in strict mode" + CR + CR],
+    [4.35, "o", B + "$" + R + " upped cert check alice 10.20.1.15" + CR],
+    [4.85, "o", G + "ok  " + R + " ALLOW (approved): peer 'alice' + ip-c084b9 (p=10)" + CR + CR],
+    [5.70, "o", B + "$" + R + " upped cert audit verify" + CR],
+    [6.20, "o", G + "ok  " + R + " audit chain valid (7 entries, tip=19c6acf5da1f)" + CR],
+    [8.00, "o", ""]
+])
+
+export const UPPED_ROUTE_CAST = buildCast("upped routing & explain", 68, 15, [
+    [0.15, "o", B + "$" + R + " upped route" + CR],
+    [0.60, "o", C + "  #1 claude  " + R + " ██████░░░░ sonnet-4   [auto]    #review 142k/500k" + CR],
+    [0.90, "o", C + "  #2 codex   " + R + " ██░░░░░░░░ gpt-5      [sandbox] #code    48k/500k" + CR],
+    [1.20, "o", C + "  #3 gemini  " + R + " ░░░░░░░░░░ 3.5-flash  [auto]             0/1.00M" + CR + CR],
+    [2.10, "o", B + "$" + R + " upped route explain \"audit auth\" --tag review" + CR],
+    [2.60, "o", G + "  verdict  " + R + " selected claude (sonnet-4, mode=auto)" + CR],
+    [2.95, "o", D + "  #1 claude  selected      primary eligible route" + R + CR],
+    [3.25, "o", D + "  #2 codex   tag-mismatch  missing tag 'review'" + R + CR + CR],
+    [4.15, "o", B + "$" + R + " upped run \"fix failing tests\" --auto --dry-run" + CR],
+    [4.65, "o", G + "  command  " + R + " claude --model sonnet-4 --permission-mode acceptEdits" + CR + CR],
+    [5.50, "o", B + "$" + R + " upped route check" + CR],
+    [5.95, "o", G + "ok  " + R + " all routing priorities, modes & host rules conflict-free" + CR],
+    [7.80, "o", ""]
+])
+
+export const UPPED_COMM_CAST = buildCast("upped local IPC & presence", 68, 15, [
+    [0.15, "o", B + "$" + R + " upped comm host --local --name claude-auth" + CR],
+    [0.65, "o", G + "ok  " + R + " local AF_UNIX hub ready (0600, 0 open TCP/UDP ports)" + CR + CR],
+    [1.50, "o", B + "$" + R + " upped comm join --name gemini-web" + CR],
+    [1.95, "o", G + "ok  " + R + " joined local IPC hub as gemini-web (<1ms wakeup)" + CR + CR],
+    [2.80, "o", B + "$" + R + " upped comm peers" + CR],
+    [3.25, "o", C + "  peers (2) " + R + " claude-auth [wt-auth], gemini-web [wt-web]" + CR + CR],
+    [4.10, "o", D + "[mcp] upped_comm_status(checkPath=\"src/auth.up\")" + R + CR],
+    [4.65, "o", Y + "  claim " + R + " src/auth.up held by claude-auth (feat/oauth, 82 tok)" + CR + CR],
+    [5.50, "o", B + "$" + R + " upped comm doctor" + CR],
+    [5.95, "o", G + "ok  " + R + " tcp/udp bind ok, local IPC 0600 ok, clipboard ready" + CR],
+    [7.80, "o", ""]
+])
+
+export func getDocCast(key) {
+    if key === "workflow" { return UPPED_WORKFLOW_CAST }
+    if key === "audit" { return UPPED_AUDIT_CAST }
+    if key === "cert" { return UPPED_CERT_CAST }
+    if key === "route" { return UPPED_ROUTE_CAST }
+    if key === "comm" { return UPPED_COMM_CAST }
+    return null
+}

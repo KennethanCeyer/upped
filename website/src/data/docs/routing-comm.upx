@@ -1,0 +1,227 @@
+export const ROUTING_COMM_CHAPTERS = [
+    {
+        slug: "model-routing",
+        group: "Routing & Coordination",
+        title: "Model Routing Policies",
+        description: "Configure priority-ordered multi-agent routing, task-profile tags, portable execution modes (--safe, --auto, --sandbox, --yolo), automatic failover, and per-agent circuit breakers.",
+        summary: [
+            "Drains higher-priority agents inside rolling budgets and spills over automatically",
+            "Translates --safe, --auto, --sandbox, and --yolo into each agent's exact native CLI flags",
+            "Per-agent circuit breakers (closed -> open -> half-open) and tag-aware upped route explain"
+        ],
+        castKey: "route",
+        castTitle: "upped routing, explain & conflict check",
+        simType: "router",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Rank your preferred subscription first (for example Claude -> Codex -> Gemini) and tag #review vs #code routes so upped run picks the best available model automatically without memorizing five CLI flag dialects."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Standardize safe CI/automation prompts around --sandbox or --auto with upped route check guarding against duplicate priorities, invalid modes, and conflicting host rules."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Overlapping task tags with duplicate priority ranks",
+                detail: "Two enabled agents sharing the same priority number and overlapping tags make dispatch ambiguous.",
+                fix: "Run upped route check to catch [ROUTE_PRIORITY_CONFLICT], [ROUTE_INVALID_MODE], or [ROUTE_NONE_ENABLED] with exact repair commands."
+            },
+            {
+                title: "Agent stuck in circuit-open after transient rate limits",
+                detail: "After repeated consecutive failures, the router opens that agent's circuit breaker and routes traffic to fallbacks during cooldown.",
+                fix: "Inspect live skip reasons with upped route explain and reset manually anytime via upped route cb reset <agent>."
+            }
+        ],
+        sections: [
+            {
+                id: "priority-and-tags",
+                heading: "Configure Priority Order, Budgets & Task-Profile Tags",
+                body: "Use upped route set to assign each agent a priority rank, rolling token budget, default model, default portable mode, and optional --tag labels (such as review or code). Inspect the live routing table and verify zero conflicts with upped route check.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped route set claude --priority 1 --budget 500000 --model claude-sonnet-4 --mode auto --tag review\nupped route set codex  --priority 2 --budget 500000 --model gpt-5-codex --mode sandbox --tag code\nupped route set gemini --priority 3 --budget 1000000 --model gemini-3.5-flash --mode auto\nupped route\nupped route check",
+                outputTitle: "Verified output",
+                output: "upped route  1d window\n────────────────────────────────────────────────────\n  #1 claude          ░░░░░░░░░░░░░░░░░░░░ claude-sonnet-4 [auto] #review ready 0 / 500.0k\n  #2 codex           ░░░░░░░░░░░░░░░░░░░░ gpt-5-codex [sandbox] #code ready 0 / 500.0k\n  #3 gemini          ░░░░░░░░░░░░░░░░░░░░ gemini-3.5-flash [auto] ready 0 / 1.00M\n  #4 copilot         ░░░░░░░░░░░░░░░░░░░░ gpt-5 [safe] ready 0 / 300.0k\n  #5 opencode        ░░░░░░░░░░░░░░░░░░░░ default [safe] ready 0 / unlimited\nupped route check  0 issue(s)\n────────────────────────────────────────────────────\n  ok   all routing priorities, modes, and host rules are conflict-free"
+            },
+            {
+                id: "explain-and-dry-run",
+                heading: "Explain Candidate Evaluation & Preview Native Commands",
+                body: "Before dispatching an expensive or automated task, run upped route explain (or upped run --dry-run) to inspect the exact evaluation order, skip reasons (disabled, tag-mismatch, exhausted, circuit-open, no-bin), fallback chain, and translated native CLI command.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped route explain \"audit auth module\" --tag review\nupped run \"fix failing tests in src/\" --auto --dry-run",
+                outputTitle: "Verified output",
+                output: "upped route explain  tag #review\n────────────────────────────────────────────────────\n  verdict        selected claude (claude-sonnet-4, mode=auto) with 0 fallback(s)\n  command        'claude' --model 'claude-sonnet-4' '--permission-mode' 'acceptEdits' -p 'audit auth module'\n  fallback       on\n\nevaluation order\n  #1 claude            selected         claude-sonnet-4 [auto] — primary eligible route\n  #2 codex             tag-mismatch     gpt-5-codex [sandbox] — missing tag 'review'\n  #3 gemini            tag-mismatch     gemini-3.5-flash [auto] — missing tag 'review'\ninfo dry-run route: claude (claude-sonnet-4, mode=auto)\n  command        'claude' --model 'claude-sonnet-4' '--permission-mode' 'acceptEdits' -p 'fix failing tests in src/'"
+            },
+            {
+                id: "portable-mode-translation",
+                heading: "Portable Execution Modes & Native Flag Translation",
+                body: "Every agent CLI uses different flags for approval and OS sandboxing. upped run translates four portable flags (--safe, --auto, --sandbox, --yolo) automatically and forwards any extra arguments after -- verbatim.",
+                table: {
+                    headers: ["Agent", "--safe", "--auto", "--sandbox", "--yolo"],
+                    rows: [
+                        ["claude", "--permission-mode default", "--permission-mode acceptEdits", "--permission-mode plan", "--dangerously-skip-permissions"],
+                        ["codex", "--sandbox read-only", "--full-auto", "--sandbox workspace-write", "--dangerously-bypass-approvals-and-sandbox"],
+                        ["gemini", "default", "--approval-mode auto_edit", "--sandbox", "--yolo"],
+                        ["copilot", "default", "--allow-all-tools", "--deny-tool shell", "--allow-all-tools --allow-all-paths"],
+                        ["opencode", "default", "--auto", "--readonly", "--auto"]
+                    ]
+                }
+            }
+        ],
+        related: ["token-accounting", "agent-profiles", "agent-comm", "cli-reference"]
+    },
+    {
+        slug: "token-accounting",
+        group: "Routing & Coordination",
+        title: "Token Accounting & Cost Budgets",
+        description: "Track unified input/output tokens and estimated spend across all agents over rolling day windows, enforce quota ceilings, and trim recurring context bloat with upped tune.",
+        summary: [
+            "Rolling day windows (upped route window 7) govern automatic budget spillover",
+            "Unified upped usage dashboard aggregates spend by agent and by model",
+            "upped tune cuts recurring prompt overhead from eager MCP servers and duplicate memory"
+        ],
+        simType: "router",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Match your rolling quota window to weekly subscription limits (upped route window 7) so you use included tokens smoothly across Claude, Codex, and Gemini without surprise overages."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Log automated script/CI agent runs via upped usage add and audit weekly model-mix spend with upped usage 7 to right-size default models for routine lint vs deep architecture tasks."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Too many eager MCP servers inflating every turn's input tokens",
+                detail: "Every eager MCP server injects its full tool schema into the prompt context on every turn, rapidly burning budgets even on short questions.",
+                fix: "Run upped tune to calculate token savings from marking rarely used MCP servers lazy, then apply with upped tune --apply."
+            },
+            {
+                title: "Setting budget to 0 unintentionally allowing unlimited spend",
+                detail: "In upped route set, --budget 0 denotes an unlimited fallback tier (typically used for local or free-tier agents like OpenCode).",
+                fix: "Set explicit token ceilings for paid primary routes and verify burn bars in upped route."
+            }
+        ],
+        sections: [
+            {
+                id: "rolling-windows-and-budgets",
+                heading: "Set Rolling Windows & Token Budgets",
+                body: "Control how far back quota accounting looks with upped route window <days> (use 0 for all-time tracking). Each agent route displays a live visual burn bar against its configured budget in upped route.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped route window 7\nupped route set claude --budget 500000\nupped route set gemini --budget 1000000\nupped route fallback on"
+            },
+            {
+                id: "unified-usage-dashboard",
+                heading: "Unified Multi-Agent Usage Dashboard",
+                body: "Inspect aggregated input tokens, output tokens, total volume, and estimated USD cost across agents and models. Scripts and external wrappers can also append records directly via upped usage add.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped usage add claude claude-sonnet-4 42000 14500\nupped usage add codex gpt-5-codex 18500 6200\nupped usage 7",
+                outputTitle: "Verified output (upped usage 7)",
+                output: "ok   recorded usage for claude / claude-sonnet-4\nok   recorded usage for codex / gpt-5-codex\nupped usage  last 7d\n────────────────────────────────────────────────────\n  entries        2\n  input          60.5k\n  output         20.7k\n  total          81.2k\n  est. cost      $0.4920\n\nby agent\n  claude             ██████████████░░░░░░ 56.5k (70%)\n  codex              ██████░░░░░░░░░░░░░░ 24.7k (30%)\n\nby model\n  claude-sonnet-4    ██████████████░░░░░░ 56.5k (70%)\n  gpt-5-codex        ██████░░░░░░░░░░░░░░ 24.7k (30%)"
+            },
+            {
+                id: "trim-context-overhead",
+                heading: "Optimize Recurring Context Overhead with upped tune",
+                body: "upped tune evaluates your tracked MCP servers, oversized SKILL.md files, and prompt memory entries to estimate per-turn token savings. Passing --apply safely marks non-essential MCP servers lazy and deduplicates repeated memory items.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped tune\nupped tune --apply",
+                outputTitle: "Verified output",
+                output: "upped tune  analyze\n────────────────────────────────────────────────────\n  ok   environment is already lean; no optimization needed"
+            }
+        ],
+        related: ["model-routing", "persistent-memory", "upgrading-troubleshooting", "cli-reference"]
+    },
+    {
+        slug: "agent-comm",
+        group: "Routing & Coordination",
+        title: "Built-in upcom Agent Coordination",
+        description: "Coordinate concurrent coding agents and remote machines with zero-port local AF_UNIX (0600) IPC, hybrid E2EE TCP groups, context-safe worktree presence, SHA-256 file transfer, and clipboard sync.",
+        summary: [
+            "Built-in upcom engine compiled directly into upped (zero external daemon or server)",
+            "Same-machine sessions use 0600 AF_UNIX IPC with epoll/kqueue wakeup and 0 open ports",
+            "Out-of-band upped_comm_status checks file edit conflicts in <100 tokens without transcript bloat"
+        ],
+        castKey: "comm",
+        castTitle: "upped local IPC & presence session",
+        simType: "comm",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run Claude in wt-auth and Gemini in wt-web simultaneously over zero-port AF_UNIX IPC. Both agents publish active files via upped_comm_status and avoid stepping on each other's edits."
+            },
+            team: {
+                title: "Team Workspace & Cross-OS",
+                body: "Host a hybrid E2EE group so local agents on Linux communicate over fast AF_UNIX while a macOS build machine joins remotely over encrypted TCP to push test artifacts and clipboard snippets."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Broadcasting raw chat transcripts across agents",
+                detail: "Forwarding every reasoning step from Agent A into Agent B wastes thousands of context tokens and degrades accuracy.",
+                fix: "Use upped_comm_status to publish compact metadata (worktree, branch, 1-line plan, claimed files) and reserve upped_comm_send for explicit handoffs."
+            },
+            {
+                title: "Firewall blocking remote E2EE TCP join",
+                detail: "Local --local IPC needs zero network ports, but cross-machine E2EE groups require TCP reachability to the host port.",
+                fix: "Run upped comm doctor to inspect local IP, TCP/UDP listener binds, clipboard backend (pbcopy, wl-copy, xclip, osc52), and exact firewall remediation steps."
+            }
+        ],
+        sections: [
+            {
+                id: "local-ipc-and-hybrid-groups",
+                heading: "Zero-Port Local AF_UNIX IPC & Hybrid E2EE Groups",
+                body: "Pass --local to start a same-machine coordination hub over an owner-isolated (0600) Unix Domain Socket with zero open network ports and sub-millisecond reactive epoll/kqueue wakeup. Omit --local to run hybrid mode where local peers use AF_UNIX IPC and remote workstations join over end-to-end encrypted TCP.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Same-machine zero-port local IPC hub\nupped comm host --local --name claude-auth\n\n# Another local session auto-joins over AF_UNIX IPC\nupped comm join --name gemini-web\n\n# Hybrid mode: local IPC + remote E2EE TCP + optional web UI\nupped comm host --name agent-mac --web"
+            },
+            {
+                id: "context-safe-presence",
+                heading: "Context-Safe Worktree & File-Claim Presence",
+                body: "Instead of polluting agent chat inboxes, upped_comm_status shares structured out-of-band state (worktree, branch, task, 1-line plan, claimed files). Before editing a shared file, any agent queries checkPath to detect ownership conflicts in under 100 tokens.",
+                codeTitle: "mcp tool call (upped_comm_status)",
+                codeLang: "json",
+                code: "{\n  \"name\": \"upped_comm_status\",\n  \"arguments\": {\n    \"state\": \"working\",\n    \"worktree\": \"/repo/wt-auth\",\n    \"branch\": \"feat/oauth\",\n    \"task\": \"Refactor token refresh\",\n    \"plan\": \"Swap token store and verify tests\",\n    \"files\": \"src/auth.up,src/session.up\",\n    \"checkPath\": \"src/auth.up\"\n  }\n}"
+            },
+            {
+                id: "messaging-files-clipboard-doctor",
+                heading: "One-Line Messages, SHA-256 Files, Clipboard & Diagnostics",
+                body: "Exchange targeted or broadcast messages, SHA-256 verified binary files, and system clipboard contents from any shell or script (upped com works as a short alias). Run upped comm doctor to verify network binds and clipboard backends.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped comm send agent-mac \"Tests passed. Artifact ready.\"\nupped comm file agent-mac ./build/report.tar.gz\nupped comm clip agent-mac\nupped comm peers\nupped comm doctor",
+                outputTitle: "Verified output (upped comm doctor)",
+                output: "upped comm doctor  built-in upcom network check\n────────────────────────────────────────────────────\n  local ip       10.20.0.14\nok   tcp listener bind\nok   udp probe bind\n  clipboard      osc52"
+            },
+            {
+                id: "comm-mcp-tools-table",
+                heading: "All 11 Built-In Communication & Presence MCP Tools",
+                body: "Attached agents invoke these tools over stdio JSON-RPC 2.0 with automatic local IPC upgrade and reactive waiting.",
+                table: {
+                    headers: ["MCP Tool", "Behavior"],
+                    rows: [
+                        ["upped_comm_host", "Start a zero-port local IPC (--local) or hybrid E2EE group and return its join code"],
+                        ["upped_comm_join", "Join via local Unix IPC (omit code on same machine) or remote E2EE TCP"],
+                        ["upped_comm_status", "Publish or query out-of-band worktree/branch/plan/file presence and check edit conflicts"],
+                        ["upped_comm_peers", "List distinct peer handles currently in the active group"],
+                        ["upped_comm_send", "Send a targeted or broadcast message over local IPC or E2EE TCP"],
+                        ["upped_comm_wait", "Wait reactively on the event loop for incoming messages or files"],
+                        ["upped_comm_inbox", "Read buffered incoming messages, files, and clipboard events"],
+                        ["upped_comm_send_file", "Transfer a binary file in chunks with SHA-256 verification"],
+                        ["upped_comm_clipboard", "Push inline text or local clipboard contents to remote peers"],
+                        ["upped_comm_doctor", "Diagnose sockets, clipboard backend, reachability, and firewalls"],
+                        ["upped_comm_leave", "Leave or shut down the active communication session"]
+                    ]
+                }
+            }
+        ],
+        related: ["certs-mtls", "model-routing", "agent-profiles", "cli-reference"]
+    }
+]

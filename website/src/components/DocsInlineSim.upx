@@ -1,0 +1,246 @@
+import { useState } from 'react'
+
+const ROUTER_PRESETS = [
+    {
+        id: "primary",
+        label: "Balanced (#1 Claude)",
+        tag: "none",
+        mode: "--auto",
+        selected: "claude",
+        model: "claude-sonnet-4",
+        remaining: "358k / 500k (72%)",
+        uppedCmd: "upped run \"fix failing tests in src/\" --auto",
+        nativeCmd: "claude --model claude-sonnet-4 --permission-mode acceptEdits -p \"fix failing tests in src/\"",
+        rows: [
+            { rank: "#1", agent: "claude", status: "selected", detail: "72% remaining · primary eligible" },
+            { rank: "#2", agent: "codex", status: "fallback #2", detail: "85% remaining · standby" },
+            { rank: "#3", agent: "gemini", status: "fallback #3", detail: "94% remaining · standby" }
+        ]
+    },
+    {
+        id: "spillover",
+        label: "Claude Exhausted -> Codex",
+        tag: "none",
+        mode: "--auto",
+        selected: "codex",
+        model: "gpt-5-codex",
+        remaining: "240k / 500k (48%)",
+        uppedCmd: "upped run \"fix failing tests in src/\" --auto",
+        nativeCmd: "codex exec -m gpt-5-codex --full-auto \"fix failing tests in src/\"",
+        rows: [
+            { rank: "#1", agent: "claude", status: "exhausted", detail: "0% remaining · rolling 7d budget hit" },
+            { rank: "#2", agent: "codex", status: "selected", detail: "48% remaining · automatic spillover" },
+            { rank: "#3", agent: "gemini", status: "fallback #2", detail: "90% remaining · standby" }
+        ]
+    },
+    {
+        id: "circuit",
+        label: "Circuit Breaker Open",
+        tag: "code",
+        mode: "--sandbox",
+        selected: "gemini",
+        model: "gemini-3.5-flash",
+        remaining: "910k / 1.00M (91%)",
+        uppedCmd: "upped run \"refactor parser\" --tag code --sandbox",
+        nativeCmd: "gemini -m gemini-3.5-flash --sandbox -p \"refactor parser\"",
+        rows: [
+            { rank: "#1", agent: "claude", status: "tag-mismatch", detail: "missing tag 'code'" },
+            { rank: "#2", agent: "codex", status: "circuit-open", detail: "3 consecutive 429s · cooldown 120s" },
+            { rank: "#3", agent: "gemini", status: "selected", detail: "91% remaining · #code fallback" }
+        ]
+    }
+]
+
+const COMM_STEPS = [
+    {
+        id: "ipc",
+        label: "1. Zero-Port AF_UNIX Join",
+        latency: "<1 ms wakeup",
+        tokens: "0 chat tokens",
+        cmd: "upped comm host --local --name claude-auth\nupped comm join --name gemini-web",
+        payload: "{\n  \"transport\": \"AF_UNIX (0600)\",\n  \"openPorts\": 0,\n  \"peers\": [\"claude-auth\", \"gemini-web\"]\n}",
+        note: "Same-machine sessions automatically bind an owner-only Unix socket with zero open TCP/UDP ports."
+    },
+    {
+        id: "presence",
+        label: "2. Out-of-Band File Claim",
+        latency: "0.4 ms local IPC",
+        tokens: "82 tokens",
+        cmd: "upped_comm_status(state=\"working\", worktree=\"/repo/wt-auth\", files=\"src/auth.up\")",
+        payload: "{\n  \"peer\": \"claude-auth\",\n  \"branch\": \"feat/oauth\",\n  \"plan\": \"Swap token store and verify tests\",\n  \"files\": [\"src/auth.up\", \"src/session.up\"]\n}",
+        note: "Compact structured presence updates never enter agent chat transcripts or pollute context windows."
+    },
+    {
+        id: "conflict",
+        label: "3. Edit Conflict Guard",
+        latency: "<95 ms check",
+        tokens: "64 tokens",
+        cmd: "upped_comm_status(checkPath=\"src/auth.up\")",
+        payload: "{\n  \"conflict\": true,\n  \"holder\": \"claude-auth\",\n  \"worktree\": \"/repo/wt-auth\",\n  \"advice\": \"Coordinate or edit src/ui/login.upx instead\"\n}",
+        note: "Before writing a file, any peer checks claimed paths in under 100 tokens and avoids merge collisions."
+    }
+]
+
+const GUARD_STEPS = [
+    {
+        id: "blocked",
+        label: "Stage 1: Secret Detected",
+        verdict: "BLOCKED_SECRETS",
+        summary: "critical=1, high=0, medium=1, autofixable=1",
+        output: "err  [CRITICAL] memory.json:1 (github-token) [autofixable]\nwarn [MEDIUM]   memory.json:1 (personal-memory) 3 item(s) visible",
+        action: "Run upped audit --public --fix to scrub raw tokens before Stage 2 LLM review."
+    },
+    {
+        id: "fixed",
+        label: "Stage 1: Autofixed",
+        verdict: "NEEDS_LLM_REVIEW",
+        summary: "critical=0, high=0, medium=1, autofixed=1",
+        output: "ok   autofixed 1 item(s) -> [REDACTED_SECRET]\ninfo stage 2: inspect skills (2), mcp (1), memory (3) for implicit PII",
+        action: "Present inventory to user and require explicit Autofix or Cancel confirmation."
+    },
+    {
+        id: "private",
+        label: "Private Auto-Sync",
+        verdict: "VERIFIED_PRIVATE",
+        summary: "visibility=private, critical=0, high=0",
+        output: "ok   gh repo view confirmed private visibility\nok   committed and pushed 2 updates -> you/upped-kit (private)",
+        action: "upped learn auto-syncs only to verified private repos; public repos are always guarded."
+    }
+]
+
+export func DocsInlineSim({ type, navigate }) {
+    const [idx, setIdx] = useState(0)
+
+    const go = (e, path) => {
+        e.preventDefault()
+        if navigate { navigate(path) }
+    }
+
+    if type === "router" {
+        const cur = ROUTER_PRESETS[idx] || ROUTER_PRESETS[0]
+        return <div className="docs-sim-card" aria-live="polite">
+            <div className="docs-sim-head">
+                <div>
+                    <span className="docs-sim-eyebrow">Live Inline Simulation</span>
+                    <h3 className="docs-sim-title">Interactive Route & Failover Preview</h3>
+                </div>
+                <a href="/playground" className="btn-secondary docs-sim-cta" onClick={(e) => go(e, "/playground")}>
+                    <i className="ri-route-line" aria-hidden="true" />
+                    <span>Open Full Simulator</span>
+                </a>
+            </div>
+            <div className="docs-sim-tabs" role="tablist" aria-label="Routing simulation presets">
+                {ROUTER_PRESETS.map((p, i) => <button
+                    key={p.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === i}
+                    className={idx === i ? "preset-pill is-active" : "preset-pill"}
+                    onClick={() => setIdx(i)}
+                >
+                    {p.label}
+                </button>)}
+            </div>
+            <div className="docs-sim-grid">
+                <div className="docs-sim-list">
+                    {cur.rows.map((r) => <div key={r.agent} className={r.status === "selected" ? "docs-sim-row is-selected" : "docs-sim-row"}>
+                        <span className="docs-sim-rank tnum">{r.rank}</span>
+                        <span className="docs-sim-agent">{r.agent}</span>
+                        <span className="docs-sim-badge">{r.status}</span>
+                        <span className="docs-sim-detail">{r.detail}</span>
+                    </div>)}
+                </div>
+                <div className="docs-sim-out">
+                    <div className="docs-sim-kv">
+                        <span>Selected</span>
+                        <strong>{cur.selected + " (" + cur.model + ") · " + cur.remaining}</strong>
+                    </div>
+                    <div className="docs-sim-cmd">
+                        <span className="docs-sim-cmd-label">upped CLI</span>
+                        <code>{cur.uppedCmd}</code>
+                    </div>
+                    <div className="docs-sim-cmd">
+                        <span className="docs-sim-cmd-label">Translated Native Command</span>
+                        <code>{cur.nativeCmd}</code>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    if type === "comm" {
+        const cur = COMM_STEPS[idx] || COMM_STEPS[0]
+        return <div className="docs-sim-card" aria-live="polite">
+            <div className="docs-sim-head">
+                <div>
+                    <span className="docs-sim-eyebrow">Live Inline Simulation</span>
+                    <h3 className="docs-sim-title">Zero-Port Local IPC & Presence Walkthrough</h3>
+                </div>
+                <a href="/" className="btn-secondary docs-sim-cta" onClick={(e) => go(e, "/")}>
+                    <i className="ri-links-line" aria-hidden="true" />
+                    <span>View Scroll Walkthrough</span>
+                </a>
+            </div>
+            <div className="docs-sim-tabs" role="tablist" aria-label="Agent coordination simulation steps">
+                {COMM_STEPS.map((s, i) => <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === i}
+                    className={idx === i ? "preset-pill is-active" : "preset-pill"}
+                    onClick={() => setIdx(i)}
+                >
+                    {s.label}
+                </button>)}
+            </div>
+            <div className="docs-sim-meta-row">
+                <span className="mono-tag tnum">{cur.latency}</span>
+                <span className="mono-tag tnum">{cur.tokens}</span>
+            </div>
+            <div className="docs-sim-grid">
+                <div className="docs-sim-cmd">
+                    <span className="docs-sim-cmd-label">Invocation</span>
+                    <pre className="docs-sim-pre"><code>{cur.cmd}</code></pre>
+                </div>
+                <div className="docs-sim-cmd">
+                    <span className="docs-sim-cmd-label">Structured Presence Payload</span>
+                    <pre className="docs-sim-pre"><code>{cur.payload}</code></pre>
+                </div>
+            </div>
+            <p className="docs-sim-note">{cur.note}</p>
+        </div>
+    }
+
+    if type === "publish-guard" {
+        const cur = GUARD_STEPS[idx] || GUARD_STEPS[0]
+        return <div className="docs-sim-card" aria-live="polite">
+            <div className="docs-sim-head">
+                <div>
+                    <span className="docs-sim-eyebrow">Live Inline Simulation</span>
+                    <h3 className="docs-sim-title">2-Stage Publish Guard & Private Policy Gate</h3>
+                </div>
+                <span className="mono-tag is-solid">{cur.verdict}</span>
+            </div>
+            <div className="docs-sim-tabs" role="tablist" aria-label="Publish guard simulation states">
+                {GUARD_STEPS.map((s, i) => <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === i}
+                    className={idx === i ? "preset-pill is-active" : "preset-pill"}
+                    onClick={() => setIdx(i)}
+                >
+                    {s.label}
+                </button>)}
+            </div>
+            <div className="docs-sim-kv">
+                <span>Audit Summary</span>
+                <code className="tnum">{cur.summary}</code>
+            </div>
+            <pre className="docs-sim-pre"><code>{cur.output}</code></pre>
+            <p className="docs-sim-note">{cur.action}</p>
+        </div>
+    }
+
+    return null
+}

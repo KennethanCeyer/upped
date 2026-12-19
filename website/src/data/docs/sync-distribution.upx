@@ -1,0 +1,203 @@
+export const SYNC_DISTRIBUTION_CHAPTERS = [
+    {
+        slug: "sync-backup",
+        group: "Sync & Distribution",
+        title: "Sync & Backup",
+        description: "Back up ~/.upped with Git snapshot tags, inspect commit history, roll back broken config edits in one command, and restore your entire kit on a new workstation.",
+        summary: [
+            "Git-backed snapshots (upped tag, upped history, upped rollback) protect every change",
+            "One-line machine restore via upped pull owner/repo",
+            "Inspect pulled kits safely with --no-apply before writing to local agents"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Tag your working setup (upped tag v1.0.0) before trying experimental MCP servers. If an MCP server slows down startup, run upped rollback v1.0.0 and upped apply to revert cleanly."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Provision cloud devboxes or ephemeral CI workstations in seconds by running upped pull org/dev-kit during startup without maintaining brittle shell copy scripts."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Restoring on a new laptop overwrites local changes before inspection",
+                detail: "Running upped pull immediately applies tracked skills and MCP entries to detected agents.",
+                fix: "Pass --no-apply first (upped pull yourname/upped-kit --no-apply), inspect ~/.upped with upped ls, and then run upped apply --dry-run."
+            },
+            {
+                title: "Losing local agent tweaks after rolling back ~/.upped",
+                detail: "upped rollback restores the canonical store to the chosen tag or commit, so uncommitted edits in ~/.upped are replaced.",
+                fix: "Run upped tag pre-experiment before risky changes so you can jump cleanly between snapshots."
+            }
+        ],
+        sections: [
+            {
+                id: "restore-on-new-machine",
+                heading: "Restore on Another Machine in One Line",
+                body: "Moving to a second laptop, desktop, or cloud devbox takes a single command. upped pull clones or fast-forwards your kit repository into ~/.upped and applies tracked skills, MCP definitions, and prompt memory across every detected agent.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped pull yourname/upped-kit\n\n# Inspect before writing to local agent configs\nupped pull yourname/upped-kit --no-apply\nupped apply --dry-run",
+                outputTitle: "Verified output (upped apply --dry-run)",
+                output: "ok   dry-run to 4 agent(s): 4 skill(s), 4 mcp(s), 4 memory block(s)"
+            },
+            {
+                id: "snapshot-tags-and-rollback",
+                heading: "Version Tags, History & Instant Rollback",
+                body: "Because ~/.upped is a real Git repository, you can tag stable milestones, review recent snapshot history, and roll back immediately whenever an experiment breaks an agent workflow.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped tag v1.0.0 \"initial stable kit\"\nupped history 5\nupped rollback v1.0.0",
+                outputTitle: "Verified output (upped tag && upped history 5)",
+                output: "ok   created version tag v1.0.0\nupped history  1 commit(s)\n────────────────────────────────────────────────────\n  2f8dd2f (HEAD -> main, tag: v1.0.0) upped: snapshot v1.0.0"
+            },
+            {
+                id: "sync-backup-commands",
+                heading: "Backup & Restore Command Summary",
+                body: "Every backup, history, and restore command runs identically from your shell or inside the interactive upped prompt.",
+                table: {
+                    headers: ["Command", "Purpose"],
+                    rows: [
+                        ["upped sync [--repo name] [-m msg]", "Commit ~/.upped changes and push to GitHub (private by default)"],
+                        ["upped pull [owner/repo] [--no-apply]", "Clone or fast-forward kit and apply to detected local agents"],
+                        ["upped tag <version> [message]", "Create an annotated Git snapshot tag"],
+                        ["upped history [limit]", "Show recent commits and snapshot tags"],
+                        ["upped rollback <ref>", "Restore ~/.upped to a prior tag or commit"]
+                    ]
+                }
+            }
+        ],
+        related: ["private-github-sync", "canonical-store", "sharing-extensions", "upgrading-troubleshooting"]
+    },
+    {
+        slug: "private-github-sync",
+        group: "Sync & Distribution",
+        title: "Private-First GitHub Sync",
+        description: "Understand how upped sync defaults to private GitHub repositories, checks account tier limits, and enforces explicit confirmation before any public publish.",
+        summary: [
+            "Creates private GitHub repositories by default via gh CLI",
+            "Auto-verifies remote visibility before every push and learn auto-sync",
+            "Public publishing requires passing Stage 1 audit + Stage 2 LLM review + --accept-public"
+        ],
+        simType: "publish-guard",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run upped sync with zero flags to back up your skills, MCPs, router budgets, and personal prompt memory into a private GitHub repository automatically."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Target an internal organization repository with upped sync --repo my-org/agent-kit so sensitive internal workflows remain private while remaining pullable across engineering laptops."
+            }
+        },
+        pitfalls: [
+            {
+                title: "gh CLI not authenticated or missing repo scope",
+                detail: "upped sync delegates repository creation and visibility checks to GitHub CLI (gh). Unauthenticated sessions fail before pushing.",
+                fix: "Run gh auth login and verify with upped doctor that GitHub authentication shows [PASS]."
+            },
+            {
+                title: "Non-interactive CI trying to push to a public repo without explicit approval",
+                detail: "In UPPED_NONINTERACTIVE=1 mode, upped refuses to downgrade silently from private to public.",
+                fix: "Complete upped audit --public first, verify 0 critical/high findings, and pass --public --accept-public explicitly."
+            }
+        ],
+        sections: [
+            {
+                id: "default-private-sync",
+                heading: "Private by Default",
+                body: "Running upped sync commits ~/.upped and checks whether your authenticated GitHub account can create private repositories. Private is always the default. Your local certs/ vault and totp.json remain strictly gitignored even in private repositories.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Default private sync (creates private repo on first run)\nupped sync\n\n# Target a named private repository with a custom commit message\nupped sync --repo yourname/upped-kit -m \"add review skill and codex route\""
+            },
+            {
+                id: "visibility-decision-matrix",
+                heading: "Visibility & Tier Safety Matrix",
+                body: "upped inspects both your requested flags and live GitHub repository visibility before allowing a push.",
+                table: {
+                    headers: ["Scenario", "Required Flags / Gate", "Outcome"],
+                    rows: [
+                        ["New repo, private supported", "upped sync", "Creates private GitHub repo and pushes safely"],
+                        ["Existing verified private repo", "upped sync or upped learn", "Runs Stage 1 secret check and pushes"],
+                        ["New repo, private tier unavailable", "Interactive confirm or --accept-public", "Shows public caution; requires 2-stage audit before proceeding"],
+                        ["Explicit public publish (CLI)", "upped audit --public then upped sync --public --accept-public", "Blocks if any critical/high finding remains"],
+                        ["Explicit public publish (MCP)", "upped_audit then upped_sync(acceptPublic=true, llmReviewed=true)", "Requires user Autofix/Cancel approval after Stage 2 inventory"]
+                    ]
+                }
+            },
+            {
+                id: "explicit-public-publish",
+                heading: "Controlled Public Publishing",
+                body: "When you intentionally want to share a sanitized starter kit publicly, run Stage 1 rule audit and autofix first, inspect the Stage 2 inventory, and pass --public --accept-public.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped audit --public\nupped audit --public --fix\nupped audit --public\nupped sync --public --accept-public"
+            }
+        ],
+        related: ["sync-backup", "publish-guard", "learning-workflows", "sharing-extensions"]
+    },
+    {
+        slug: "sharing-extensions",
+        group: "Sync & Distribution",
+        title: "Sharing & Pulling Extensions",
+        description: "Install reusable community extension packs with pinned tags and host rules, manage updates with upped pack, and publish your own skills and MCP bundles.",
+        summary: [
+            "Install public GitHub packs in one line via upped get owner/repo@ref",
+            "Supports stdio and remote HTTP/SSE MCP servers with automatic header/env redaction",
+            "Inspect, update, host-scope, and cleanly remove packs with upped pack and upped rm"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Pull battle-tested community skills or docs MCP packs with pinned release tags (upped get owner/repo@v1.0.0) and remove them cleanly without leftover files via upped rm."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Publish versioned internal packs (skills + HTTP/SSE MCP definitions) and roll updates out across the team with upped pack update --all while keeping host-scoped rules intact."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Installing an unpinned branch that changes unexpectedly",
+                detail: "Pulling owner/repo without @ref tracks the default branch, which may add new skills or modify MCP arguments on future updates.",
+                fix: "Pin a tag (upped get owner/repo@v1.0.0) and inspect changes before updating with upped pack info <id>."
+            },
+            {
+                title: "Hardcoding auth headers inside a shared remote HTTP/SSE MCP pack",
+                detail: "Remote MCP servers often require Bearer tokens in headers. Committing literal tokens exposes credentials.",
+                fix: "Use ${VAR} placeholders in headers; upped get also automatically redacts raw Authorization tokens during import."
+            }
+        ],
+        sections: [
+            {
+                id: "install-and-manage-packs",
+                heading: "Install, Inspect, Update, and Remove Packs",
+                body: "Any public GitHub repository following the upped extension layout can be installed by slug. Pass @ref to pin a tag or branch, and pass --hosts to restrict which machines receive the pack's skills and MCP servers. Pinned refs and host rules persist across pack updates.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Install latest default branch or pin a release tag\nupped get owner/repo\nupped get owner/repo@v1.0.0 --hosts \"workstation-*,macbook-*\"\n\n# Inspect installed packs and pull updates\nupped pack ls\nupped pack info owner/repo\nupped pack update --all\n\n# Remove the pack and every skill/MCP it installed\nupped rm owner/repo",
+                outputTitle: "Verified output (upped pack ls)",
+                output: "upped packs  0 installed\n────────────────────────────────────────────────────\n  no extension packs installed. install with: upped get <owner/repo>"
+            },
+            {
+                id: "pack-directory-layout",
+                heading: "Extension Pack Repository Layout",
+                body: "Place skills under skills/<name>/SKILL.md and MCP definitions under mcp/<name>.json. For single-skill packs, placing SKILL.md directly at the repository root is enough for upped get to detect and install it.",
+                codeTitle: "directory layout",
+                codeLang: "text",
+                code: "my-kit.upped/\n├── upped.json          # Optional manifest with inline MCP definitions\n├── skills/\n│   └── code-review/\n│       └── SKILL.md\n└── mcp/\n    ├── docs.json       # Stdio MCP server definition\n    └── remote-api.json # Remote HTTP/SSE MCP server definition"
+            },
+            {
+                id: "remote-http-sse-mcp",
+                heading: "Stdio and Remote HTTP/SSE MCP Pack Definitions",
+                body: "Extension packs support both local stdio MCP servers (command + args + env) and remote HTTP/SSE MCP servers (url + headers) with automatic secret placeholder redaction.",
+                codeTitle: "mcp/remote-api.json",
+                codeLang: "json",
+                code: "{\n  \"name\": \"remote-api\",\n  \"url\": \"https://mcp.example.com/sse\",\n  \"headers\": {\n    \"Authorization\": \"Bearer ${MCP_API_TOKEN}\"\n  },\n  \"lazy\": true\n}"
+            }
+        ],
+        related: ["canonical-store", "private-github-sync", "agent-profiles", "cli-reference"]
+    }
+]

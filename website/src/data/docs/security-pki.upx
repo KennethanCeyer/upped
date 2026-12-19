@@ -1,0 +1,164 @@
+export const SECURITY_PKI_CHAPTERS = [
+    {
+        slug: "certs-mtls",
+        group: "Security & PKI",
+        title: "Certificates & mTLS (CERTS)",
+        description: "Operate a zero-trust local PKI vault with pure-Up X.509v3 ASN.1/DER chain verification, mTLS bundles, PKCS#10 CSRs, graceful dual-cert rotation, E2EE upcom transfer, IPv4/IPv6 CIDR rules, and tamper-evident SHA-256 hash-chained audit logs.",
+        summary: [
+            "Pure-Up X.509v3 chain, SAN (RFC 6125), EKU, pathLen, CRL, and OCSP verification",
+            "Declarative PKI policy blocks weak keys (RSA <2048, ECDSA <P-256) and SHA-1/MD5",
+            "Atomic 0600 key storage, E2EE upcom transfer, dual-cert rotation, and hash-chained audit logs"
+        ],
+        castKey: "cert",
+        castTitle: "upped cert zero-trust policy & audit",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Move TLS/mTLS client certificates, PKCS#12 bundles, or SSH keys from your MacBook to a Linux workstation in one command over E2EE upcom without ever touching cloud drives or GitHub."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Enforce zero-trust default-deny IPv4/IPv6 CIDR rules, strict peer approval queues, declarative minimum key strength policies, graceful dual-cert rotation with reload hooks, and SIEM-exportable hash-chained audit logs."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Unsafe private key file permissions (0644 instead of 0600)",
+                detail: "upped cert doctor and cert share detect group/world-readable private keys and block transfers with [CERT_KEY_PERMS_UNSAFE].",
+                fix: "Run upped cert doctor --fix (or chmod 600 <path>) to restore strict owner-only permissions immediately."
+            },
+            {
+                title: "Wildcard SAN mismatch on nested subdomains (RFC 6125)",
+                detail: "A wildcard certificate for *.example.com matches api.example.com but strictly rejects multi-label names like a.b.example.com ([CERT_SAN_MISMATCH]).",
+                fix: "Issue a certificate with an explicit SAN matching the target hostname: upped cert issue <name> --san a.b.example.com."
+            },
+            {
+                title: "Failed reload hook during certificate rotation",
+                detail: "Replacing a production certificate while the target daemon fails to reload can break active TLS traffic.",
+                fix: "Use upped cert rotate <id> --overlap 3600 --reload-hook \"...\": upped stages atomically, allows both certs during overlap, and rolls back automatically if the hook exits non-zero."
+            }
+        ],
+        sections: [
+            {
+                id: "vault-and-x509-verification",
+                heading: "Local 0600 Vault, X.509v3 Chain, CSR & mTLS",
+                body: "All private certificates and keys live inside ~/.upped/certs/ (auto-gitignored, written atomically with umask 0077 + chmod 0600). upped parses X.509v3 DER/ASN.1 natively to verify Leaf -> Intermediate -> Root signatures, NotBefore/NotAfter clock skew, RFC 6125 SAN DNS/IPv4/IPv6 matching, KeyUsage/EKU (serverAuth/clientAuth), BasicConstraints pathLenConstraint, and CRL/OCSP revocation.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Issue a managed device cert with explicit SAN and 7-day TTL\nupped cert issue workstation-cert --subject dev-laptop --san dev-laptop.internal --ttl 604800\nupped cert ls\n\n# Verify an X.509 chain, inspect a PKCS#10 CSR, or issue/verify an mTLS bundle\nupped cert verify-x509 ./leaf.pem --ca ./root-ca.pem --host api.internal --eku serverAuth\nupped cert csr create service-api --san api.internal\nupped cert mtls issue internal-svc --san svc.internal",
+                outputTitle: "Verified output (upped cert issue && upped cert ls)",
+                output: "ok   issued device cert cert-026f40e4-4e54 (workstation-cert, sha256=026f40e46bed)\n  file           ~/.upped/certs/files/cert-026f40e4-4e54.pem\nupped certs  1 certificate(s)\n────────────────────────────────────────────────────\n  cert-026f40e4-4e54   active           workstation-cert [device] sha256:026f40e46bed"
+            },
+            {
+                id: "declarative-pki-policy",
+                heading: "Declarative PKI Policy & Diagnostics",
+                body: "Enforce minimum cryptographic standards across every managed certificate: minimum RSA modulus (>=2048 bits), minimum ECDSA curve (>=P-256) or Ed25519, maximum TTL, allowed domains/CIDRs, and forbidden weak signature algorithms (MD2, MD5, SHA-1). Run upped cert doctor to catch expiring-soon certs, SAN mismatches, and unsafe file permissions.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped cert policy show\nupped cert doctor",
+                outputTitle: "Verified output",
+                output: "upped cert policy  declarative PKI policy\n────────────────────────────────────────────────────\n  minRsaBits     2048\n  minEcdsaBits   256\n  maxTtlSec      31536000\n  forbiddenSig   md2, md5, sha1\nupped cert doctor  all certificates\n────────────────────────────────────────────────────\nwarn [CERT_EXPIRING_SOON] certificate 'workstation-cert' (cert-026f40e4-4e54) expires in ~168h\n  fix            upped cert rotate cert-026f40e4-4e54 --ttl 2592000"
+            },
+            {
+                id: "zero-trust-cidr-and-access",
+                heading: "IPv4/IPv6 CIDR Rules, Approve/Deny Lists & E2EE Transfer",
+                body: "Gate every E2EE upcom certificate transfer through a 6-stage policy evaluator: emergency lockdown, CRL revocation, deny-always-wins access lists, priority-ordered IPv4/IPv6 CIDR rules, strict peer approval queue, and constant-time SHA-256 verification.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Configure zero-trust default-deny IP policy and strict peer approval\nupped cert ip policy deny\nupped cert ip allow 10.20.0.0/16 --priority 10 --note \"office vpn\"\nupped cert ip deny  10.20.4.99/32 --priority 5 --note \"revoked host\"\nupped cert access mode strict\nupped cert approve alice-mac --kind peer --note \"Alice workstation\"\n\n# Dry-run the 6-stage evaluator\nupped cert check alice-mac 10.20.1.15\n\n# Host single-use E2EE transfer and receive on target workstation\nupped cert share workstation-cert --pass \"one-time-secret\" --ttl 300 --max-uses 1 --require-approval\nupped cert recv <JOIN_CODE> --name alice-mac --pass \"one-time-secret\" --out ~/.certs/",
+                outputTitle: "Verified output (IP rules + cert check)",
+                output: "ok   set default IP policy -> deny\nok   added IP rule ip-c084b9: allow 10.20.0.0/16 (priority 10)\nok   added IP rule ip-07aa02: deny 10.20.4.99/32 (priority 5)\nok   set cert access mode -> strict\nok   approved alice-mac (peer)\nok   ALLOW (approved): permitted by approve list entry 'alice-mac' and matched ip rule ip-c084b9 (allow 10.20.0.0/16, priority 10)"
+            },
+            {
+                id: "rotation-revocation-audit",
+                heading: "Graceful Rotation, Emergency Containment & Hash-Chained Audit",
+                body: "Rotate certificates with zero downtime using dual-cert overlap and a graceful reload hook, or contain a compromised laptop in one command (cascade revoke + deny + wipe + broadcast). Every security event is chained with SHA-256 hashes in ~/.upped/certs/audit.jsonl so even a 1-byte modification fails upped audit verify immediately.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Graceful dual-cert rotation with atomic rollback on hook failure\nupped cert rotate workstation-cert --ttl 2592000 --overlap 3600 --reload-hook \"systemctl reload nginx\"\n\n# Full incident containment in one command\nupped cert revoke workstation-cert --reason \"stolen-laptop\" --cascade --deny --wipe --broadcast\n\n# Verify tamper-evident SHA-256 hash chain and inspect summary stats\nupped cert audit verify\nupped cert audit stats\nupped audit verify",
+                outputTitle: "Verified output (audit verify & stats)",
+                output: "ok   audit chain valid (7 entries, tip=19c6acf5da1f)\nupped cert audit stats  7 entry(s)\n────────────────────────────────────────────────────\n  integrity      valid\n  unique peers   1\n  unique IPs     3\n  decision:allow 4\n  decision:deny  2\n  decision:info  1\n  severity:info  5\n  severity:warn  2"
+            }
+        ],
+        related: ["security-2fa", "agent-comm", "publish-guard", "upgrading-troubleshooting"]
+    },
+    {
+        slug: "security-2fa",
+        group: "Security & PKI",
+        title: "2FA Security Controls",
+        description: "Protect high-risk certificate operations (share, send, revoke, rotate, lockdown) with optional RFC 6238 TOTP 2FA compatible with Google Authenticator and KeePassXC/DX.",
+        summary: [
+            "Optional by default — zero extra prompts until you run upped 2fa setup",
+            "Works with Google Authenticator, KeePassXC, KeePassDX, and KeePass 2",
+            "10 single-use salted HMAC-SHA256 recovery codes, anti-replay, and audit-logged break-glass"
+        ],
+        asset: {
+            src: "/assets/upped-2fa-security-flow.png",
+            alt: "Upped optional 2FA enrollment, verification, recovery, and hash-chained audit workflow",
+            caption: "Optional RFC 6238 TOTP lifecycle protecting sensitive certificate operations with salted recovery codes and hash-chained audit logging."
+        },
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Pair upped 2fa setup with KeePassXC or Google Authenticator on your primary workstation so an unattended terminal or rogue script cannot export or revoke production client certificates."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Require 2FA on bastion or release-signing hosts so every cert share, rotate, and emergency lockdown is backed by a verified TOTP factor and recorded in the tamper-evident audit chain."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Clock drift causing valid 6-digit TOTP codes to fail",
+                detail: "RFC 6238 TOTP codes rotate every 30 seconds and depend on accurate UTC system time.",
+                fix: "Sync system time via NTP/chrony, then test with upped 2fa verify <6-digit-code>."
+            },
+            {
+                title: "Triggering exponential brute-force lockout",
+                detail: "Five consecutive invalid TOTP codes trigger a temporary lockout (starting at 60s up to 900s), and reusing a code in the same 30s window is blocked by anti-replay protection.",
+                fix: "Wait for the next 30-second code window (or check lockout status with upped 2fa status)."
+            },
+            {
+                title: "Losing both your authenticator device and all recovery codes",
+                detail: "Recovery codes are hashed with per-code 128-bit salts and 2,048 rounds of HMAC-SHA256 and cannot be recovered in plaintext.",
+                fix: "Store the 10 printed codes offline on enrollment. As a last resort on the local machine, run upped 2fa reset --break-glass --confirm RESET_2FA (writes a critical event to the hash-chained audit log)."
+            }
+        ],
+        sections: [
+            {
+                id: "enroll-totp",
+                heading: "Enroll Google Authenticator or KeePassXC",
+                body: "Enrollment is a safe two-step handshake. Running upped 2fa setup generates a Base32 secret and otpauth:// URI stored locally in ~/.upped/totp.json (0600, auto-gitignored). 2FA does not activate until you confirm with a live 6-digit code via upped 2fa confirm, which prints 10 single-use recovery codes once.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped 2fa status\nupped 2fa setup --account dev-laptop --label KeePassXC\nupped 2fa confirm 123456",
+                outputTitle: "Verified output (upped 2fa status && setup)",
+                output: "upped 2fa  optional TOTP (Google Authenticator / KeePass)\n────────────────────────────────────────────────────\n  status         off (optional)\nupped 2fa setup  add to Google Authenticator or KeePassXC\n────────────────────────────────────────────────────\n  secret         JBSW Y3DP EHPK 3PXP ...\n  otpauth        otpauth://totp/upped:dev-laptop?secret=JBSWY3DPEHPK3PXP...&issuer=upped&algorithm=SHA1&digits=6&period=30\ninfo next: run `upped 2fa confirm <6-digit-code>` within 10 minutes"
+            },
+            {
+                id: "protected-cert-commands",
+                heading: "Guarded Certificate Operations",
+                body: "Once enabled, high-impact certificate actions require --totp <6-digit-code|recovery-code> (or the UPPED_TOTP_CODE environment variable). Read-only commands like upped cert ls and upped cert audit verify continue working without friction.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped cert share workstation-cert --pass \"one-time-secret\" --totp 482913\nupped cert revoke workstation-cert --reason \"stolen-laptop\" --cascade --deny --totp 917204\nupped cert rotate workstation-cert --totp 654321\nupped cert lockdown on --reason \"incident\" --totp 339018"
+            },
+            {
+                id: "recovery-and-break-glass",
+                heading: "Recovery Codes, Rotation & Break-Glass Reset",
+                body: "Every 2FA verification, failure, recovery, and break-glass reset is logged into ~/.upped/certs/audit.jsonl. MCP exposes only upped_2fa_status and upped_2fa_verify without ever revealing the underlying TOTP secret.",
+                table: {
+                    headers: ["Command", "Purpose"],
+                    rows: [
+                        ["upped 2fa status", "Show 2FA state, remaining recovery codes, protected commands, and lockout timer"],
+                        ["upped 2fa recover <code-xxxx> --disable", "Use a single-use recovery code to disable a lost authenticator safely"],
+                        ["upped 2fa regen <6-digit-totp>", "Invalidate old recovery codes and generate 10 fresh codes"],
+                        ["upped 2fa disable <totp|recovery>", "Disable optional 2FA after verifying an active factor"],
+                        ["upped 2fa reset --break-glass --confirm RESET_2FA", "Local emergency reset; appends a critical audit log entry"]
+                    ]
+                }
+            }
+        ],
+        related: ["certs-mtls", "publish-guard", "upgrading-troubleshooting", "cli-reference"]
+    }
+]

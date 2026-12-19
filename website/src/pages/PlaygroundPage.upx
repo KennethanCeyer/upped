@@ -582,9 +582,13 @@ export func PlaygroundPage({ navigate }) {
                     </div>
 
                     <div className="btn-row">
-                        <a href="/docs/routing-and-usage" className="btn-secondary" onClick={(e) => go(e, "/docs/routing-and-usage")}>
+                        <a href="/docs/model-routing" className="btn-secondary" onClick={(e) => go(e, "/docs/model-routing")}>
                             <i className="ri-book-open-line" aria-hidden="true" />
                             <span>Read Routing Docs</span>
+                        </a>
+                        <a href="/docs/token-accounting" className="btn-secondary" onClick={(e) => go(e, "/docs/token-accounting")}>
+                            <i className="ri-bar-chart-line" aria-hidden="true" />
+                            <span>Token Accounting</span>
                         </a>
                         <a href="/install" className="btn-secondary" onClick={(e) => go(e, "/install")}>
                             <i className="ri-download-line" aria-hidden="true" />

@@ -1,0 +1,279 @@
+export const AGENTS_MEMORY_CHAPTERS = [
+    {
+        slug: "agent-profiles",
+        group: "Agents & Memory",
+        title: "Agent Profiles & Tool Adapters",
+        description: "See how upped maps skills, MCP configs, and memory across Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, and OpenCode without overwriting custom settings.",
+        summary: [
+            "Adapters for 6 major coding agents with non-destructive JSON and Markdown merges",
+            "One-line upped plug registers the bundled skill and 31-tool stdio MCP server",
+            "Per-agent custom binary overrides via --bin or UPPED_AGENT_BIN_<AGENT>"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Switch freely between Claude Code, Codex, and Gemini CLI throughout the day without manually copying SKILL.md files or re-entering MCP servers in six different JSON schemas."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Let engineers keep their preferred IDE or CLI agent (Cursor, Copilot, Claude, Codex, OpenCode) while standardizing repository skills and internal MCP servers across the entire team."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Malformed trailing commas in an agent's JSON config",
+                detail: "If an agent's native mcp_config.json or .claude.json contains invalid JSON syntax, merging MCP servers cannot proceed safely.",
+                fix: "Run upped doctor to pinpoint the exact file and line, repair the JSON, and re-run upped apply --dry-run."
+            },
+            {
+                title: "Unrelated MCP servers disappearing?",
+                detail: "upped merges tracked MCP entries by server name and preserves unrelated third-party servers already in your agent JSON.",
+                fix: "Always verify with upped apply --dry-run before applying a major pack update or host rule change."
+            }
+        ],
+        sections: [
+            {
+                id: "supported-agent-paths",
+                heading: "Native Path Mapping Across 6 Coding Agents",
+                body: "Each coding agent stores skills, MCP servers, and system instructions in a different directory and schema. upped translates between ~/.upped and each agent's native paths automatically on scan and apply.",
+                table: {
+                    headers: ["Agent ID", "Skills Directory", "MCP Config File", "Rules / Memory File"],
+                    rows: [
+                        ["gemini", "~/.gemini/config/skills", "~/.gemini/config/mcp_config.json", "~/.gemini/GEMINI.md"],
+                        ["claude", "~/.claude/skills", "~/.claude.json", "~/.claude/CLAUDE.md"],
+                        ["codex", "~/.codex/skills", "~/.codex/mcp.json", "~/.codex/AGENTS.md"],
+                        ["cursor", "~/.cursor/skills", "~/.cursor/mcp.json", "~/.cursor/rules/upped.mdc"],
+                        ["copilot", "~/.copilot/skills", "~/.copilot/mcp-config.json", "~/.copilot/copilot-instructions.md"],
+                        ["opencode", "~/.config/opencode/skills", "~/.config/opencode/opencode.json", "~/.config/opencode/AGENTS.md"]
+                    ]
+                }
+            },
+            {
+                id: "one-line-plug",
+                heading: "Attach upped as an Agent Plugin (upped plug)",
+                body: "Running upped plug installs the bundled upped skill and wires the local upped mcp stdio server into every detected agent. You can scope attachment to a single agent or specific hosts, and detach cleanly at any time with upped unplug.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Attach to all detected agents\nupped plug\n\n# Attach to a single agent or restrict to specific hosts\nupped plug claude\nupped plug gemini --hosts \"workstation-*,macbook-*\"\n\n# Detach cleanly without disturbing other MCP servers\nupped unplug cursor"
+            },
+            {
+                id: "mcp-tool-inventory",
+                heading: "Built-In 31-Tool Stdio MCP Server",
+                body: "When attached via upped plug, agents communicate directly with upped mcp over JSON-RPC 2.0 stdio. All MCP responses pass through zero-leak DLP redaction so raw PEM private keys are never echoed back into model context.",
+                table: {
+                    headers: ["Tool Group", "Count", "Key MCP Tools"],
+                    rows: [
+                        ["Store, Learn & Audit", "11", "upped_scan, upped_learn, upped_list, upped_apply, upped_host, upped_audit, upped_sync, upped_get, upped_memory_save, upped_memory_search, upped_doctor"],
+                        ["Routing & Context", "4", "upped_route, upped_run, upped_usage, upped_tune"],
+                        ["upcom IPC & Presence", "11", "upped_comm_host, upped_comm_join, upped_comm_status, upped_comm_peers, upped_comm_send, upped_comm_wait, upped_comm_inbox, upped_comm_send_file, upped_comm_clipboard, upped_comm_doctor, upped_comm_leave"],
+                        ["Cert Vault & Policy", "5", "upped_cert_list, upped_cert_manage, upped_cert_policy, upped_cert_audit, upped_cert_transfer"]
+                    ]
+                }
+            }
+        ],
+        related: ["canonical-store", "persistent-memory", "model-routing", "agent-comm"]
+    },
+    {
+        slug: "persistent-memory",
+        group: "Agents & Memory",
+        title: "Persistent Memory & Context",
+        description: "Store recurring coding guidelines once in ~/.upped/memory.json and inject them safely between managed markers across all six agents without bloating context.",
+        summary: [
+            "Tagged entries with automatic token-count estimates in ~/.upped/memory.json",
+            "Strict <!-- upped:start --> / <!-- upped:end --> injection preserves handwritten rules",
+            "Automatic duplicate detection and context-budget pruning with upped tune"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Save personal workflow habits (test before commit, commit message style, preferred error handling) once with upped mem add so every agent obeys them immediately."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Keep repo-wide conventions in versioned project files while storing developer-specific preferences in each person's private ~/.upped/memory.json."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Prompt memory bloat consuming context tokens on every turn",
+                detail: "Every memory entry is injected into GEMINI.md, CLAUDE.md, and AGENTS.md on every session turn. Long paragraphs waste context window budget.",
+                fix: "Keep entries concise (1-2 sentences), check token counts in upped mem ls, and run upped tune --apply to deduplicate redundant rules."
+            },
+            {
+                title: "Storing temporary tokens or client names in memory.json",
+                detail: "Personal memory is part of ~/.upped and can accidentally capture credentials or confidential project names.",
+                fix: "Run upped audit --public before any public share and remove stale entries with upped mem rm <id>."
+            }
+        ],
+        sections: [
+            {
+                id: "manage-memory",
+                heading: "Add, List, Search, and Remove Prompt Memory",
+                body: "Every memory item gets a stable ID (m1, m2, ...), an optional category tag, and an estimated token count. When learn auto-sync is enabled against a verified private repo, upped mem add also syncs your new rule automatically.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped mem add \"Always run tests and lint before committing\" --tag workflow\nupped mem add \"Never commit raw API tokens or PEM keys\" --tag security\nupped mem ls\nupped mem find security",
+                outputTitle: "Verified output",
+                output: "ok   saved memory m1\nok   saved memory m2\nupped memory  2 item(s), ~21 tok\n────────────────────────────────────────────────────\n  m1                   workflow         Always run tests and lint before committing\n  m2                   security         Never commit raw API tokens or PEM keys\n  m2                   security         Never commit raw API tokens or PEM keys"
+            },
+            {
+                id: "managed-marker-injection",
+                heading: "Non-Destructive Managed Marker Injection",
+                body: "Running upped apply renders your memory block strictly between <!-- upped:start --> and <!-- upped:end --> markers inside each agent's instructions file. Any handwritten sections above or below those markers remain untouched. Preview the exact rendered markdown anytime with upped mem export.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped mem export\nupped apply --dry-run",
+                outputTitle: "Verified output",
+                output: "<!-- upped:start -->\n## Personal Memory (managed by upped)\n\n- [workflow] Always run tests and lint before committing\n- [security] Never commit raw API tokens or PEM keys\n<!-- upped:end -->\nok   dry-run to 4 agent(s): 4 skill(s), 4 mcp(s), 4 memory block(s)"
+            },
+            {
+                id: "deduplicate-with-tune",
+                heading: "Keep Context Lean with upped tune",
+                body: "Over weeks of coding, overlapping rules can accumulate across tags. upped tune measures your memory token footprint and eager MCP server overhead, recommending safe deduplication and lazy-loading before applying changes.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped tune\nupped tune --apply",
+                outputTitle: "Verified output (lean store)",
+                output: "upped tune  analyze\n────────────────────────────────────────────────────\n  ok   environment is already lean; no optimization needed"
+            }
+        ],
+        related: ["learning-workflows", "publish-guard", "canonical-store", "agent-profiles"]
+    },
+    {
+        slug: "learning-workflows",
+        group: "Agents & Memory",
+        title: "Learning Workflows (upped learn)",
+        description: "Capture newly taught skills, MCP changes, and prompt memory across all agents in one differential lookup and auto-sync exclusively to verified private GitHub repos.",
+        summary: [
+            "Single differential lookup detects added and updated skills, MCPs, and memory",
+            "Auto-sync pushes only when remote GitHub repository visibility is verified private",
+            "Exposed to coding agents via upped_learn MCP tool for automatic post-lesson capture"
+        ],
+        castKey: "audit",
+        castTitle: "upped learn & publish guard session",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Leave upped learn --auto on with your private GitHub kit. Whenever you teach Claude a new skill or tweak an MCP server, one upped learn call snapshots and backs it up everywhere."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Use upped learn --dry-run during pairing sessions to see which local edits are ready to graduate into a shared team extension pack without auto-pushing personal experiments."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Expecting upped learn to push to a public repository",
+                detail: "By design, upped learn refuses to auto-push when remote visibility is public or cannot be verified with GitHub.",
+                fix: "Switch the kit remote to private for auto-sync, or complete the two-stage public publish guard via upped audit --public before upped sync --public."
+            },
+            {
+                title: "Creating empty commits when nothing changed",
+                detail: "Running upped learn repeatedly on an unchanged workspace returns status noop and skips creating noise commits.",
+                fix: "No action needed — upped learn is safe and idempotent to call at the end of every agent task."
+            }
+        ],
+        sections: [
+            {
+                id: "differential-lookup",
+                heading: "Run a Single-Lookup Differential Capture",
+                body: "When you create a new SKILL.md, adjust an MCP server, or record a lesson in any agent, upped learn scans all detected agents once, prints only added (+) and updated (~) items, parameterizes secrets into ${VAR}, and triggers a private-only sync.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Preview newly learned skills and MCP updates without writing\nupped learn --dry-run\n\n# Import locally without pushing, or inspect auto-sync status\nupped learn --no-sync\nupped learn --auto",
+                outputTitle: "Verified output",
+                output: "ok   learn lookup (dry-run): 4 agent(s), 1 added, 1 updated, 0 pending file(s)\n  + skill:perf-check\n  ~ mcp:docs\ninfo would not auto-sync: no GitHub remote yet; run `upped sync` once to create your private kit repository\nok   learn lookup: 4 agent(s), 1 added, 1 updated, 0 pending file(s)\n  + skill:perf-check\n  ~ mcp:docs\ninfo auto-sync skipped (--no-sync); run `upped sync` when ready\n  auto-sync      on"
+            },
+            {
+                id: "private-only-gates",
+                heading: "Private-Only Auto-Sync Safety Gates",
+                body: "Before pushing, upped learn verifies both the local manifest visibility and live GitHub repository visibility (via gh repo view) and runs the Stage 1 secret scanner. It returns a deterministic status code so both humans and MCP agents know exactly what happened.",
+                table: {
+                    headers: ["Status", "Condition", "Behavior"],
+                    rows: [
+                        ["synced", "Changes found and remote is verified private", "Commits and pushes after passing Stage 1 secret audit"],
+                        ["noop", "No new skills, MCP changes, or pending files", "Exits cleanly without creating an empty commit"],
+                        ["guarded", "Remote repository is public or visibility is unknown", "Keeps changes local; requires two-stage public publish guard"],
+                        ["blocked", "Stage 1 secret audit detected critical or high findings", "Stops push and reports findings for Autofix or Cancel"],
+                        ["no-remote", "Store has not been synced to GitHub yet", "Keeps changes local; prompts you to run upped sync once"],
+                        ["disabled", "Auto-sync disabled via upped learn --auto off", "Imports changes locally without pushing"]
+                    ]
+                }
+            },
+            {
+                id: "toggle-auto-sync",
+                heading: "Control Auto-Sync Behavior",
+                body: "Toggle persistent auto-sync in upped.json at any time. Agents attached through upped plug call upped_learn once after capturing a new rule and respect the same setting.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped learn --auto off\nupped learn --auto on\nupped learn"
+            }
+        ],
+        related: ["persistent-memory", "publish-guard", "private-github-sync", "agent-profiles"]
+    },
+    {
+        slug: "publish-guard",
+        group: "Agents & Memory",
+        title: "Publish Guard & Secret/PII Scrubbing",
+        description: "Stop API tokens, PEM private keys, private IPs, and personal context from ever leaving your machine with upped's mandatory 2-stage publish guard and zero-leak DLP.",
+        summary: [
+            "Stage 1 deterministic rule scanner checks skills, MCPs, memory, manifest, and router",
+            "Safe --fix mode parameterizes MCP secrets, redacts raw tokens, and normalizes ~/",
+            "Stage 2 emits a structured publicInventory for semantic LLM review + explicit approval"
+        ],
+        simType: "publish-guard",
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Before turning a personal skill bundle into a public GitHub starter pack, run upped audit --public and upped audit --public --fix so stray tokens, emails, or home paths are scrubbed cleanly."
+            },
+            team: {
+                title: "Team Workspace",
+                body: "Run upped audit --public in pull-request CI for shared team extension repositories to guarantee zero hardcoded internal URLs, RFC 1918 IPs, or service tokens get merged."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Bypassing Stage 2 semantic review after Stage 1 passes",
+                detail: "Regex rules catch tokens, PEM blocks, and raw IPs, but cannot always tell whether a codename or client name inside a prompt memory is confidential.",
+                fix: "Always inspect the Stage 2 publicInventory and memoryPreviews list and confirm Autofix or Cancel before passing --accept-public."
+            },
+            {
+                title: "Private keys echoed in audit logs or MCP responses",
+                detail: "If a user accidentally pastes a PEM private key into a tool argument, naive tools can echo it back into logs or model context.",
+                fix: "upped enforces built-in zero-leak DLP that masks every -----BEGIN * PRIVATE KEY----- block and keyMaterial field across audit logs and all 31 MCP tools."
+            }
+        ],
+        sections: [
+            {
+                id: "stage-1-rule-scan",
+                heading: "Stage 1: Deterministic Secret & Privacy Audit",
+                body: "upped audit --public scans mcp/*.json (env, headers, args, url), skills/*/SKILL.md, memory.json, upped.json, and router.json for GitHub/cloud tokens, API keys, auth headers, PEM blocks, database URIs, private/raw IP endpoints, credential paths, confidential markers, emails, and machine-specific home paths.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped audit --public",
+                outputTitle: "Verified output (secret detected -> BLOCKED_SECRETS)",
+                output: "upped audit (public)  BLOCKED_SECRETS\n────────────────────────────────────────────────────\n  summary        critical=1, high=0, medium=1, autofixable=1\n\nstage 1: rule-based findings (2)\n  err  [CRITICAL] memory.json:1 (github-token) GitHub personal/OAuth token pattern [autofixable]\n  warn [MEDIUM] memory.json:1 (personal-memory) 3 personal prompt memory item(s) will be publicly visible — LLM must inspect for private/personal/company info"
+            },
+            {
+                id: "stage-1-autofix",
+                heading: "Safe Autofix (--fix)",
+                body: "Passing --fix automatically converts raw MCP env/header secrets into ${VAR} placeholders, replaces raw token patterns in skills and memory with [REDACTED_SECRET], and normalizes absolute local home directories to ~/.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped audit --public --fix\nupped audit --public",
+                outputTitle: "Verified output (after --fix)",
+                output: "upped audit (public)  NEEDS_LLM_REVIEW\n────────────────────────────────────────────────────\n  summary        critical=0, high=0, medium=1, autofixable=0\n  autofixed      1 item(s)\n\nstage 2: public inventory for LLM semantic review\n  skills (2): code-review, perf-check\n  mcp (1): docs\n  memory (3):\n    - m1 [workflow] Always run tests and lint before committing\n    - m2 [security] Never commit raw API tokens or PEM keys\n    - m3 [temp] Staging token [REDACTED_SECRET]"
+            },
+            {
+                id: "stage-2-llm-gate",
+                heading: "Stage 2: Semantic LLM Review & Explicit Confirmation",
+                body: "After Stage 1 reaches zero critical and high findings, upped prints the full public inventory and memory previews. Both CLI users and MCP agents must explicitly confirm before publishing: CLI requires --public --accept-public, while MCP upped_sync requires both acceptPublic=true and llmReviewed=true.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "# Publish only after Stage 1 (0 critical/high) + Stage 2 review\nupped sync --public --accept-public"
+            }
+        ],
+        related: ["private-github-sync", "learning-workflows", "certs-mtls", "upgrading-troubleshooting"]
+    }
+]

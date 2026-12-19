@@ -1,6 +1,10 @@
 import { useState } from 'react'
-import { DOC_CHAPTERS, findDocChapter } from '../data/docs.upx'
+import { DOC_CHAPTERS, DOC_GROUPS, findDocChapter } from '../data/docs.upx'
+import { getDocCast } from '../data/casts.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
+import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
+import { ThemeAsset } from '../components/ThemeAsset.upx'
+import { DocsInlineSim } from '../components/DocsInlineSim.upx'
 
 export func DocsPage({ slug, navigate }) {
     const [query, setQuery] = useState("")
@@ -11,6 +15,7 @@ export func DocsPage({ slug, navigate }) {
     const filtered = DOC_CHAPTERS.filter((ch) => {
         if q === "" { return true }
         if ch.title.toLowerCase().indexOf(q) >= 0 { return true }
+        if ch.group.toLowerCase().indexOf(q) >= 0 { return true }
         if ch.description.toLowerCase().indexOf(q) >= 0 { return true }
         for (let i = 0; i < ch.sections.length; i = i + 1) {
             if ch.sections[i].heading.toLowerCase().indexOf(q) >= 0 { return true }
@@ -18,7 +23,6 @@ export func DocsPage({ slug, navigate }) {
         return false
     })
 
-    const groups = ["Core Store", "Routing & Agents", "Operations"]
     let curIdx = 0
     for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
         if DOC_CHAPTERS[i].slug === chapter.slug {
@@ -29,12 +33,27 @@ export func DocsPage({ slug, navigate }) {
     const prevCh = curIdx > 0 ? DOC_CHAPTERS[curIdx - 1] : null
     const nextCh = curIdx + 1 < DOC_CHAPTERS.length ? DOC_CHAPTERS[curIdx + 1] : null
 
+    const relatedChapters = []
+    if chapter.related && chapter.related.length > 0 {
+        for (let i = 0; i < chapter.related.length; i = i + 1) {
+            const relSlug = chapter.related[i]
+            for (let j = 0; j < DOC_CHAPTERS.length; j = j + 1) {
+                if DOC_CHAPTERS[j].slug === relSlug {
+                    relatedChapters.push(DOC_CHAPTERS[j])
+                    break
+                }
+            }
+        }
+    }
+
+    const castData = chapter.castKey ? getDocCast(chapter.castKey) : null
+
     const goDoc = (targetSlug) => {
         setMobileChaptersOpen(false)
         navigate("/docs/" + targetSlug)
     }
 
-    const editUrl = "https://github.com/KennethanCeyer/upped/edit/main/website/src/data/docs.upx"
+    const editUrl = "https://github.com/KennethanCeyer/upped/tree/main/website/src/data/docs"
     const issueUrl = "https://github.com/KennethanCeyer/upped/issues/new?title=" + encodeURIComponent("[Docs] " + chapter.title)
 
     return <div className="docs-shell">
@@ -50,13 +69,24 @@ export func DocsPage({ slug, navigate }) {
                     <span>{chapter.title}</span>
                 </span>
                 <span className="docs-mobile-toggle-right">
-                    <span>Chapters</span>
+                    <span>{"Chapters (" + DOC_CHAPTERS.length + ")"}</span>
                     <i className={mobileChaptersOpen ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden="true" />
                 </span>
             </button>
             {mobileChaptersOpen && <div className="docs-mobile-drawer">
-                {groups.map((grp) => {
-                    const items = DOC_CHAPTERS.filter((c) => c.group === grp)
+                <div className="docs-search-box" style={{ marginBottom: "14px" }}>
+                    <i className="ri-search-line" aria-hidden="true" />
+                    <input
+                        type="search"
+                        className="docs-search-input"
+                        placeholder="Filter 17 chapters..."
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        aria-label="Filter documentation chapters on mobile"
+                    />
+                </div>
+                {DOC_GROUPS.map((grp) => {
+                    const items = filtered.filter((c) => c.group === grp)
                     if items.length === 0 { return null }
                     return <div key={grp} className="docs-group">
                         <p className="docs-group-label">{grp}</p>
@@ -70,6 +100,7 @@ export func DocsPage({ slug, navigate }) {
                         </button>)}
                     </div>
                 })}
+                {filtered.length === 0 && <p className="docs-empty-filter">No chapters match "{query}".</p>}
             </div>}
         </div>
 
@@ -79,14 +110,14 @@ export func DocsPage({ slug, navigate }) {
                 <input
                     type="search"
                     className="docs-search-input"
-                    placeholder="Filter chapters..."
+                    placeholder="Filter 17 chapters..."
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     aria-label="Filter documentation chapters"
                 />
             </div>
 
-            {groups.map((grp) => {
+            {DOC_GROUPS.map((grp) => {
                 const items = filtered.filter((c) => c.group === grp)
                 if items.length === 0 { return null }
                 return <div key={grp} className="docs-group">
@@ -101,14 +132,54 @@ export func DocsPage({ slug, navigate }) {
                     </button>)}
                 </div>
             })}
+            {filtered.length === 0 && <p className="docs-empty-filter">No chapters match "{query}".</p>}
         </aside>
 
         <article className="docs-article">
             <p className="section-eyebrow">{chapter.group}</p>
             <h1>{chapter.title}</h1>
-            <p>{chapter.description}</p>
+            <p className="docs-lead">{chapter.description}</p>
 
-            {chapter.sections.map((sec) => <section key={sec.id}>
+            {chapter.summary && chapter.summary.length > 0 && <div className="docs-summary-box">
+                <p className="docs-summary-label">Key Takeaways</p>
+                <ul className="docs-summary-list">
+                    {chapter.summary.map((pt) => <li key={pt}>
+                        <i className="ri-arrow-right-s-line" aria-hidden="true" />
+                        <span>{pt}</span>
+                    </li>)}
+                </ul>
+            </div>}
+
+            {castData && <div className="docs-cast-wrap">
+                <TermrecCastPlayer
+                    cast={castData}
+                    title={chapter.castTitle || chapter.title}
+                    autoplay={true}
+                    loop={true}
+                    fontSize={11}
+                />
+                <p className="termrec-caption">
+                    Recorded from real <code>upped</code> CLI output · Powered by <a href="https://github.com/KennethanCeyer/termrec" target="_blank" rel="noopener noreferrer">termrec</a> (.cast)
+                </p>
+            </div>}
+
+            {chapter.asset && <figure className="docs-visual-card">
+                {chapter.asset.lightSrc ? <ThemeAsset
+                    lightSrc={chapter.asset.lightSrc}
+                    darkSrc={chapter.asset.darkSrc}
+                    alt={chapter.asset.alt}
+                /> : <img
+                    src={chapter.asset.src}
+                    alt={chapter.asset.alt}
+                    className="docs-visual-img"
+                    loading="lazy"
+                />}
+                {chapter.asset.caption && <figcaption className="docs-visual-caption">{chapter.asset.caption}</figcaption>}
+            </figure>}
+
+            {chapter.simType && <DocsInlineSim type={chapter.simType} navigate={navigate} />}
+
+            {chapter.sections.map((sec) => <section key={sec.id} className="docs-section">
                 <h2 id={sec.id}>{sec.heading}</h2>
                 <p>{sec.body}</p>
                 {sec.code && <CodeBlock
@@ -116,7 +187,17 @@ export func DocsPage({ slug, navigate }) {
                     lang={sec.codeLang || "bash"}
                     code={sec.code}
                 />}
-                {sec.table && <div style={{ overflowX: "auto" }}>
+                {sec.output && <div className="docs-output-block">
+                    <div className="docs-output-head">
+                        <span className="docs-output-title">
+                            <i className="ri-check-double-line" aria-hidden="true" />
+                            <span>{sec.outputTitle || "Verified CLI Output"}</span>
+                        </span>
+                        <span className="docs-output-badge">Verified</span>
+                    </div>
+                    <pre className="docs-output-pre"><code>{sec.output}</code></pre>
+                </div>}
+                {sec.table && <div className="docs-table-scroll">
                     <table className="docs-table">
                         <thead>
                             <tr>
@@ -134,10 +215,63 @@ export func DocsPage({ slug, navigate }) {
                 </div>}
             </section>)}
 
+            {chapter.scenarios && <section className="docs-section">
+                <h2 id="scenarios">Individual vs Team Workspace Scenarios</h2>
+                <div className="docs-scenarios-grid">
+                    <div className="docs-scenario-card">
+                        <span className="docs-scenario-badge">
+                            <i className="ri-user-line" aria-hidden="true" />
+                            <span>{chapter.scenarios.solo.title}</span>
+                        </span>
+                        <p>{chapter.scenarios.solo.body}</p>
+                    </div>
+                    <div className="docs-scenario-card">
+                        <span className="docs-scenario-badge">
+                            <i className="ri-team-line" aria-hidden="true" />
+                            <span>{chapter.scenarios.team.title}</span>
+                        </span>
+                        <p>{chapter.scenarios.team.body}</p>
+                    </div>
+                </div>
+            </section>}
+
+            {chapter.pitfalls && chapter.pitfalls.length > 0 && <section className="docs-section">
+                <h2 id="pitfalls">Common Pitfalls & Safeguards</h2>
+                <div className="docs-pitfalls-list">
+                    {chapter.pitfalls.map((pf) => <div key={pf.title} className="docs-pitfall-card">
+                        <h3 className="docs-pitfall-title">
+                            <i className="ri-error-warning-line" aria-hidden="true" />
+                            <span>{pf.title}</span>
+                        </h3>
+                        <p className="docs-pitfall-detail">{pf.detail}</p>
+                        <p className="docs-pitfall-fix">
+                            <strong>Fix: </strong>
+                            <span>{pf.fix}</span>
+                        </p>
+                    </div>)}
+                </div>
+            </section>}
+
+            {relatedChapters.length > 0 && <section className="docs-section">
+                <h2 id="related-docs">Related Documentation</h2>
+                <div className="docs-related-grid">
+                    {relatedChapters.map((rc) => <button
+                        key={rc.slug}
+                        type="button"
+                        className="docs-related-card"
+                        onClick={() => goDoc(rc.slug)}
+                    >
+                        <span className="docs-related-group">{rc.group}</span>
+                        <span className="docs-related-title">{rc.title}</span>
+                        <span className="docs-related-desc">{rc.description}</span>
+                    </button>)}
+                </div>
+            </section>}
+
             <div className="docs-contrib-bar">
                 <a href={editUrl} className="docs-contrib-link" target="_blank" rel="noopener noreferrer">
                     <i className="ri-edit-line" aria-hidden="true" />
-                    <span>Edit this page on GitHub</span>
+                    <span>Edit docs on GitHub</span>
                     <i className="ri-arrow-right-up-line" aria-hidden="true" />
                 </a>
                 <a href={issueUrl} className="docs-contrib-link" target="_blank" rel="noopener noreferrer">
@@ -164,6 +298,9 @@ export func DocsPage({ slug, navigate }) {
             {chapter.sections.map((sec) => <a key={sec.id} href={"#" + sec.id} className="docs-toc-link">
                 {sec.heading}
             </a>)}
+            {chapter.scenarios && <a href="#scenarios" className="docs-toc-link">Solo vs Team Scenarios</a>}
+            {chapter.pitfalls && chapter.pitfalls.length > 0 && <a href="#pitfalls" className="docs-toc-link">Common Pitfalls</a>}
+            {relatedChapters.length > 0 && <a href="#related-docs" className="docs-toc-link">Related Documentation</a>}
             <a href={editUrl} className="docs-toc-edit" target="_blank" rel="noopener noreferrer">
                 <i className="ri-edit-line" aria-hidden="true" />
                 <span>Edit on GitHub</span>

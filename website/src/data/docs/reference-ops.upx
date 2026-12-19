@@ -1,0 +1,161 @@
+export const REFERENCE_OPS_CHAPTERS = [
+    {
+        slug: "cli-reference",
+        group: "Reference & Operations",
+        title: "CLI Reference",
+        description: "Complete command, flag, interactive shell, tab-completion, and environment variable reference for upped.",
+        summary: [
+            "Every command runs identically in your shell or inside the interactive upped prompt",
+            "Supports NO_COLOR / --no-color, --color, Levenshtein typo suggestions, and --json",
+            "Shell completion generators for bash, zsh, fish, and PowerShell"
+        ],
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run upped with no arguments to open the interactive shell with command history, or enable tab completion in zsh/bash so deep subcommands like upped cert audit verify are two keystrokes away."
+            },
+            team: {
+                title: "Team Workspace & CI",
+                body: "Combine UPPED_NONINTERACTIVE=1, NO_COLOR=1, UPPED_NO_UPDATE_CHECK=1, and --json flags for clean, machine-readable diagnostics and verification gates in CI pipelines."
+            }
+        },
+        pitfalls: [
+            {
+                title: "ANSI color escape codes leaking into CI log parsers",
+                detail: "Some pseudo-TTY CI runners advertise color support even when logs are parsed as plain text.",
+                fix: "Set NO_COLOR=1 in the environment or pass --no-color to any upped command."
+            },
+            {
+                title: "Mistyping a subcommand name",
+                detail: "upped includes built-in Levenshtein edit-distance matching across top-level commands and nested subcommands.",
+                fix: "Follow the printed \"Did you mean?\" suggestion or run upped help to list all groups."
+            }
+        ],
+        sections: [
+            {
+                id: "cli-help-output",
+                heading: "Verified Command Tree (upped help)",
+                body: "Every command group exposed by the native upped binary is listed below directly from upped help.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped --no-color help",
+                outputTitle: "Verified output (upped --no-color help)",
+                output: "upped  0.1.0 — ai dev extension kit\n────────────────────────────────────────────────────\n\nsetup & sync\n  init                                  initialize store and scan local agents\n  scan [agent]                          discover and generalize skills + MCP\n  learn [--dry-run]                     one lookup for new skills/memory, then private auto-sync\n  ls                                    list skills, MCP servers, packs, memory\n  sync [--public]                       sync to GitHub (private default if supported)\n  pull [owner/repo]                     pull kit and apply to this machine\n  apply [agent]                         install tracked bundle into local agents\n  plug [agent]                          attach upped skill + local MCP in one line\n  host [ls|set|clear]                   restrict skills, MCP, plugins, or packs to specific hosts\n\nextensions & versions\n  get <owner/repo>                      pull a public upped community extension (--hosts, --no-apply)\n  pack [ls|info|update]                 inspect or update installed extension packs\n  rm <pack>                             remove an installed community pack\n  tag <ver> / history / rollback <ref>  snapshot tags, commit log, and instant rollback\n\nrouting, comms, security & diagnostics\n  run <prompt> / route [ls|set|explain] priority routing, budgets, modes, and circuit breakers\n  comm <host|join|send|file|clip|...>   built-in upcom encrypted agent & peer comms\n  cert <add|issue|verify-x509|mtls|...> PKI X.509/mTLS/CSR, E2EE transfer, revoke, IP rules & audit\n  2fa <status|setup|confirm|recover>    optional RFC 6238 TOTP 2FA & salted recovery codes\n  mem / usage / doctor / audit / tune   memory, token spend, health checks, hash-chain verify & tuning\n  mcp / completion / upgrade / shell    stdio MCP server, completions, self-upgrade & interactive shell"
+            },
+            {
+                id: "command-categories",
+                heading: "Core Command Reference Table",
+                body: "Quick lookup across store management, routing, communication, PKI security, and diagnostics.",
+                table: {
+                    headers: ["Command", "Key Subcommands & Flags"],
+                    rows: [
+                        ["upped init / scan / ls", "Initialize store, re-scan local agents, list tracked items"],
+                        ["upped apply / plug / host", "--dry-run, [agent], --hosts patterns, host ls|set|clear|check"],
+                        ["upped learn / mem", "learn --dry-run|--no-sync|--auto on|off; mem add|ls|find|rm|export"],
+                        ["upped sync / pull / tag / rollback", "--public --accept-public, --repo name, --no-apply, tag/history/rollback"],
+                        ["upped get / pack / rm", "owner/repo@ref --hosts, pack ls|info|update --all, rm <pack>"],
+                        ["upped route / run / usage", "route set|explain|check|cb reset|window|fallback; run --safe|--auto|--sandbox|--yolo"],
+                        ["upped comm", "host --local|--web, join, send, file, clip, peers, inbox, code, doctor"],
+                        ["upped cert / 2fa / audit", "cert add|issue|verify-x509|csr|mtls|policy|share|recv|revoke|rotate|crl|lockdown|ip|access|doctor|audit; 2fa setup|confirm|recover; audit verify|--public"],
+                        ["upped doctor / tune / upgrade / completion", "doctor --fix, tune --apply, upgrade --check|--dry-run|--from-source, completion bash|zsh|fish|pwsh"]
+                    ]
+                }
+            },
+            {
+                id: "environment-variables",
+                heading: "Environment Variables",
+                body: "Override paths, hostnames, update checks, color output, and interactive prompts cleanly in scripts and CI.",
+                table: {
+                    headers: ["Variable", "Effect"],
+                    rows: [
+                        ["UPPED_HOME", "Override the default ~/.upped canonical store directory"],
+                        ["UPPED_HOST", "Override local hostname used when evaluating host-scoped glob rules"],
+                        ["UPPED_AGENT_BIN_<AGENT>", "Override an agent executable path (for example UPPED_AGENT_BIN_CLAUDE)"],
+                        ["UPPED_NONINTERACTIVE=1", "Disable interactive prompts in scripts and CI pipelines"],
+                        ["UPPED_NO_UPDATE_CHECK=1", "Disable cached 24h background update notifications"],
+                        ["UPPED_TOTP_CODE", "Provide a 6-digit TOTP or recovery code for 2FA-guarded cert actions"],
+                        ["NO_COLOR", "Disable ANSI terminal colors globally (also --no-color / --color)"]
+                    ]
+                }
+            }
+        ],
+        related: ["quick-start", "model-routing", "certs-mtls", "upgrading-troubleshooting"]
+    },
+    {
+        slug: "upgrading-troubleshooting",
+        group: "Reference & Operations",
+        title: "Upgrading & Troubleshooting",
+        description: "Upgrade upped in place with SHA-256 atomic binary swaps, diagnose agent/cert/route/comm issues with checklist doctors, and resolve common operational errors fast.",
+        summary: [
+            "Zero-latency 24h cached update check + atomic SHA-256 prebuilt binary swap",
+            "Checklist-style upped doctor prints [PASS]/[WARN]/[FAIL] with copyable fix commands",
+            "Dedicated diagnostics for certificates (cert doctor), routing (route check), and comms (comm doctor)"
+        ],
+        asset: {
+            src: "/assets/upgrade-demo.svg",
+            alt: "upped automatic update notice and in-place upgrade session",
+            caption: "Non-intrusive background update check (stderr on TTY only) and atomic in-place upgrade."
+        },
+        scenarios: {
+            solo: {
+                title: "Individual Developer",
+                body: "Run upped upgrade periodically to swap in the latest prebuilt binary with SHA-256 verification, and run upped doctor --fix whenever you install a new AI coding agent."
+            },
+            team: {
+                title: "Team Workspace & CI",
+                body: "Run upped doctor, upped route check, and upped cert audit verify as a single health gate after workstation provisioning or security policy changes."
+            }
+        },
+        pitfalls: [
+            {
+                title: "Update notices breaking JSON-RPC or piped scripts",
+                detail: "Background update notices are printed only to stderr on interactive TTYs and are automatically suppressed for upped mcp, --json, non-TTY pipes, CI, and GITHUB_ACTIONS.",
+                fix: "Set UPPED_NO_UPDATE_CHECK=1 (or UP_NO_UPDATE_CHECK=1 across all UP tools) if you want zero update checks on interactive shells too."
+            },
+            {
+                title: "Diagnostic warning with an actionable fix command",
+                detail: "Every [WARN] or [FAIL] row in upped doctor, upped cert doctor, upped route check, and upped comm doctor emits a structured error code and a concrete repair step.",
+                fix: "Run the printed fix: command (or pass --fix to upped doctor / upped cert doctor) and re-run the check to confirm 100/100."
+            }
+        ],
+        sections: [
+            {
+                id: "upgrade-in-place",
+                heading: "Check & Upgrade upped In Place",
+                body: "upped caches release metadata in ~/.config/upped/update-check.json (24h TTL) so daily CLI commands pay zero network latency. Running upped upgrade downloads the SHA-256 verified release archive and performs an atomic binary swap (or compiles from source via --from-source).",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped upgrade --check\nupped upgrade --dry-run\nupped upgrade\n\n# Or compile the latest release from source with up v0.4.2\nupped upgrade --from-source",
+                outputTitle: "Verified output (upped upgrade --dry-run)",
+                output: "ok   upped 0.1.0 is already up to date"
+            },
+            {
+                id: "checklist-doctor",
+                heading: "Checklist Diagnostics (upped doctor --fix)",
+                body: "upped doctor audits manifest validity, detected agents, MCP binary availability, unredacted secrets, memory token footprint, routing/host conflicts, certificate permissions & hash-chain integrity, and GitHub authentication — displaying a structured checklist table with exact repair commands.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "upped doctor\nupped doctor --fix",
+                outputTitle: "Verified output (upped doctor)",
+                output: "upped doctor  score 100/100\n────────────────────────────────────────────────────\n  STATUS   CHECK              DETAIL\n  ──────────────────────────────────────────────────\n  [PASS]   manifest           upped.json valid\n  [PASS]   agents             4 local agent environment(s) detected\n  [PASS]   mcp                1 MCP command(s) verified\n  [PASS]   secrets            no hardcoded secrets detected in tracked store\n  [PASS]   memory             prompt memory footprint ~35 tokens\n  [PASS]   routes             routing priorities and host rules conflict-free\n  [PASS]   github             gh authenticated (private repo available)\n  ──────────────────────────────────────────────────\n  summary        7 pass · 0 warn · 0 fail"
+            },
+            {
+                id: "troubleshooting-matrix",
+                heading: "Error Codes & Fast Remediation Matrix",
+                body: "Common diagnostic codes emitted by upped and their immediate fixes.",
+                table: {
+                    headers: ["Error / Warning Code", "Cause", "Immediate Fix"],
+                    rows: [
+                        ["[CERT_KEY_PERMS_UNSAFE]", "Private key, cert registry, or policy file wider than 0600", "upped cert doctor --fix (or chmod 600 <path>)"],
+                        ["[CERT_EXPIRING_SOON] / [CERT_EXPIRED]", "Certificate expires within 7 days or has already expired", "upped cert rotate <id> --ttl 2592000"],
+                        ["[CERT_SAN_MISMATCH]", "Target hostname does not match certificate DNS/IP SANs", "upped cert issue <name> --san <host>"],
+                        ["[ROUTE_PRIORITY_CONFLICT]", "Two enabled routes share priority and overlapping tags", "upped route set <agent> --priority <n> && upped route check"],
+                        ["[COMM_TCP_BIND_FAILED]", "Selected upcom TCP port is already in use or blocked", "Use --local for zero-port AF_UNIX IPC or pick --port <free>"],
+                        ["BLOCKED_SECRETS", "Stage 1 public audit detected raw token or private key", "upped audit --public --fix && upped audit --public"]
+                    ]
+                }
+            }
+        ],
+        related: ["installation", "sync-backup", "certs-mtls", "cli-reference"]
+    }
+]

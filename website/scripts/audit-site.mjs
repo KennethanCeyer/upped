@@ -146,12 +146,45 @@ async function main() {
     }
   }
 
-  // 4. Verify all website docs code snippets (valid JSON, valid upped subcommands)
+  // 4. Verify all website docs code snippets, Docs Standard v2 structure, outputs, assets, and related links
   const docsMod = await import(pathToFileURL(path.join(ssrDir, "data/docs.js")).href);
   let checkedJson = 0;
   let checkedCmds = 0;
+  let checkedOutputs = 0;
+  const chapterSlugs = new Set(docsMod.DOC_CHAPTERS.map((c) => c.slug));
+  if (docsMod.DOC_CHAPTERS.length < 15) {
+    fail(`Expected >= 15 single-concept doc chapters, found ${docsMod.DOC_CHAPTERS.length}`);
+  }
   for (const ch of docsMod.DOC_CHAPTERS) {
+    if (!ch.scenarios || !ch.scenarios.solo || !ch.scenarios.team) {
+      fail(`Doc chapter '${ch.slug}' missing solo/team scenarios.`);
+    }
+    if (!ch.pitfalls || ch.pitfalls.length < 2) {
+      fail(`Doc chapter '${ch.slug}' must include at least 2 pitfalls.`);
+    }
+    if (!ch.related || ch.related.length < 2 || ch.related.length > 4) {
+      fail(`Doc chapter '${ch.slug}' must link 2-4 related docs.`);
+    } else {
+      for (const relSlug of ch.related) {
+        if (!chapterSlugs.has(relSlug)) {
+          fail(`Doc chapter '${ch.slug}' references unknown related slug '${relSlug}'.`);
+        }
+      }
+    }
+    if (ch.asset) {
+      for (const srcKey of ["src", "lightSrc", "darkSrc"]) {
+        if (ch.asset[srcKey]) {
+          const target = path.join(distDir, ch.asset[srcKey].replace(/^\/+/, ""));
+          if (!fs.existsSync(target)) {
+            fail(`Missing doc asset '${ch.asset[srcKey]}' referenced in docs/${ch.slug}`);
+          }
+        }
+      }
+    }
     for (const sec of ch.sections || []) {
+      if (sec.output && sec.output.trim().length > 0) {
+        checkedOutputs++;
+      }
       if (!sec.code) continue;
       const lang = sec.codeLang || "bash";
       if (lang === "json") {
@@ -163,7 +196,7 @@ async function main() {
         }
       } else if (lang === "bash") {
         for (const line of sec.code.split("\n")) {
-          const m = line.trim().match(/^upped\s+([a-z0-9_-]+)/);
+          const m = line.trim().match(/^upped\s+(?:--(?:no-color|color)\s+)*([a-z0-9_-]+)/);
           if (m) {
             checkedCmds++;
             if (!VALID_UPPED_SUBCMDS.has(m[1])) {
@@ -173,6 +206,9 @@ async function main() {
         }
       }
     }
+  }
+  if (checkedOutputs < 15) {
+    fail(`Expected >= 15 verified CLI output blocks across docs, found ${checkedOutputs}.`);
   }
 
   // 5. Verify README.md and docs/*.md JSON blocks, upped subcommands, and relative links
@@ -240,7 +276,7 @@ async function main() {
   }
 
   console.log(
-    `[audit-site] checked ${cssFiles.length} CSS file(s), ${htmlFiles.length} HTML route(s), ${checkedJson} JSON snippet(s), ${checkedCmds} CLI snippet(s), ${textFiles.length} doc/source file(s), ${entityRes.jsCount} JS bundle/SSR file(s).`
+    `[audit-site] checked ${cssFiles.length} CSS file(s), ${htmlFiles.length} HTML route(s), ${docsMod.DOC_CHAPTERS.length} doc chapter(s), ${checkedOutputs} verified output(s), ${checkedJson} JSON snippet(s), ${checkedCmds} CLI snippet(s), ${textFiles.length} doc/source file(s), ${entityRes.jsCount} JS bundle/SSR file(s).`
   );
   reportAndExit();
 }
