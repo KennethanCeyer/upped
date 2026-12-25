@@ -324,20 +324,20 @@ func storeRemovePack(packId: str) -> bool {
     if !packs.has(packId) { return false }
     p = packs.get(packId)
 
-    rmSkills = Map<str, bool>()
+    rmSkills = Set<str>()
     pskills = p.get("skills")
     for i in range(pskills.len()) {
         sn = sanitizeName(pskills.at(i).asStr())
-        rmSkills[sn] = true
+        rmSkills.add(sn)
         sp = path.join(path.join(uppedSkillsDir(), sn), "SKILL.md")
         if file.exists(sp) { file.remove(sp) }
     }
 
-    rmMcps = Map<str, bool>()
+    rmMcps = Set<str>()
     pmcps = p.get("mcp")
     for i in range(pmcps.len()) {
         mn = sanitizeName(pmcps.at(i).asStr())
-        rmMcps[mn] = true
+        rmMcps.add(mn)
         mp = path.join(uppedMcpDir(), mn + ".json")
         if file.exists(mp) { file.remove(mp) }
     }

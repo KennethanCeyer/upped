@@ -4,7 +4,6 @@ import os
 import file
 import path
 import json
-import process
 import term
 import shellQuote, isWindows, removeDirTree from paths
 import RouteRule, routeDefaultConfig, routeLoadConfig, routeSaveConfig, routeNormalizeMode, routeModeArgs, routeBuildCommand, routeExecute, routeExecuteTagged, routeUpsertRule, routeSetEnabled, routeSetWindow, routeSetFallback, routeSetTags from router
@@ -38,7 +37,7 @@ func writeMockAgent(scriptPath: str, tag: str, exitCode: int) {
     } else {
         body = "#!/usr/bin/env sh\necho \"AGENT=" + tag + " ARGS=$*\"\nexit " + str(exitCode) + "\n"
         file.writeAll(scriptPath, body)
-        process.exec("chmod +x " + shellQuote(scriptPath))
+        _ = file.chmod(scriptPath, 0o755)
     }
 }
 

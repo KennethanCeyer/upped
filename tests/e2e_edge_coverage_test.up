@@ -77,7 +77,7 @@ func writeMockRouteScript(p: str, logFile: str, tag: str, reply: str, exitCode: 
             body += "echo '" + reply + "'\n"
         }
         file.writeAll(p, body)
-        process.exec("chmod +x " + shellQuote(p))
+        _ = file.chmod(p, 0o755)
     }
 }
 
@@ -133,7 +133,7 @@ func makeFakeGhScript(p: str, mode: str) {
         script += "fi\n"
         script += "exit 0\n"
         file.writeAll(p, script)
-        process.exec("chmod +x " + shellQuote(p))
+        _ = file.chmod(p, 0o755)
     }
 }
 

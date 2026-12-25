@@ -71,7 +71,7 @@ export const GETTING_STARTED_CHAPTERS = [
         slug: "installation",
         group: "Getting Started",
         title: "Installation",
-        description: "Install the standalone upped binary via curl, wget, or source build with up v0.5.0, verify SHA-256 checksums, and enable shell completions.",
+        description: "Install the standalone upped binary via curl, wget, or source build with up v0.5.1, verify SHA-256 checksums, and enable shell completions.",
         summary: [
             "Prebuilt native binaries for Linux x86_64, macOS arm64, and Windows x86_64",
             "Automatic SHA-256 checksum verification with clean --from-source fallback",
@@ -118,11 +118,11 @@ export const GETTING_STARTED_CHAPTERS = [
             },
             {
                 id: "build-from-source",
-                heading: "Build From Source with Standalone up v0.5.0",
-                body: "upped is written in up and compiles to a zero-dependency native binary using standalone up v0.5.0 (which bundles LLVM 18 and LLD 18 internally — no external C or Zig toolchain needed).",
+                heading: "Build From Source with Standalone up v0.5.1",
+                body: "upped is written in up and compiles to a zero-dependency native binary using standalone up v0.5.1 (which bundles LLVM 18 and LLD 18 internally — no external C or Zig toolchain needed).",
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.0/install.sh | UP_VERSION=0.5.0 sh\ngit clone https://github.com/KennethanCeyer/upped.git\ngit clone --depth 1 https://github.com/KennethanCeyer/upcom.git\ngit clone --depth 1 https://github.com/KennethanCeyer/uplift.git\ncd upped\nup build -O2 -o ~/.local/bin/upped src/main.up"
+                code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.1/install.sh | UP_VERSION=0.5.1 sh\ngit clone https://github.com/KennethanCeyer/upped.git\ngit clone --depth 1 https://github.com/KennethanCeyer/upcom.git\ngit clone --depth 1 https://github.com/KennethanCeyer/uplift.git\ncd upped\nup build -O2 -o ~/.local/bin/upped src/main.up"
             },
             {
                 id: "shell-completions",

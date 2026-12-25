@@ -5,7 +5,6 @@ import file
 import path
 import json
 import time
-import process
 import term
 import uppedRoot, uppedCertFilesDir, uppedCertAuditFile, fileModeOctal, isWindows, shellQuote, removeDirTree, writePrivateFileAtomic, writePrivateHexAtomic from paths
 import certAuditAppend, certAuditVerify, certAuditReadAll from cert_audit
@@ -98,7 +97,7 @@ func makeMockAgentScript(dir: str, name: str, exitCode: int, outText: str, count
     p = path.join(dir, name + ".sh")
     body = "#!/bin/sh\necho hit >> " + shellQuote(counterFile) + "\necho " + shellQuote(outText) + "\nexit " + str(exitCode) + "\n"
     file.writeAll(p, body)
-    process.exec("chmod +x " + shellQuote(p))
+    _ = file.chmod(p, 0o755)
     return p
 }
 

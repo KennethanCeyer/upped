@@ -275,10 +275,6 @@ func ipMatchesCidr(remoteIp: str, cidr: str) -> bool {
     return false
 }
 
-func ipStrLess(a: str, b: str) -> bool {
-    return a < b
-}
-
 func ipRuleBeats(cand: IpRule, best: IpRule) -> bool {
     if cand.priority != best.priority {
         return cand.priority < best.priority
@@ -287,7 +283,7 @@ func ipRuleBeats(cand: IpRule, best: IpRule) -> bool {
     if cand.action != best.action {
         return cand.action == "deny"
     }
-    return ipStrLess(cand.id, best.id)
+    return cand.id < best.id
 }
 
 func ipEvalRules(rules: List<IpRule>, defaultPolicy: str, remoteIp: str, nowSec: int) -> IpEvalResult {

@@ -69,7 +69,7 @@ fi
 exit 0
 """
         file.writeAll(scriptPath, body)
-        process.exec("chmod +x " + shellQuote(scriptPath))
+        _ = file.chmod(scriptPath, 0o755)
     }
 }
 
@@ -216,7 +216,7 @@ test "git versioning tag, history, and rollback restore prior state" {
         file.writeAll(ghEmpty, "@exit /b 0\r\n")
     } else {
         file.writeAll(ghEmpty, "#!/usr/bin/env bash\nexit 0\n")
-        process.exec("chmod +x " + shellQuote(ghEmpty))
+        _ = file.chmod(ghEmpty, 0o755)
     }
     os.setEnv("UPPED_GH_BIN", ghEmpty)
     tNoAuth = syncCheckPrivateTier()
@@ -229,7 +229,7 @@ test "git versioning tag, history, and rollback restore prior state" {
         file.writeAll(gh401, "@echo {\"message\":\"Bad credentials\",\"status\":\"401\"}\r\n")
     } else {
         file.writeAll(gh401, "#!/usr/bin/env bash\necho '{\"message\":\"Bad credentials\",\"status\":\"401\"}'\n")
-        process.exec("chmod +x " + shellQuote(gh401))
+        _ = file.chmod(gh401, 0o755)
     }
     os.setEnv("UPPED_GH_BIN", gh401)
     t401 = syncCheckPrivateTier()
@@ -241,7 +241,7 @@ test "git versioning tag, history, and rollback restore prior state" {
         file.writeAll(ghPol, "@echo {\"login\":\"orguser\",\"private_allowed\":false}\r\n")
     } else {
         file.writeAll(ghPol, "#!/usr/bin/env bash\necho '{\"login\":\"orguser\",\"private_allowed\":false}'\n")
-        process.exec("chmod +x " + shellQuote(ghPol))
+        _ = file.chmod(ghPol, 0o755)
     }
     os.setEnv("UPPED_GH_BIN", ghPol)
     tPol = syncCheckPrivateTier()

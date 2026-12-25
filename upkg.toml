@@ -6,7 +6,7 @@ description = "AI dev extension kit: unified skills, local MCP, prompt memory, b
 license = "Apache-2.0"
 
 [toolchain]
-up = "0.5.0"
+up = "0.5.1"
 
 [dependencies]
 upcom = "../upcom"

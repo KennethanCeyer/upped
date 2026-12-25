@@ -26,7 +26,7 @@ fi
 exit 1
 """
         file.writeAll(scriptPath, body)
-        process.exec("chmod +x " + shellQuote(scriptPath))
+        _ = file.chmod(scriptPath, 0o755)
     }
 }
 

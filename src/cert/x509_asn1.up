@@ -1,6 +1,7 @@
 # Pure-Up PEM/Base64 decoder and ASN.1/DER parser for X.509v3 certificates, PKCS#10 CSRs, and X.509 CRLs
 
 import date
+import encoding
 
 class DerElem {
     ok: bool
@@ -128,42 +129,17 @@ class X509ParsedCrl {
     }
 }
 
-func b64Val(b: int) -> int {
-    if b >= 65 && b <= 90 { return b - 65 }
-    if b >= 97 && b <= 122 { return b - 71 }
-    if b >= 48 && b <= 57 { return b + 4 }
-    if b == 43 { return 62 }
-    if b == 47 { return 63 }
-    return -1
-}
-
 func b64DecodeBytes(raw: str) -> List<int> {
     out = List<int>()
-    quad = [0, 0, 0, 0]
-    qLen = 0
-    pad = 0
-    for i in range(len(raw)) {
-        b = raw.byteAt(i)
-        if b == 61 {
-            pad += 1
-            quad[qLen] = 0
-            qLen += 1
-        } else {
-            v = b64Val(b)
-            if v < 0 { continue }
-            quad[qLen] = v
-            qLen += 1
+    clean = raw.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "")
+    if clean == "" { return out }
+    try {
+        dec = encoding.base64DecodeBytes(clean)
+        for i in range(dec.len()) {
+            out.push(dec.get(i))
         }
-        if qLen == 4 {
-            v0 = (quad[0] << 2) | (quad[1] >> 4)
-            v1 = ((quad[1] & 15) << 4) | (quad[2] >> 2)
-            v2 = ((quad[2] & 3) << 6) | quad[3]
-            out.push(v0 & 255)
-            if pad < 2 { out.push(v1 & 255) }
-            if pad < 1 { out.push(v2 & 255) }
-            qLen = 0
-            pad = 0
-        }
+    } catch {
+        out.clear()
     }
     return out
 }

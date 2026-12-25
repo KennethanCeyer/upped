@@ -54,7 +54,7 @@ func deepWriteMockScript(scriptPath: str, unixBody: str, winBody: str) {
         file.writeAll(scriptPath, "@echo off\r\n" + winBody + "\r\n")
     } else {
         file.writeAll(scriptPath, "#!/usr/bin/env sh\n" + unixBody + "\n")
-        process.exec("chmod +x " + shellQuote(scriptPath))
+        _ = file.chmod(scriptPath, 0o755)
     }
 }
 

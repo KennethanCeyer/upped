@@ -437,11 +437,13 @@ func mcpHandleRequest(raw: str) -> str {
     return out
 }
 
-@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "poll")
+const MCP_POSIX_LIB = "libc.so.6|libSystem.B.dylib"
+
+@c.extern(lib = MCP_POSIX_LIB, sym = "poll")
 func mcpPosixPoll(fds: Ptr, nfds: int32, timeoutMs: int32) -> int32
 
 func mcpStdinReady(timeoutMs: int) -> bool {
-    if os.platform().toLower().contains("win") || !c.has_sym("libc.so.6|libSystem.B.dylib", "poll") {
+    if os.platform().toLower().contains("win") || !c.has_sym(MCP_POSIX_LIB, "poll") {
         return true
     }
     buf = c.alloc(8)

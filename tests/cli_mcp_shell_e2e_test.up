@@ -67,7 +67,7 @@ func writeE2eGhMock(scriptPath: str, bareRemote: str, login: str, privRepos: str
             "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"view\" ]; then exit 1; fi\n" +
             "if [ \"$1\" = \"repo\" ] && [ \"$2\" = \"create\" ]; then src=\"\"; for a in \"$@\"; do case \"$a\" in --source=*) src=\"${a#--source=}\";; esac; done; git -C \"$src\" remote add origin " + shellQuote(bareRemote) + "; git -C \"$src\" push -q -u origin HEAD; exit 0; fi\n"
         file.writeAll(scriptPath, body)
-        process.exec("chmod +x " + shellQuote(scriptPath))
+        _ = file.chmod(scriptPath, 0o755)
     }
 }
 

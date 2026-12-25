@@ -5,12 +5,13 @@ import os
 import file
 import path
 import time
-import process
 
-@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "access")
+const PATHS_POSIX_LIB = "libc.so.6|libSystem.B.dylib"
+
+@c.extern(lib = PATHS_POSIX_LIB, sym = "access")
 func pathsPosixAccess(p: str, mode: int32) -> int32
 
-@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "umask")
+@c.extern(lib = PATHS_POSIX_LIB, sym = "umask")
 func pathsPosixUmask(mask: int32) -> int32
 
 func isWindows() -> bool {
@@ -155,7 +156,7 @@ func writePrivateFileAtomic(destPath: str, content: str) -> bool {
     parent = path.dir(destPath)
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
-    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
+    if !isWindows() && c.has_sym(PATHS_POSIX_LIB, "umask") {
         oldMask = pathsPosixUmask(0o077)
         wOk = file.writeAll(tmpPath, content) >= 0
         if wOk { setPrivateFilePerms(tmpPath) }
@@ -175,7 +176,7 @@ func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
     parent = path.dir(destPath)
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
-    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
+    if !isWindows() && c.has_sym(PATHS_POSIX_LIB, "umask") {
         oldMask = pathsPosixUmask(0o077)
         wOk = file.writeHex(tmpPath, rawHex) >= 0
         if wOk { setPrivateFilePerms(tmpPath) }
@@ -198,18 +199,13 @@ func setFileMode(filePath: str, modeInt: int32) -> bool {
 
 func fileModeOctal(filePath: str) -> str {
     if isWindows() || !file.exists(filePath) { return "" }
-    plat = os.platform().toLower()
-    res = process.run(["stat", "-c", "%a", filePath])
-    if plat == "macos" || plat == "darwin" {
-        res = process.run(["stat", "-f", "%Lp", filePath])
-    }
-    raw = res.stdout().trim()
-    sb = StrBuf()
-    for i in range(len(raw)) {
-        b = raw.byteAt(i)
-        if b >= 48 && b <= 55 { sb.appendByte(byte(b)) }
-    }
-    return sb.str()
+    m = file.mode(filePath)
+    if m < 0 { return "" }
+    perm = m & 0o777
+    d0 = (perm >> 6) & 7
+    d1 = (perm >> 3) & 7
+    d2 = perm & 7
+    return str(d0) + str(d1) + str(d2)
 }
 
 func fileModeIsPrivate(modeOctal: str) -> bool {
@@ -275,7 +271,7 @@ func execBin(bin: str) -> str {
 func pathsIsExecutableFile(p: str) -> bool {
     if !file.exists(p) || file.isDir(p) { return false }
     if isWindows() { return true }
-    if c.has_sym("libc.so.6|libSystem.B.dylib", "access") {
+    if c.has_sym(PATHS_POSIX_LIB, "access") {
         return pathsPosixAccess(p, 1) == 0
     }
     return true
@@ -299,9 +295,6 @@ func removeDirTree(dirPath: str) {
     if dirPath.trim() == "" { return }
     if !file.exists(dirPath) { return }
     _ = file.removeAll(dirPath)
-    if isWindows() && file.exists(dirPath) {
-        _ = process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
-    }
 }
 
 func copyDirTree(srcDir: str, dstDir: str) -> bool {
