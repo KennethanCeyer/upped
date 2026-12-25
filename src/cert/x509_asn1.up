@@ -1,5 +1,7 @@
 # Pure-Up PEM/Base64 decoder and ASN.1/DER parser for X.509v3 certificates, PKCS#10 CSRs, and X.509 CRLs
 
+import date
+
 class DerElem {
     ok: bool
     tag: int
@@ -266,16 +268,7 @@ func derOidToSigAlg(oid: str) -> str {
 }
 
 func derDaysFromCivil(y: int, m: int, d: int) -> int {
-    yr = y
-    if m <= 2 { yr -= 1 }
-    era = yr / 400
-    if yr < 0 { era = (yr - 399) / 400 }
-    yoe = yr - era * 400
-    mp = m - 3
-    if m <= 2 { mp = m + 9 }
-    doy = (153 * mp + 2) / 5 + d - 1
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-    return era * 146097 + doe - 719468
+    return date.of(y, m, d, 0, 0, 0).unix() / 86400
 }
 
 func derDecodeTimeEpoch(buf: List<int>, el: DerElem) -> int {
@@ -289,7 +282,7 @@ func derDecodeTimeEpoch(buf: List<int>, el: DerElem) -> int {
         ho = s.slice(6, 8).toInt()
         mi = s.slice(8, 10).toInt()
         sc = s.slice(10, 12).toInt()
-        return derDaysFromCivil(yr, mo, da) * 86400 + ho * 3600 + mi * 60 + sc
+        return date.of(yr, mo, da, ho, mi, sc).unix()
     }
     if el.tag == 24 && len(s) >= 14 {
         yr = s.slice(0, 4).toInt()
@@ -298,7 +291,7 @@ func derDecodeTimeEpoch(buf: List<int>, el: DerElem) -> int {
         ho = s.slice(8, 10).toInt()
         mi = s.slice(10, 12).toInt()
         sc = s.slice(12, 14).toInt()
-        return derDaysFromCivil(yr, mo, da) * 86400 + ho * 3600 + mi * 60 + sc
+        return date.of(yr, mo, da, ho, mi, sc).unix()
     }
     return 0
 }

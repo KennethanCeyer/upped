@@ -4,7 +4,7 @@ import os
 import file
 import path
 import json
-import process
+import crypto
 
 const UPPED_CURRENT_VERSION = "0.1.0"
 const UPPED_DEFAULT_REPO = "KennethanCeyer/upped"
@@ -143,14 +143,7 @@ func uppedUpdDetectOs() -> str {
 func uppedUpdDetectArch(osName: str) -> str {
     ov = os.env("UPPED_TEST_ARCH")
     if ov != "" { return uppedUpdNormalizeArch(osName, ov) }
-    if osName == "windows" {
-        pa = os.env("PROCESSOR_ARCHITECTURE")
-        if pa != "" { return uppedUpdNormalizeArch(osName, pa) }
-        return "x86_64"
-    }
-    raw = process.capture("uname -m 2>/dev/null").trim()
-    if raw == "" { return "x86_64" }
-    return uppedUpdNormalizeArch(osName, raw)
+    return uppedUpdNormalizeArch(osName, os.arch())
 }
 
 func uppedUpdAssetName(tag: str, osName: str, archName: str) -> str {
@@ -163,10 +156,8 @@ func uppedUpdBinName(osName: str) -> str {
 }
 
 func uppedUpdHomeDir() -> str {
-    h = os.env("HOME")
+    h = os.homeDir()
     if h != "" { return h }
-    u = os.env("USERPROFILE")
-    if u != "" { return u }
     return os.cwd()
 }
 
@@ -327,35 +318,8 @@ func uppedUpdParseSha256Sums(text: str, filename: str) -> str {
     return ""
 }
 
-func uppedUpdExtractHex64(raw: str) -> str {
-    lines = raw.split("\n")
-    for i in range(len(lines)) {
-        cand = lines[i].trim().replace(" ", "").replace("\r", "").toLower()
-        if len(cand) == 64 {
-            ok = true
-            for j in range(64) {
-                b = cand.byteAt(j)
-                if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { ok = false; break }
-            }
-            if ok { return cand }
-        }
-        sp = lines[i].trim().indexOf(" ")
-        if sp == 64 { return lines[i].trim().readN(0, 64).toStr().toLower() }
-    }
-    return ""
-}
-
 func uppedUpdComputeFileSha256(filePath: str) -> str {
-    if os.platform() == "windows" {
-        out = process.capture("certutil -hashfile \"" + filePath.replace("/", "\\") + "\" SHA256 2>NUL")
-        h = uppedUpdExtractHex64(out)
-        if h != "" { return h }
-        return uppedUpdExtractHex64(process.capture("sha256sum \"" + filePath.replace("\\", "/") + "\" 2>NUL"))
-    }
-    q = uppedUpdShellQuote(filePath)
-    out = process.capture("sha256sum " + q + " 2>/dev/null")
-    if out.trim() == "" { out = process.capture("shasum -a 256 " + q + " 2>/dev/null") }
-    return uppedUpdExtractHex64(out)
+    return crypto.sha256File(filePath)
 }
 
 func uppedUpdLoadCache(cachePath: str) -> UppedCacheState {

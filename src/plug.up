@@ -123,8 +123,7 @@ func plugCodexToml(tomlPath: str, binCmd: str) {
         existing = file.readAll(tomlPath)
     }
     cleaned = plugStripCodexTomlSection(existing)
-    escapedBin = binCmd.replace("\\", "\\\\").replace("\"", "\\\"")
-    block = "[mcp_servers.upped]\ncommand = \"" + escapedBin + "\"\nargs = [\"mcp\"]\n"
+    block = "[mcp_servers.upped]\ncommand = " + json.quote(binCmd) + "\nargs = [\"mcp\"]\n"
     finalText = block
     if cleaned != "" {
         finalText = cleaned + "\n\n" + block

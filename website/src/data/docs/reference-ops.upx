@@ -125,7 +125,7 @@ export const REFERENCE_OPS_CHAPTERS = [
                 body: "upped caches release metadata in ~/.config/upped/update-check.json (24h TTL) so daily CLI commands pay zero network latency. Running upped upgrade downloads the SHA-256 verified release archive and performs an atomic binary swap (or compiles from source via --from-source).",
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: "upped upgrade --check\nupped upgrade --dry-run\nupped upgrade\n\n# Or compile the latest release from source with up v0.4.2\nupped upgrade --from-source",
+                code: "upped upgrade --check\nupped upgrade --dry-run\nupped upgrade\n\n# Or compile the latest release from source with up v0.5.0\nupped upgrade --from-source",
                 outputTitle: "Verified output (upped upgrade --dry-run)",
                 output: "ok   upped 0.1.0 is already up to date"
             },

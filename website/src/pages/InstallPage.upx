@@ -22,7 +22,7 @@ upped plug cursor
 upped plug copilot
 upped plug opencode`
 
-const MANUAL_BUILD = `curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.2/install.sh | UP_VERSION=0.4.2 sh
+const MANUAL_BUILD = `curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.0/install.sh | UP_VERSION=0.5.0 sh
 git clone https://github.com/KennethanCeyer/upped.git
 git clone --depth 1 https://github.com/KennethanCeyer/upcom.git
 git clone --depth 1 https://github.com/KennethanCeyer/uplift.git
@@ -109,7 +109,7 @@ export func InstallPage({ navigate }) {
                     <h2 className="install-step-title">Manual Installation and Direct Control</h2>
                 </div>
                 <p style={{ color: "var(--text-secondary)" }}>
-                    Build from source with standalone <code className="inline-code">up v0.4.2</code> (self-contained with embedded LLVM 18 + LLD 18; no external C or Zig compiler required) alongside the lightweight <code className="inline-code">upcom</code> and <code className="inline-code">uplift</code> dependencies, copy <code className="inline-code">SKILL.md</code> into your agent's skills directory, and register <code className="inline-code">upped mcp</code> explicitly in your agent JSON config.
+                    Build from source with standalone <code className="inline-code">up v0.5.0</code> (self-contained with embedded LLVM 18 + LLD 18; no external C or Zig compiler required) alongside the lightweight <code className="inline-code">upcom</code> and <code className="inline-code">uplift</code> dependencies, copy <code className="inline-code">SKILL.md</code> into your agent's skills directory, and register <code className="inline-code">upped mcp</code> explicitly in your agent JSON config.
                 </p>
 
                 <CodeBlock title="build from source" lang="bash" code={MANUAL_BUILD} />

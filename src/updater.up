@@ -43,18 +43,16 @@ func uppedUpdFetchText(url: str) -> str {
     if os.platform() == "windows" {
         return process.capture("curl.exe -fsSL --connect-timeout 3 --max-time 8 -H \"Accept: application/vnd.github+json\" -H \"User-Agent: upped\" \"" + url.replace("'", "''") + "\" 2>NUL")
     }
-    q = uppedUpdShellQuote(url)
-    out = process.capture("curl -fsSL --connect-timeout 3 --max-time 8 -H 'Accept: application/vnd.github+json' -H 'User-Agent: upped' " + q + " 2>/dev/null")
-    if out != "" { return out }
-    return process.capture("wget -qO- --timeout=5 --header='Accept: application/vnd.github+json' --header='User-Agent: upped' " + q + " 2>/dev/null")
+    r1 = process.run(["curl", "-fsSL", "--connect-timeout", "3", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: upped", url])
+    if r1.ok() && r1.stdout() != "" { return r1.stdout() }
+    r2 = process.run(["wget", "-qO-", "--timeout=5", "--header=Accept: application/vnd.github+json", "--header=User-Agent: upped", url])
+    if r2.ok() { return r2.stdout() }
+    return ""
 }
 
 func uppedUpdCopyFile(srcPath: str, destPath: str) -> bool {
     if srcPath == "" || destPath == "" || !file.exists(srcPath) || file.isDir(srcPath) { return false }
-    if os.platform() == "windows" {
-        return process.exec("copy /Y \"" + srcPath.replace("/", "\\") + "\" \"" + destPath.replace("/", "\\") + "\" >NUL 2>&1") == 0 && file.exists(destPath)
-    }
-    return process.exec("cp -f " + uppedUpdShellQuote(srcPath) + " " + uppedUpdShellQuote(destPath) + " >/dev/null 2>&1") == 0 && file.exists(destPath)
+    return file.copy(srcPath, destPath)
 }
 
 func uppedUpdDownloadFile(url: str, destPath: str) -> bool {
@@ -64,10 +62,10 @@ func uppedUpdDownloadFile(url: str, destPath: str) -> bool {
     if os.platform() == "windows" {
         return process.exec("curl.exe -fsSL --connect-timeout 5 --max-time 60 -o \"" + destPath.replace("/", "\\") + "\" \"" + url + "\" >NUL 2>&1") == 0 && file.exists(destPath)
     }
-    if process.exec("curl -fsSL --connect-timeout 5 --max-time 60 -o " + uppedUpdShellQuote(destPath) + " " + uppedUpdShellQuote(url) + " >/dev/null 2>&1") == 0 && file.exists(destPath) {
+    if process.run(["curl", "-fsSL", "--connect-timeout", "5", "--max-time", "60", "-o", destPath, url]).ok() && file.exists(destPath) {
         return true
     }
-    return process.exec("wget -qO " + uppedUpdShellQuote(destPath) + " " + uppedUpdShellQuote(url) + " >/dev/null 2>&1") == 0 && file.exists(destPath)
+    return process.run(["wget", "-qO", destPath, url]).ok() && file.exists(destPath)
 }
 
 func uppedUpdRefreshCacheSync(cachePath: str, nowSec: int) -> UppedCacheState {
@@ -128,8 +126,7 @@ func uppedUpdMaybeNotify(args: List<str>) -> bool {
 
 func uppedUpdRemoveTree(dirPath: str) -> nil {
     if dirPath == "" || !file.exists(dirPath) { return }
-    if os.platform() == "windows" { _ = process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1") }
-    else { _ = process.exec("rm -rf " + uppedUpdShellQuote(dirPath)) }
+    _ = file.removeAll(dirPath)
 }
 
 func uppedUpdExtractArchive(archivePath: str, destDir: str) -> bool {
@@ -138,12 +135,12 @@ func uppedUpdExtractArchive(archivePath: str, destDir: str) -> bool {
         if os.platform() == "windows" {
             return process.exec("powershell -NoProfile -Command \"Expand-Archive -Force -LiteralPath '" + archivePath.replace("/", "\\").replace("'", "''") + "' -DestinationPath '" + destDir.replace("/", "\\").replace("'", "''") + "'\" >NUL 2>&1") == 0
         }
-        return process.exec("unzip -oq " + uppedUpdShellQuote(archivePath) + " -d " + uppedUpdShellQuote(destDir) + " >/dev/null 2>&1") == 0
+        return process.run(["unzip", "-oq", archivePath, "-d", destDir]).ok()
     }
     if os.platform() == "windows" {
         return process.exec("cd /d \"" + path.dir(archivePath).replace("/", "\\") + "\" && C:\\Windows\\System32\\tar.exe -xzf \"" + path.base(archivePath) + "\" -C \"" + destDir.replace("/", "\\") + "\" >NUL 2>&1") == 0
     }
-    return process.exec("tar -xzf " + uppedUpdShellQuote(archivePath) + " -C " + uppedUpdShellQuote(destDir) + " >/dev/null 2>&1") == 0
+    return process.run(["tar", "-xzf", archivePath, "-C", destDir]).ok()
 }
 
 func uppedUpdLocateExtractedBin(extractDir: str, osName: str) -> str {
@@ -171,7 +168,7 @@ func uppedUpdAtomicInstallBin(srcBin: str, installDir: str, osName: str) -> str 
     staged = dest + ".new." + str(os.pid())
     if !uppedUpdCopyFile(srcBin, staged) { return "" }
     if osName != "windows" {
-        _ = process.exec("chmod +x " + uppedUpdShellQuote(staged))
+        _ = file.chmod(staged, 0o755)
         if !file.rename(staged, dest) { _ = file.remove(staged); return "" }
         return dest
     }
@@ -201,9 +198,10 @@ func uppedUpdBuildFromSource(targetTag: str, installDir: str, osName: str) -> st
     cloneOk = false
     if file.exists(repoUrl) && file.isDir(repoUrl) {
         if osName == "windows" { cloneOk = process.exec("xcopy /E /I /Q /Y \"" + repoUrl.replace("/", "\\") + "\" \"" + srcDir.replace("/", "\\") + "\" >NUL 2>&1") == 0 }
-        else { cloneOk = process.exec("cp -R " + uppedUpdShellQuote(repoUrl) + " " + uppedUpdShellQuote(srcDir)) == 0 }
+        else { cloneOk = process.run(["cp", "-R", repoUrl, srcDir]).ok() }
     } else {
-        cloneOk = process.exec("git clone -q --depth 1 --branch " + uppedUpdShellQuote(ref) + " " + uppedUpdShellQuote(repoUrl) + " " + uppedUpdShellQuote(srcDir) + " >/dev/null 2>&1") == 0
+        if osName == "windows" { cloneOk = process.exec("git clone -q --depth 1 --branch " + uppedUpdShellQuote(ref) + " " + uppedUpdShellQuote(repoUrl) + " " + uppedUpdShellQuote(srcDir) + " >NUL 2>&1") == 0 }
+        else { cloneOk = process.run(["git", "clone", "-q", "--depth", "1", "--branch", ref, repoUrl, srcDir]).ok() }
     }
     if !cloneOk { uppedUpdRemoveTree(tmpDir); return "" }
     if file.exists(path.join(srcDir, "src/main.up")) {
@@ -215,9 +213,13 @@ func uppedUpdBuildFromSource(targetTag: str, installDir: str, osName: str) -> st
         }
     }
     outBin = path.join(tmpDir, uppedUpdBinName(osName))
-    buildCmd = "cd " + uppedUpdShellQuote(srcDir) + " && up build -O2 -o " + uppedUpdShellQuote(outBin) + " src/main.up >/dev/null 2>&1"
-    if osName == "windows" { buildCmd = "cd /d \"" + srcDir.replace("/", "\\") + "\" && up build -O2 -o \"" + outBin.replace("/", "\\") + "\" src/main.up >NUL 2>&1" }
-    if process.exec(buildCmd) != 0 || !file.exists(outBin) { uppedUpdRemoveTree(tmpDir); return "" }
+    buildOk = false
+    if osName == "windows" {
+        buildOk = process.exec("cd /d \"" + srcDir.replace("/", "\\") + "\" && up build -O2 -o \"" + outBin.replace("/", "\\") + "\" src/main.up >NUL 2>&1") == 0
+    } else {
+        buildOk = process.run(["up", "build", "-O2", "-o", outBin, "src/main.up"], srcDir).ok()
+    }
+    if !buildOk || !file.exists(outBin) { uppedUpdRemoveTree(tmpDir); return "" }
     installed = uppedUpdAtomicInstallBin(outBin, installDir, osName)
     uppedUpdRemoveTree(tmpDir)
     return installed

@@ -10,14 +10,8 @@ import process
 @c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "access")
 func pathsPosixAccess(p: str, mode: int32) -> int32
 
-@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "chmod")
-func pathsPosixChmod(p: str, mode: int32) -> int32
-
 @c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "umask")
 func pathsPosixUmask(mask: int32) -> int32
-
-@c.extern(lib = "libc.so.6|libSystem.B.dylib", sym = "rmdir")
-func pathsPosixRmdir(p: str) -> int32
 
 func isWindows() -> bool {
     return os.platform() == "windows"
@@ -30,8 +24,7 @@ func isAbsPath(p: str) -> bool {
 }
 
 func upHomeDir() -> str {
-    h = os.env("HOME")
-    if h == "" { h = os.env("USERPROFILE") }
+    h = os.homeDir()
     if h == "" { h = file.tempDir() }
     return h
 }
@@ -129,19 +122,13 @@ func uppedEnsureCertDirs() -> bool {
 
 func setPrivateDirPerms(dirPath: str) {
     if !isWindows() && file.exists(dirPath) {
-        if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
-            _ = pathsPosixChmod(dirPath, 448)
-        }
+        _ = file.chmod(dirPath, 0o700)
     }
 }
 
 func setPrivateFilePerms(filePath: str) {
     if !isWindows() && file.exists(filePath) {
-        if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
-            _ = pathsPosixChmod(filePath, 384)
-        } else {
-            process.exec("chmod 600 " + shellQuote(filePath) + " >/dev/null 2>&1")
-        }
+        _ = file.chmod(filePath, 0o600)
     }
 }
 
@@ -169,7 +156,7 @@ func writePrivateFileAtomic(destPath: str, content: str) -> bool {
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
     if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
-        oldMask = pathsPosixUmask(63)
+        oldMask = pathsPosixUmask(0o077)
         wOk = file.writeAll(tmpPath, content) >= 0
         if wOk { setPrivateFilePerms(tmpPath) }
         _ = pathsPosixUmask(oldMask)
@@ -189,7 +176,7 @@ func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
     if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "umask") {
-        oldMask = pathsPosixUmask(63)
+        oldMask = pathsPosixUmask(0o077)
         wOk = file.writeHex(tmpPath, rawHex) >= 0
         if wOk { setPrivateFilePerms(tmpPath) }
         _ = pathsPosixUmask(oldMask)
@@ -206,20 +193,17 @@ func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
 
 func setFileMode(filePath: str, modeInt: int32) -> bool {
     if isWindows() || !file.exists(filePath) { return true }
-    if c.has_sym("libc.so.6|libSystem.B.dylib", "chmod") {
-        return pathsPosixChmod(filePath, modeInt) == 0
-    }
-    return false
+    return file.chmod(filePath, int(modeInt))
 }
 
 func fileModeOctal(filePath: str) -> str {
     if isWindows() || !file.exists(filePath) { return "" }
     plat = os.platform().toLower()
-    cmd = "stat -c '%a' " + shellQuote(filePath) + " 2>/dev/null"
+    res = process.run(["stat", "-c", "%a", filePath])
     if plat == "macos" || plat == "darwin" {
-        cmd = "stat -f '%Lp' " + shellQuote(filePath) + " 2>/dev/null"
+        res = process.run(["stat", "-f", "%Lp", filePath])
     }
-    raw = process.capture(cmd).trim()
+    raw = res.stdout().trim()
     sb = StrBuf()
     for i in range(len(raw)) {
         b = raw.byteAt(i)
@@ -301,75 +285,20 @@ func hasCommand(cmd: str) -> bool {
     cName = cmd.trim()
     if cName == "" { return false }
     if isAbsPath(cName) { return file.exists(cName) }
-    if cName.contains("/") || (isWindows() && cName.contains("\\")) {
-        return pathsIsExecutableFile(cName)
-    }
-    pathEnv = os.env("PATH")
-    if pathEnv != "" {
-        sep = ":"
-        if isWindows() { sep = ";" }
-        exts = [""]
-        if isWindows() {
-            pe = os.env("PATHEXT")
-            if pe.trim() == "" { pe = ".EXE;.CMD;.BAT;.COM" }
-            rawExts = pe.split(";")
-            for ei in range(len(rawExts)) {
-                ex = rawExts[ei].trim()
-                if ex != "" {
-                    exts.push(ex)
-                    exts.push(ex.toLower())
-                }
-            }
-        }
-        dirs = pathEnv.split(sep)
-        for i in range(len(dirs)) {
-            d = dirs[i].trim()
-            if d == "" { d = "." }
-            base = path.join(d, cName)
-            for j in range(len(exts)) {
-                if pathsIsExecutableFile(base + exts[j]) { return true }
-            }
+    found = os.lookPath(cName)
+    if found != "" { return pathsIsExecutableFile(found) }
+    if isWindows() && !cName.contains("/") && !cName.contains("\\") {
+        if os.lookPath(cName + ".cmd") != "" || os.lookPath(cName + ".bat") != "" || os.lookPath(cName + ".com") != "" {
+            return true
         }
     }
     return file.exists(cName) && !file.isDir(cName)
 }
 
-func pathsRemoveDirTreeFast(dirPath: str) -> bool {
-    if !file.exists(dirPath) { return true }
-    if !file.isDir(dirPath) {
-        return file.remove(dirPath)
-    }
-    entries = file.listDir(dirPath)
-    for i in range(len(entries)) {
-        ent = entries[i]
-        if ent == "." || ent == ".." { continue }
-        child = path.join(dirPath, ent)
-        if file.isDir(child) {
-            if !pathsRemoveDirTreeFast(child) { return false }
-        } else {
-            if !file.remove(child) { return false }
-        }
-    }
-    if !isWindows() && c.has_sym("libc.so.6|libSystem.B.dylib", "rmdir") {
-        return pathsPosixRmdir(dirPath) == 0
-    }
-    return false
-}
-
 func removeDirTree(dirPath: str) {
     if dirPath.trim() == "" { return }
     if !file.exists(dirPath) { return }
-    if os.platform() == "windows" {
-        if file.isDir(dirPath) {
-            process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
-        } else if file.exists(dirPath) {
-            file.remove(dirPath)
-        }
-    } else {
-        if !pathsRemoveDirTreeFast(dirPath) {
-            process.exec("rm -rf " + shellQuote(dirPath))
-        }
-    }
+    _ = file.removeAll(dirPath)
 }
 
 func copyDirTree(srcDir: str, dstDir: str) -> bool {
@@ -384,7 +313,7 @@ func copyDirTree(srcDir: str, dstDir: str) -> bool {
         if file.isDir(sp) {
             if !copyDirTree(sp, dp) { return false }
         } else {
-            if file.writeAll(dp, file.readAll(sp)) < 0 { return false }
+            if !file.copy(sp, dp) { return false }
         }
     }
     return true

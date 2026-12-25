@@ -276,14 +276,7 @@ func ipMatchesCidr(remoteIp: str, cidr: str) -> bool {
 }
 
 func ipStrLess(a: str, b: str) -> bool {
-    n = len(a)
-    if len(b) < n { n = len(b) }
-    for i in range(n) {
-        ab = a.byteAt(i)
-        bb = b.byteAt(i)
-        if ab != bb { return ab < bb }
-    }
-    return len(a) < len(b)
+    return a < b
 }
 
 func ipRuleBeats(cand: IpRule, best: IpRule) -> bool {

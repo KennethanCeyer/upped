@@ -1,34 +1,10 @@
 # Typo suggestion (Levenshtein edit distance) and shell completion generators (bash, zsh, fish, pwsh)
 
+import strings
 import uiErr from ui
 
 func cmdEditDistance(a: str, b: str) -> int {
-    sa = a.toLower().trim()
-    sb = b.toLower().trim()
-    la = len(sa)
-    lb = len(sb)
-    if la == 0 { return lb }
-    if lb == 0 { return la }
-    prev = List<int>()
-    curr = List<int>()
-    for j in range(lb + 1) {
-        prev.push(j)
-        curr.push(0)
-    }
-    for i in range(1, la + 1) {
-        curr[0] = i
-        ca = sa.byteAt(i - 1)
-        for j in range(1, lb + 1) {
-            cost = 1
-            if ca == sb.byteAt(j - 1) { cost = 0 }
-            best = prev[j] + 1
-            if curr[j - 1] + 1 < best { best = curr[j - 1] + 1 }
-            if prev[j - 1] + cost < best { best = prev[j - 1] + cost }
-            curr[j] = best
-        }
-        for j in range(lb + 1) { prev[j] = curr[j] }
-    }
-    return prev[lb]
+    return strings.levenshtein(a.toLower().trim(), b.toLower().trim())
 }
 
 func cmdSuggest(word: str, candidates: List<str>) -> str {
