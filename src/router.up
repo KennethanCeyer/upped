@@ -381,19 +381,15 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
 }
 
 func routeRunShellCapture(cmdLine: str) -> List<str> {
-    marker = "__UPPED_ROUTE_RC__="
-    raw = ""
-    if isWindows() {
-        bat = path.join(file.tempDir(), "upped_route_" + str(os.pid()) + ".cmd")
-        file.writeAll(bat, "@echo off\r\ncall " + cmdLine + " 2>&1\r\necho.\r\necho " + marker + "%ERRORLEVEL%\r\n")
-        raw = process.capture("call " + shellQuote(bat))
-        file.remove(bat)
-    } else {
-        raw = process.capture("(" + cmdLine + ") 2>&1; printf '\\n" + marker + "%d\\n' $?")
+    argv = ["sh", "-c", cmdLine]
+    if isWindows() { argv = ["cmd", "/c", cmdLine] }
+    pr = process.run(argv)
+    combined = pr.stdout()
+    if pr.stderr() != "" {
+        if combined != "" && !combined.endsWith("\n") { combined = combined + "\n" }
+        combined = combined + pr.stderr()
     }
-    idx = raw.lastIndexOf(marker)
-    if idx < 0 { return ["1", raw] }
-    return [raw.readN(idx + len(marker), len(raw) - idx - len(marker)).toStr().trim(), raw.readN(0, idx).toStr().trimEnd()]
+    return [str(pr.code()), combined.trimEnd()]
 }
 
 func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str, tagFilter: str, passthroughArgs: List<str>, dryRun: bool) -> RunResult {

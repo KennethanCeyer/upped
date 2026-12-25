@@ -57,10 +57,8 @@ func usageRecord(agent: str, model: str, inTok: int, outTok: int) -> bool {
     rec.setInt("output", outTok)
 
     fp = uppedUsageFile()
-    prev = ""
-    if file.exists(fp) { prev = file.readAll(fp) }
     line = rec.stringify() + "\n"
-    return file.writeAll(fp, prev + line) >= 0
+    return file.append(fp, line) >= 0
 }
 
 func usageIngestFile(fp: str, cutoffTs: int, sum: UsageSummary) {
