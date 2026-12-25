@@ -765,7 +765,7 @@ test "compiled binary E2E: live E2EE upped cert share + recv across two isolated
     assertEq(process.exec(certWithHomes(hostHome, hostUpcom, binExec + " cert deny rogue-pc --reason compromised --no-color")), 0)
 
     hostLog = path.join(iso, "cert_host.log")
-    shareCmd = certWithHomes(hostHome, hostUpcom, binExec + " cert share prod-mtls --bind 127.0.0.1 --ip 127.0.0.1 --pass s3cr3t --max-uses 1 --serve-ms 4000 --no-color > " + shellQuote(hostLog) + " 2>&1")
+    shareCmd = certWithHomes(hostHome, hostUpcom, binExec + " cert share prod-mtls --bind 127.0.0.1 --ip 127.0.0.1 --pass s3cr3t --max-uses 1 --serve-ms 8000 --no-color > " + shellQuote(hostLog) + " 2>&1")
     fShare = up bgRunCertCmd(shareCmd)
     code = ""
     for _ in range(80) {

@@ -299,6 +299,9 @@ func removeDirTree(dirPath: str) {
     if dirPath.trim() == "" { return }
     if !file.exists(dirPath) { return }
     _ = file.removeAll(dirPath)
+    if isWindows() && file.exists(dirPath) {
+        _ = process.exec("rmdir /S /Q \"" + dirPath.replace("/", "\\") + "\" >NUL 2>&1")
+    }
 }
 
 func copyDirTree(srcDir: str, dstDir: str) -> bool {
