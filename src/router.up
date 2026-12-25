@@ -380,16 +380,24 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
     return routeSelectCandidatesTagged(cfg, prompt, forceAgent, modelOv, modeOv, "", passthroughArgs, requireBinary)
 }
 
-func routeRunShellCapture(cmdLine: str) -> List<str> {
-    argv = ["sh", "-c", cmdLine]
-    if isWindows() { argv = ["cmd", "/c", cmdLine] }
-    pr = process.run(argv)
+func routeFormatProcessResult(pr: ProcessResult) -> List<str> {
     combined = pr.stdout()
     if pr.stderr() != "" {
         if combined != "" && !combined.endsWith("\n") { combined = combined + "\n" }
         combined = combined + pr.stderr()
     }
     return [str(pr.code()), combined.trimEnd()]
+}
+
+func routeRunShellCapture(cmdLine: str) -> List<str> {
+    if isWindows() {
+        bat = path.join(file.tempDir(), "upped_route_" + str(os.pid()) + "_" + str(time.nowMs()) + ".cmd")
+        file.writeAll(bat, "@echo off\r\ncall " + cmdLine + "\r\n")
+        pr = process.run(["cmd.exe", "/d", "/c", bat])
+        _ = file.remove(bat)
+        return routeFormatProcessResult(pr)
+    }
+    return routeFormatProcessResult(process.run(["sh", "-c", cmdLine]))
 }
 
 func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str, tagFilter: str, passthroughArgs: List<str>, dryRun: bool) -> RunResult {
