@@ -6,7 +6,7 @@ import path
 import time
 import crypto
 import process
-import isWindows, hasCommand, shellQuote, execBin, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
+import isWindows, hasCommand, execBin, runBin, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
 import ipIsValid, ipNormalize, ipMatchesCidr from cert_net
 import X509ParsedCert, X509ParsedCsr, X509ParsedCrl, x509ParseCertPem, x509ParseCsrPem, x509ParseCrlPem from cert.x509_asn1
 import PkiPolicy, PkiPolicyEvalResult, pkiEvaluateCert, pkiLoadPolicy from cert.pki_policy
@@ -150,10 +150,17 @@ func x509RunOpenSsl(args: str) -> int {
     return process.exec(execBin(bin) + " " + args + redir)
 }
 
-func x509CaptureOpenSsl(args: str) -> str {
+func x509RunOpenSslArgv(args: List<str>) -> int {
+    bin = x509FindOpenSsl()
+    if bin == "" { return 127 }
+    return runBin(bin, args, "").code()
+}
+
+func x509CaptureOpenSslArgv(args: List<str>) -> str {
     bin = x509FindOpenSsl()
     if bin == "" { return "" }
-    return process.capture(execBin(bin) + " " + args + " 2>&1")
+    res = runBin(bin, args, "")
+    return res.stdout() + res.stderr()
 }
 
 func x509ListContains(items: List<str>, needle: str) -> bool {
@@ -257,7 +264,7 @@ func x509CheckOcsp(certPem: str, issuerPem: str, ocspUrl: str, mockStatus: str) 
     iFile = path.join(tmp, "issuer.pem")
     _ = file.writeAll(cFile, certPem)
     _ = file.writeAll(iFile, issuerPem)
-    out = x509CaptureOpenSsl("ocsp -issuer " + shellQuote(iFile) + " -cert " + shellQuote(cFile) + " -url " + shellQuote(ocspUrl) + " -noverify")
+    out = x509CaptureOpenSslArgv(["ocsp", "-issuer", iFile, "-cert", cFile, "-url", ocspUrl, "-noverify"])
     removeDirTree(tmp)
     return x509ParseOcspStatusText(out)
 }
@@ -271,13 +278,15 @@ func x509VerifyCryptoSignatures(leafPem: str, interPems: List<str>, rootPems: Li
     rootsFile = path.join(tmp, "roots.pem")
     _ = file.writeAll(leafFile, leafPem)
     _ = file.writeAll(rootsFile, rootPems.join("\n") + "\n")
-    untrustedFlag = ""
+    vArgs = ["verify", "-no_check_time", "-CAfile", rootsFile]
     if len(interPems) > 0 {
         intFile = path.join(tmp, "ints.pem")
         _ = file.writeAll(intFile, interPems.join("\n") + "\n")
-        untrustedFlag = " -untrusted " + shellQuote(intFile)
+        vArgs.push("-untrusted")
+        vArgs.push(intFile)
     }
-    out = x509CaptureOpenSsl("verify -no_check_time -CAfile " + shellQuote(rootsFile) + untrustedFlag + " " + shellQuote(leafFile))
+    vArgs.push(leafFile)
+    out = x509CaptureOpenSslArgv(vArgs)
     removeDirTree(tmp)
     if out.contains(": OK") { return "" }
     return out.trim()
@@ -422,11 +431,11 @@ func x509GenPrivateKeyAtomic(keyPath: str, keyType: str, rsaBits: int) -> bool {
     if kt == "rsa" {
         bits = rsaBits
         if bits <= 0 { bits = 2048 }
-        rc = x509RunOpenSsl("genrsa -out " + shellQuote(tmpKey) + " " + str(bits))
+        rc = x509RunOpenSslArgv(["genrsa", "-out", tmpKey, str(bits)])
     } else if kt == "ed25519" {
-        rc = x509RunOpenSsl("genpkey -algorithm ED25519 -out " + shellQuote(tmpKey))
+        rc = x509RunOpenSslArgv(["genpkey", "-algorithm", "ED25519", "-out", tmpKey])
     } else {
-        rc = x509RunOpenSsl("ecparam -name prime256v1 -genkey -noout -out " + shellQuote(tmpKey))
+        rc = x509RunOpenSslArgv(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", tmpKey])
     }
     if rc != 0 || !file.exists(tmpKey) {
         _ = file.remove(tmpKey)
@@ -457,7 +466,7 @@ func x509GenerateCsr(outDir: str, name: str, cn: str, sans: List<str>, keyType: 
     cnf = cnf + "\n[dn]\nCN = " + cn + "\n"
     if sanLine != "" { cnf = cnf + "\n[v3_req]\nsubjectAltName = " + sanLine + "\n" }
     _ = file.writeAll(cnfPath, cnf)
-    rc = x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -out " + shellQuote(csrPath) + " -config " + shellQuote(cnfPath))
+    rc = x509RunOpenSslArgv(["req", "-new", "-key", keyPath, "-out", csrPath, "-config", cnfPath])
     _ = file.remove(cnfPath)
     if rc != 0 || !file.exists(csrPath) {
         res.err = "failed to create PKCS#10 CSR"
@@ -484,7 +493,7 @@ func x509SignLeafFromCa(caCertPath: str, caKeyPath: str, outDir: str, prefix: st
     extPath = path.join(outDir, "." + prefix + ".ext.cnf")
     if !x509GenPrivateKeyAtomic(keyPath, keyType, rsaBits) { return List<str>() }
     _ = file.writeAll(reqCnf, "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = " + cn + "\n")
-    rcReq = x509RunOpenSsl("req -new -key " + shellQuote(keyPath) + " -config " + shellQuote(reqCnf) + " -out " + shellQuote(csrPath))
+    rcReq = x509RunOpenSslArgv(["req", "-new", "-key", keyPath, "-config", reqCnf, "-out", csrPath])
     _ = file.remove(reqCnf)
     if rcReq != 0 { return List<str>() }
     sanLine = x509BuildSanExtLine(sans)
@@ -497,8 +506,7 @@ func x509SignLeafFromCa(caCertPath: str, caKeyPath: str, outDir: str, prefix: st
     else if hashAlg == "sha384" { hFlag = "-sha384" }
     dStr = str(days)
     if days <= 0 { dStr = "30" }
-    cmd = "x509 -req -in " + shellQuote(csrPath) + " -CA " + shellQuote(caCertPath) + " -CAkey " + shellQuote(caKeyPath) + " -CAcreateserial -out " + shellQuote(certPath) + " -days " + dStr + " " + hFlag + " -extfile " + shellQuote(extPath) + " -extensions v3_leaf"
-    rc = x509RunOpenSsl(cmd)
+    rc = x509RunOpenSslArgv(["x509", "-req", "-in", csrPath, "-CA", caCertPath, "-CAkey", caKeyPath, "-CAcreateserial", "-out", certPath, "-days", dStr, hFlag, "-extfile", extPath, "-extensions", "v3_leaf"])
     _ = file.remove(csrPath)
     _ = file.remove(extPath)
     if rc != 0 || !file.exists(certPath) { return List<str>() }
@@ -517,7 +525,7 @@ func x509IssueMtlsBundle(outDir: str, name: str, serverSans: List<str>, clientCn
     _ = file.writeAll(caExt, "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = v3_ca\n[dn]\nCN = " + name + " Root CA\n[v3_ca]\nbasicConstraints = critical, CA:TRUE, pathlen:1\nkeyUsage = critical, keyCertSign, cRLSign\n")
     dStr = str(ttlDays)
     if ttlDays <= 0 { dStr = "30" }
-    if x509RunOpenSsl("req -x509 -new -key " + shellQuote(caKey) + " -out " + shellQuote(caCert) + " -days " + dStr + " -sha256 -config " + shellQuote(caExt)) != 0 {
+    if x509RunOpenSslArgv(["req", "-x509", "-new", "-key", caKey, "-out", caCert, "-days", dStr, "-sha256", "-config", caExt]) != 0 {
         _ = file.remove(caExt)
         b.err = "failed to issue root CA certificate"
         return b

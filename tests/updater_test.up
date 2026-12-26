@@ -2,6 +2,8 @@ import os
 import file
 import path
 import time
+import bytes
+import compress
 import process
 import UppedReleaseInfo, UppedCacheState, uppedUpdShellQuote, uppedUpdIsDigits, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdParseSemverParts, uppedUpdCompareSemver, uppedUpdNormalizeOs, uppedUpdNormalizeArch, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdAssetName, uppedUpdBinName, uppedUpdHomeDir, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdIsCliTag, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache from updater_meta
 import uppedUpdShouldSkipAutoCheck, uppedUpdFormatNotice, uppedUpdFetchText, uppedUpdDownloadFile, uppedUpdRefreshCacheSync, uppedUpdMaybeNotify, uppedUpdRemoveTree, uppedUpdExtractArchive, uppedUpdLocateExtractedBin, uppedUpdAtomicInstallBin, uppedUpdPrintHelp, uppedUpdFormatJsonReport, uppedUpdCmdUpgrade from updater
@@ -277,6 +279,18 @@ test "upped updater: end-to-end upgrade flow, sha256 verification, layouts, and 
     assertEq(cmdDispatch(["upgrade", "--from-source", "--version", "0.2.0"]), 1)
     _ = os.setEnv("UPPED_REPO_URL", emptyDir)
     assertEq(cmdDispatch(["upgrade", "--from-source"]), 1)
+
+    goodZip = path.join(tmp, "good.zip")
+    _ = file.writeBytes(goodZip, compress.zipPack(["bin/upped"], [bytes.fromStr("zip-ok")], 6))
+    assert(uppedUpdExtractArchive(goodZip, path.join(tmp, "zgood")))
+    assertEq(file.readAll(path.join(path.join(path.join(tmp, "zgood"), "bin"), "upped")), "zip-ok")
+    evilZip = path.join(tmp, "evil.zip")
+    _ = file.writeBytes(evilZip, compress.zipPack(["../escape.txt"], [bytes.fromStr("bad")], 6))
+    assert(!uppedUpdExtractArchive(evilZip, path.join(tmp, "zevil")))
+    badZip = path.join(tmp, "bad.zip")
+    _ = file.writeAll(badZip, "not-a-zip")
+    assert(!uppedUpdExtractArchive(badZip, path.join(tmp, "zbad")))
+    assert(!uppedUpdExtractArchive(path.join(tmp, "missing.zip"), path.join(tmp, "zmiss")))
 
     uppedUpdRemoveTree(tmp)
     uppedClearUpdEnv()

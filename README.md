@@ -47,10 +47,10 @@ curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upped/main/install.s
 upped upgrade
 ```
 
-Build manually from source with standalone [`up v0.5.1`](https://uplang.dev) (no external C/Zig compiler required; pinned in `upkg.toml` via `[toolchain] up = "0.5.1"`) alongside [`upcom`](https://github.com/KennethanCeyer/upcom) and [`uplift`](https://github.com/KennethanCeyer/uplift):
+Build manually from source with standalone [`up v0.5.2`](https://uplang.dev) (no external C/Zig compiler required; pinned in `upkg.toml` via `[toolchain] up = "0.5.2"`) alongside [`upcom`](https://github.com/KennethanCeyer/upcom) and [`uplift`](https://github.com/KennethanCeyer/uplift):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.1/install.sh | UP_VERSION=0.5.1 sh
+curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.2/install.sh | UP_VERSION=0.5.2 sh
 git clone https://github.com/KennethanCeyer/upped.git
 git clone --depth 1 https://github.com/KennethanCeyer/upcom.git
 git clone --depth 1 https://github.com/KennethanCeyer/uplift.git

@@ -6,7 +6,7 @@ import path
 import json
 import process
 import term
-import uppedRoot, uppedSkillsDir, uppedMcpDir, shellQuote, isAbsPath, nullRedir, errNullRedir, execBin, hasCommand from paths
+import uppedRoot, uppedSkillsDir, uppedMcpDir, isAbsPath, runBin, hasCommand from paths
 import scanTextForSecrets from secrets
 import auditRun, auditFormatForLlm from audit
 import storeInit, storeLoadManifest, storeSetRepo from store
@@ -63,16 +63,15 @@ func syncEnsureGitRepo() -> bool {
     git = syncGitBin()
     gitDir = path.join(root, ".git")
     if !file.isDir(gitDir) {
-        rc = process.exec(execBin(git) + " -C " + shellQuote(root) + " init -q" + nullRedir())
-        if rc != 0 { return false }
+        if !runBin(git, ["-C", root, "init", "-q"], "").ok() { return false }
         # Set safe local fallback identity if user has none configured
-        un = process.capture(execBin(git) + " -C " + shellQuote(root) + " config user.name" + errNullRedir()).trim()
+        un = runBin(git, ["-C", root, "config", "user.name"], "").stdout().trim()
         if un == "" {
-            process.exec(execBin(git) + " -C " + shellQuote(root) + " config user.name " + shellQuote("upped") + nullRedir())
+            _ = runBin(git, ["-C", root, "config", "user.name", "upped"], "")
         }
-        em = process.capture(execBin(git) + " -C " + shellQuote(root) + " config user.email" + errNullRedir()).trim()
+        em = runBin(git, ["-C", root, "config", "user.email"], "").stdout().trim()
         if em == "" {
-            process.exec(execBin(git) + " -C " + shellQuote(root) + " config user.email " + shellQuote("upped@local") + nullRedir())
+            _ = runBin(git, ["-C", root, "config", "user.email", "upped@local"], "")
         }
     }
     ig = path.join(root, ".gitignore")
@@ -115,7 +114,7 @@ func syncCheckPrivateTier() -> TierInfo {
         info.reason = "gh CLI not found; install GitHub CLI or run `gh auth login`"
         return info
     }
-    raw = process.capture(execBin(gh) + " api user" + errNullRedir()).trim()
+    raw = runBin(gh, ["api", "user"], "").stdout().trim()
     if raw == "" {
         info.reason = "not authenticated with GitHub; run `gh auth login`"
         return info
@@ -171,13 +170,12 @@ func syncCommitLocal(msg: str) -> bool {
     if !syncEnsureGitRepo() { return false }
     root = uppedRoot()
     git = syncGitBin()
-    process.exec(execBin(git) + " -C " + shellQuote(root) + " add -A" + nullRedir())
-    st = process.capture(execBin(git) + " -C " + shellQuote(root) + " status --porcelain" + errNullRedir()).trim()
+    _ = runBin(git, ["-C", root, "add", "-A"], "")
+    st = runBin(git, ["-C", root, "status", "--porcelain"], "").stdout().trim()
     if st == "" { return true }
     cmsg = msg
     if cmsg == "" { cmsg = "upped: sync bundle" }
-    rc = process.exec(execBin(git) + " -C " + shellQuote(root) + " commit -q -m " + shellQuote(cmsg) + nullRedir())
-    return rc == 0
+    return runBin(git, ["-C", root, "commit", "-q", "-m", cmsg], "").ok()
 }
 
 func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str) -> SyncResult {
@@ -203,7 +201,7 @@ func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str
         targetRepo = doc.get("repo").asStr().trim()
     }
 
-    originUrl = process.capture(execBin(git) + " -C " + shellQuote(root) + " remote get-url origin" + errNullRedir()).trim()
+    originUrl = runBin(git, ["-C", root, "remote", "get-url", "origin"], "").stdout().trim()
     vis = "private"
     if wantPublic { vis = "public" }
     cautionShown = false
@@ -224,13 +222,12 @@ func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str
         }
 
         # Check if remote repository already exists
-        existsRc = process.exec(execBin(gh) + " repo view " + shellQuote(targetRepo) + nullRedir())
-        if existsRc == 0 {
-            remoteUrl = process.capture(execBin(gh) + " repo view " + shellQuote(targetRepo) + " --json url -q .url" + errNullRedir()).trim()
+        if runBin(gh, ["repo", "view", targetRepo], "").ok() {
+            remoteUrl = runBin(gh, ["repo", "view", targetRepo, "--json", "url", "-q", ".url"], "").stdout().trim()
             if remoteUrl == "" {
                 remoteUrl = "https://github.com/" + targetRepo + ".git"
             }
-            process.exec(execBin(git) + " -C " + shellQuote(root) + " remote add origin " + shellQuote(remoteUrl) + nullRedir())
+            _ = runBin(git, ["-C", root, "remote", "add", "origin", remoteUrl], "")
         } else {
             # Need to create a new repository: enforce tier check + private default + public caution & consent
             if tier.canPrivate {
@@ -265,9 +262,7 @@ func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str
             }
             visFlag = "--private"
             if vis == "public" { visFlag = "--public" }
-            createCmd = execBin(gh) + " repo create " + shellQuote(targetRepo) + " " + visFlag + " --source=" + shellQuote(root) + " --remote=origin --push" + nullRedir()
-            crc = process.exec(createCmd)
-            if crc != 0 {
+            if !runBin(gh, ["repo", "create", targetRepo, visFlag, "--source=" + root, "--remote=origin", "--push"], "").ok() {
                 res = SyncResult(false, "failed to create GitHub repository " + targetRepo)
                 res.cautionShown = cautionShown
                 res.visibility = vis
@@ -286,8 +281,7 @@ func syncPush(repoArg: str, wantPublic: bool, acceptPublic: bool, commitMsg: str
     if !syncCommitLocal(commitMsg) {
         return SyncResult(false, "failed to commit changes")
     }
-    prc = process.exec(execBin(git) + " -C " + shellQuote(root) + " push -u origin HEAD" + nullRedir())
-    if prc != 0 {
+    if !runBin(git, ["-C", root, "push", "-u", "origin", "HEAD"], "").ok() {
         return SyncResult(false, "git push failed; verify remote permissions")
     }
     if targetRepo != "" {
@@ -311,19 +305,16 @@ func syncPull(repoSpec: str, doApply: bool) -> SyncResult {
         }
         if !file.isDir(path.join(root, ".git")) {
             file.mkdirAll(path.dir(root))
-            rc = process.exec(execBin(git) + " clone -q " + shellQuote(cloneUrl) + " " + shellQuote(root) + nullRedir())
-            if rc != 0 {
+            if !runBin(git, ["clone", "-q", cloneUrl, root], "").ok() {
                 return SyncResult(false, "failed to clone " + spec)
             }
         } else {
-            originUrl = process.capture(execBin(git) + " -C " + shellQuote(root) + " remote get-url origin" + errNullRedir()).trim()
+            originUrl = runBin(git, ["-C", root, "remote", "get-url", "origin"], "").stdout().trim()
             if originUrl == "" {
-                process.exec(execBin(git) + " -C " + shellQuote(root) + " remote add origin " + shellQuote(cloneUrl) + nullRedir())
+                _ = runBin(git, ["-C", root, "remote", "add", "origin", cloneUrl], "")
             }
-            rc = process.exec(execBin(git) + " -C " + shellQuote(root) + " pull -q --ff-only origin HEAD" + nullRedir())
-            if rc != 0 {
-                rc2 = process.exec(execBin(git) + " -C " + shellQuote(root) + " pull -q --rebase" + nullRedir())
-                if rc2 != 0 {
+            if !runBin(git, ["-C", root, "pull", "-q", "--ff-only", "origin", "HEAD"], "").ok() {
+                if !runBin(git, ["-C", root, "pull", "-q", "--rebase"], "").ok() {
                     return SyncResult(false, "failed to pull updates from " + spec)
                 }
             }
@@ -332,8 +323,7 @@ func syncPull(repoSpec: str, doApply: bool) -> SyncResult {
         if !file.isDir(path.join(root, ".git")) {
             return SyncResult(false, "no git repository in " + root + "; pass owner/repo")
         }
-        rc = process.exec(execBin(git) + " -C " + shellQuote(root) + " pull -q --ff-only" + nullRedir())
-        if rc != 0 {
+        if !runBin(git, ["-C", root, "pull", "-q", "--ff-only"], "").ok() {
             return SyncResult(false, "git pull failed")
         }
     }
@@ -357,8 +347,7 @@ func syncTag(tagName: str, msg: str) -> SyncResult {
     git = syncGitBin()
     tmsg = msg
     if tmsg == "" { tmsg = "upped snapshot " + t }
-    rc = process.exec(execBin(git) + " -C " + shellQuote(root) + " tag -a " + shellQuote(t) + " -m " + shellQuote(tmsg) + nullRedir())
-    if rc != 0 {
+    if !runBin(git, ["-C", root, "tag", "-a", t, "-m", tmsg], "").ok() {
         return SyncResult(false, "failed to create tag " + t + " (already exists?)")
     }
     return SyncResult(true, "created version tag " + t)
@@ -371,7 +360,7 @@ func syncHistory(limit: int) -> List<str> {
     lim = limit
     if lim <= 0 { lim = 15 }
     git = syncGitBin()
-    raw = process.capture(execBin(git) + " -C " + shellQuote(root) + " log --oneline --decorate -n " + str(lim) + errNullRedir()).trim()
+    raw = runBin(git, ["-C", root, "log", "--oneline", "--decorate", "-n", str(lim)], "").stdout().trim()
     if raw == "" { return out }
     lines = raw.split("\n")
     for i in range(len(lines)) {
@@ -391,12 +380,10 @@ func syncRollback(refName: str) -> SyncResult {
     if !file.isDir(path.join(root, ".git")) {
         return SyncResult(false, "no git history found in " + root)
     }
-    vrc = process.exec(execBin(git) + " -C " + shellQuote(root) + " rev-parse --verify " + shellQuote(rf) + nullRedir())
-    if vrc != 0 {
+    if !runBin(git, ["-C", root, "rev-parse", "--verify", rf], "").ok() {
         return SyncResult(false, "unknown version ref: " + rf)
     }
-    crc = process.exec(execBin(git) + " -C " + shellQuote(root) + " checkout " + shellQuote(rf) + " -- ." + nullRedir())
-    if crc != 0 {
+    if !runBin(git, ["-C", root, "checkout", rf, "--", "."], "").ok() {
         return SyncResult(false, "failed to restore files from " + rf)
     }
     syncCommitLocal("upped: rollback to " + rf)

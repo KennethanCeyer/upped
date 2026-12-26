@@ -6,7 +6,7 @@ import path
 import json
 import process
 import term
-import uppedRoot, shellQuote, sanitizeName, isAbsPath, nullRedir, execBin, removeDirTree, copyDirTree from paths
+import uppedRoot, sanitizeName, isAbsPath, runBin, removeDirTree, copyDirTree from paths
 import storeInit, storeLoadManifest, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeSetHosts, storeRecordPackWithRef, storeRemovePack, storePackDir, storeSortedKeys from store
 import hostEntryHosts, hostEntryActive from host
 import applyToAgents from apply
@@ -207,10 +207,14 @@ func extGetWithOpts(spec: str, doApply: bool, hosts: List<str>) -> ExtResult {
         }
     } else {
         git = syncGitBin()
-        branchArg = ""
-        if refName != "" { branchArg = " --branch " + shellQuote(refName) }
-        rc = process.exec(execBin(git) + " clone -q --depth 1" + branchArg + " " + shellQuote(cloneUrl) + " " + shellQuote(dstDir) + nullRedir())
-        if rc != 0 {
+        args = ["clone", "-q", "--depth", "1"]
+        if refName != "" {
+            args.push("--branch")
+            args.push(refName)
+        }
+        args.push(cloneUrl)
+        args.push(dstDir)
+        if !runBin(git, args, "").ok() {
             return ExtResult(false, "failed to fetch extension " + spec)
         }
     }

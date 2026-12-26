@@ -5,6 +5,7 @@ import os
 import file
 import path
 import time
+import process
 
 const PATHS_POSIX_LIB = "libc.so.6|libSystem.B.dylib"
 
@@ -266,6 +267,20 @@ func execBin(bin: str) -> str {
         return "call " + shellQuote(bin)
     }
     return shellQuote(bin)
+}
+
+func runBin(bin: str, args: List<str>, cwd: str) -> ProcessResult {
+    argv = List<str>()
+    low = bin.toLower()
+    if isWindows() && (low.endsWith(".cmd") || low.endsWith(".bat")) {
+        argv.push("cmd.exe")
+        argv.push("/c")
+    }
+    argv.push(bin)
+    for i in range(len(args)) {
+        argv.push(args[i])
+    }
+    return process.run(argv, cwd)
 }
 
 func pathsIsExecutableFile(p: str) -> bool {

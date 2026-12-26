@@ -4,7 +4,7 @@ import os
 import file
 import path
 import process
-import uppedRoot, uppedManifestPath, shellQuote, errNullRedir, execBin, hasCommand, removeDirTree from paths
+import uppedRoot, uppedManifestPath, runBin, hasCommand, removeDirTree from paths
 import storeLoadManifest, storeSaveManifest, storeMcpSignature from store
 import scannerScanAll from scanner
 import syncPush, syncGhBin, syncGitBin from sync
@@ -53,7 +53,7 @@ func learnSetAutoSync(on: bool) -> bool {
 func learnOriginUrl() -> str {
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return "" }
-    return process.capture(execBin(syncGitBin()) + " -C " + shellQuote(root) + " remote get-url origin" + errNullRedir()).trim()
+    return runBin(syncGitBin(), ["-C", root, "remote", "get-url", "origin"], "").stdout().trim()
 }
 
 # Ask GitHub for the live repository visibility; empty string means unknown (gh missing, offline, or no access)
@@ -62,7 +62,7 @@ func learnRemoteVisibility(repo: str) -> str {
     if r == "" { return "" }
     gh = syncGhBin()
     if !hasCommand(gh) { return "" }
-    return process.capture(execBin(gh) + " repo view " + shellQuote(r) + " --json visibility -q .visibility" + errNullRedir()).trim().toLower()
+    return runBin(gh, ["repo", "view", r, "--json", "visibility", "-q", ".visibility"], "").stdout().trim().toLower()
 }
 
 # Returns "" when auto-push is allowed, otherwise one of: disabled, no-remote, guarded
@@ -98,7 +98,7 @@ func learnPendingFiles() -> List<str> {
     out = List<str>()
     root = uppedRoot()
     if !file.isDir(path.join(root, ".git")) { return out }
-    raw = process.capture(execBin(syncGitBin()) + " -C " + shellQuote(root) + " status --porcelain" + errNullRedir())
+    raw = runBin(syncGitBin(), ["-C", root, "status", "--porcelain"], "").stdout()
     lines = raw.split("\n")
     for i in range(len(lines)) {
         ln = lines[i].trimEnd()
