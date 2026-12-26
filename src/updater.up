@@ -10,7 +10,9 @@ import compress
 import process
 import term
 import copyDirTree from paths
-import UPPED_CURRENT_VERSION, UppedReleaseInfo, UppedCacheState, uppedUpdShellQuote, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdCompareSemver, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdBinName, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache from updater_meta
+import UPPED_CURRENT_VERSION, UppedReleaseInfo, UppedCacheState, uppedUpdNormalizeVersion, uppedUpdIsValidSemver, uppedUpdCompareSemver, uppedUpdDetectOs, uppedUpdDetectArch, uppedUpdBinName, uppedUpdCacheFilePath, uppedUpdInstallDir, uppedUpdRepoSlug, uppedUpdReleasesApiUrl, uppedUpdTtlSecs, uppedUpdIsTruthy, uppedUpdParseReleasesJson, uppedUpdParseSha256Sums, uppedUpdComputeFileSha256, uppedUpdLoadCache, uppedUpdSaveCache from updater_meta
+
+const UPPED_MAX_ARCHIVE_BYTES = 268435456
 
 func uppedUpdShouldSkipAutoCheck(args: List<str>, isTty: bool) -> bool {
     if uppedUpdIsTruthy(os.env("UPPED_NO_UPDATE_CHECK")) { return true }
@@ -96,7 +98,9 @@ func uppedUpdSpawnBackgroundCheck() -> nil {
     if os.platform() == "windows" { return }
     argv = os.args()
     if len(argv) == 0 || !file.exists(argv[0]) { return }
-    _ = process.exec("UPPED_NO_UPDATE_CHECK=1 " + uppedUpdShellQuote(argv[0]) + " upgrade --check >/dev/null 2>&1 &")
+    envMap = Map<str, str>()
+    envMap["UPPED_NO_UPDATE_CHECK"] = "1"
+    _ = process.spawnDetached([argv[0], "upgrade", "--check"], "", envMap)
 }
 
 func uppedUpdMaybeNotify(args: List<str>) -> bool {
@@ -158,7 +162,7 @@ func uppedUpdExtractArchive(archivePath: str, destDir: str) -> bool {
     entries = List<str>()
     try {
         if !isZip {
-            data = compress.gzipDecompress(raw)
+            data = compress.gzipDecompressBounded(raw, UPPED_MAX_ARCHIVE_BYTES)
             if data.len() == 0 { return false }
             entries = compress.tarList(data)
         } else {

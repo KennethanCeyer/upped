@@ -9,9 +9,6 @@ import process
 
 const PATHS_POSIX_LIB = "libc.so.6|libSystem.B.dylib"
 
-@c.extern(lib = PATHS_POSIX_LIB, sym = "access")
-func pathsPosixAccess(p: str, mode: int32) -> int32
-
 @c.extern(lib = PATHS_POSIX_LIB, sym = "umask")
 func pathsPosixUmask(mask: int32) -> int32
 
@@ -286,10 +283,9 @@ func runBin(bin: str, args: List<str>, cwd: str) -> ProcessResult {
 func pathsIsExecutableFile(p: str) -> bool {
     if !file.exists(p) || file.isDir(p) { return false }
     if isWindows() { return true }
-    if c.has_sym(PATHS_POSIX_LIB, "access") {
-        return pathsPosixAccess(p, 1) == 0
-    }
-    return true
+    m = file.mode(p)
+    if m < 0 { return false }
+    return (m & 0o111) != 0
 }
 
 func hasCommand(cmd: str) -> bool {
@@ -313,21 +309,7 @@ func removeDirTree(dirPath: str) {
 }
 
 func copyDirTree(srcDir: str, dstDir: str) -> bool {
-    if !file.isDir(srcDir) { return false }
-    if !file.mkdirAll(dstDir) { return false }
-    entries = file.listDir(srcDir)
-    for i in range(len(entries)) {
-        ent = entries[i]
-        if ent == "." || ent == ".." { continue }
-        sp = path.join(srcDir, ent)
-        dp = path.join(dstDir, ent)
-        if file.isDir(sp) {
-            if !copyDirTree(sp, dp) { return false }
-        } else {
-            if !file.copy(sp, dp) { return false }
-        }
-    }
-    return true
+    return file.copyDir(srcDir, dstDir)
 }
 
 func sanitizeName(raw: str) -> str {
