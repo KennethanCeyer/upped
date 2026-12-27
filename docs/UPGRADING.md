@@ -21,7 +21,7 @@ upped upgrade
 # Install or switch to a specific version
 upped upgrade --version 0.2.0
 
-# Build from source using standalone `up v0.5.8` (`up build`, automatically fetches sibling `upcom` and `uplift`)
+# Build from source using standalone `up v0.5.10` (`up build`, automatically fetches sibling `upcom` and `uplift`)
 upped upgrade --from-source
 
 # Machine-readable JSON output

@@ -384,7 +384,7 @@ func routeFormatProcessResult(pr: ProcessResult) -> List<str> {
     combined = pr.stdout()
     if pr.stderr() != "" {
         if combined != "" && !combined.endsWith("\n") { combined = combined + "\n" }
-        combined = combined + pr.stderr()
+        combined += pr.stderr()
     }
     return [str(pr.code()), combined.trimEnd()]
 }

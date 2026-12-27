@@ -51,7 +51,7 @@ func hostGlobMatch(pattern: str, text: str) -> bool {
         rest = text.readN(pos, len(text) - pos).toStr()
         idx = rest.indexOf(seg)
         if idx < 0 { return false }
-        pos = pos + idx + len(seg)
+        pos += idx + len(seg)
     }
     return true
 }
