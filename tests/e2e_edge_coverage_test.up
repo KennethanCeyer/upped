@@ -10,7 +10,7 @@ import uppedRoot, uppedManifestPath, uppedRouterFile, shellQuote, isWindows, nul
 import storeInit, storeLoadManifest, storeSaveManifest, extractSkillDescription, storeSaveSkill from store
 import scannerScanAll from scanner
 import applyToAgents, renderMemoryMarkdown from apply
-import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback, syncEnsureGitRepo from sync
+import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback, syncEnsureGitRepo from git_sync
 import extGet from extensions
 import memAdd, memRemove, memList from memory
 import usageRecord from usage

@@ -14,7 +14,7 @@ import looksLikeSecretValue, parameterizeEnv, containsRawIpEndpoint, containsLoc
 import auditRun, auditTruncate from audit
 import scannerScanAll, scannerParseTomlStringArray from scanner
 import LearnReport, learnGateMessage, learnSummary, learnSyncNow, learnSyncNote, learnSetAutoSync from learn
-import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback from sync
+import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncRollback from git_sync
 import routeUpsertRule from router
 import cmdDispatch from commands
 import shellRun from shell

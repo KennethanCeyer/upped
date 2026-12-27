@@ -12,7 +12,7 @@ import certAuditVerify from cert_audit
 import storeInit, storeLoadManifest, storeSaveManifest, storeReadSkill from store
 import hostCurrent, hostEntryActive, hostExtractFrontmatterHosts, hostMatches from host
 import scannerAllAgents, scannerAgentPresent from scanner
-import syncCheckPrivateTier, syncGitBin from sync
+import syncCheckPrivateTier, syncGitBin from git_sync
 import memTotalTokens from memory
 import routeLoadConfig from router
 import routeValidateConfig from router_explain

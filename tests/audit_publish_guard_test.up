@@ -11,7 +11,7 @@ import scannerScanAll from scanner
 import memAdd from memory
 import auditRun, auditFormatForLlm, auditFormatJson from audit
 import mcpHandleRequest from mcp
-import syncPush from sync
+import syncPush from git_sync
 
 func makeAuditSandbox(tag: str) -> str {
     root = path.join(file.tempDir(), "upped_aud_" + tag + "_" + str(os.pid()))

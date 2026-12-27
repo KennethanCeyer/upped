@@ -8,7 +8,7 @@ import storeLoadManifest, storeSortedKeys, storeSetHosts from store
 import hostCurrent, hostShort, hostEntryHosts, hostEntryActive, hostParseList, hostMatches from host
 import scannerScanAll, scannerDetectAgents from scanner
 import applyToAgents from apply
-import syncPush, syncCheckPrivateTier from sync
+import syncPush, syncCheckPrivateTier from git_sync
 import extGetWithOpts from extensions
 import memAdd, memFind, memList, memTotalTokens from memory
 import usageSummarize, usageFormatDashboard from usage

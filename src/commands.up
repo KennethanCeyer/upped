@@ -6,7 +6,7 @@ import storeInit, storeSetHosts from store
 import hostParseList from host
 import scannerScanAll from scanner
 import applyToAgents from apply
-import syncPush, syncPull, syncTag, syncHistory, syncRollback from sync
+import syncPush, syncPull, syncTag, syncHistory, syncRollback from git_sync
 import extGetWithOpts, extRemove from extensions
 import doctorRun, doctorFormat from doctor
 import auditRun, auditFormatForLlm, auditFormatJson from audit

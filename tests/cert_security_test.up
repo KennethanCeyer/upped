@@ -10,7 +10,7 @@ import crypto
 import process
 import term
 import shellQuote, isWindows, execBin, removeDirTree, uppedCertAuditFile, uppedRoot from paths
-import syncEnsureGitRepo from sync
+import syncEnsureGitRepo from git_sync
 import doctorRun from doctor
 import cmdDispatch from commands
 import mcpHandleRequest, mcpHandleRequestWithState from mcp

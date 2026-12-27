@@ -8,7 +8,7 @@ import process
 import uppedRoot, uppedManifestPath, runBin, hasCommand, removeDirTree from paths
 import storeLoadManifest, storeSaveManifest, storeMcpSignature from store
 import scannerScanAll from scanner
-import syncPush, syncGhBin, syncGitBin from sync
+import syncPush, syncGhBin, syncGitBin from git_sync
 
 class LearnReport {
     agentsDetected: List<str>

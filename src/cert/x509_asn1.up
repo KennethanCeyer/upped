@@ -351,26 +351,12 @@ func derFormatIpBytes(buf: List<int>, start: int, length: int) -> str {
         return str(buf[start]) + "." + str(buf[start + 1]) + "." + str(buf[start + 2]) + "." + str(buf[start + 3])
     }
     if length == 16 {
-        hexChars = "0123456789abcdef"
         groups = List<str>()
         for i in range(8) {
             hi = buf[start + i * 2]
             lo = buf[start + i * 2 + 1]
-            v = (hi << 8) | lo
-            if v == 0 {
-                groups.push("0")
-            } else {
-                g = StrBuf()
-                started = false
-                for shift in [12, 8, 4, 0] {
-                    nib = (v >> shift) & 15
-                    if nib != 0 || started {
-                        g.append(hexChars.readN(nib, 1).toStr())
-                        started = true
-                    }
-                }
-                groups.push(g.str())
-            }
+            v = ((hi & 255) << 8) | (lo & 255)
+            groups.push(format("{:x}", v))
         }
         return groups.join(":")
     }

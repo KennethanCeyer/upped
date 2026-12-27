@@ -10,7 +10,7 @@ import uppedRoot, sanitizeName, isAbsPath, runBin, removeDirTree, copyDirTree fr
 import storeInit, storeLoadManifest, storeSaveSkill, storeSaveMcp, storeSaveMcpHeaders, storeSetHosts, storeRecordPackWithRef, storeRemovePack, storePackDir, storeSortedKeys from store
 import hostEntryHosts, hostEntryActive from host
 import applyToAgents from apply
-import syncGitBin from sync
+import syncGitBin from git_sync
 import uiHeader, uiSection, uiKv, uiRow from ui
 
 class ExtResult {

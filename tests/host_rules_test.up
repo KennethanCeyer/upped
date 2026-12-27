@@ -13,7 +13,7 @@ import applyToAgents from apply
 import plugAttach from plug
 import extGet from extensions
 import doctorRun, doctorFormat from doctor
-import syncEnsureGitRepo from sync
+import syncEnsureGitRepo from git_sync
 import cmdDispatch from commands
 import mcpDispatchTool from mcp
 

@@ -8,7 +8,7 @@ import process
 import term
 import shellQuote, isWindows, hasCommand, removeDirTree from paths
 import storeInit, storeSaveSkill, storeSkillNames, storeMcpNames, storePackNames, storeLoadManifest from store
-import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncHistory, syncRollback, syncScanStoreSecrets from sync
+import syncCheckPrivateTier, syncPush, syncPull, syncTag, syncHistory, syncRollback, syncScanStoreSecrets from git_sync
 import extNormalizeSpec, extGet, extGetWithOpts, extRemove, extUpdatePack, extUpdateAll, extFormatList, extFormatInfo from extensions
 import cmdDispatch from commands
 import mcpHandleRequest from mcp
