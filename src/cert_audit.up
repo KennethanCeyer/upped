@@ -314,8 +314,8 @@ func certAuditStats() -> CertAuditStats {
     st.chainValid = vr.ok
     all = certAuditReadAll()
     st.total = len(all)
-    peersSeen = Map<str, int>()
-    ipsSeen = Map<str, int>()
+    peersSeen = Set<str>()
+    ipsSeen = Set<str>()
     for i in range(len(all)) {
         e = all[i]
         d = e.decision
@@ -335,11 +335,11 @@ func certAuditStats() -> CertAuditStats {
         if st.byEvent.has(ev) { prevE = st.byEvent[ev] }
         st.byEvent[ev] = prevE + 1
 
-        if e.peer != "" { peersSeen[e.peer] = 1 }
-        if e.ip != "" { ipsSeen[e.ip] = 1 }
+        if e.peer != "" { peersSeen.add(e.peer) }
+        if e.ip != "" { ipsSeen.add(e.ip) }
     }
-    st.uniquePeers = len(peersSeen.keys())
-    st.uniqueIps = len(ipsSeen.keys())
+    st.uniquePeers = len(peersSeen)
+    st.uniqueIps = len(ipsSeen)
     return st
 }
 

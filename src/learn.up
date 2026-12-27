@@ -3,6 +3,7 @@
 import os
 import file
 import path
+import json
 import process
 import uppedRoot, uppedManifestPath, runBin, hasCommand, removeDirTree from paths
 import storeLoadManifest, storeSaveManifest, storeMcpSignature from store
@@ -145,14 +146,18 @@ func learnPreviewScan(rep: LearnReport) -> Json {
     if file.exists(mp) {
         file.writeAll(path.join(tmp, "upped.json"), file.readAll(mp))
     }
+    after = json.object()
     os.setEnv("UPPED_HOME", tmp)
-    sc = scannerScanAll("")
-    after = storeLoadManifest()
-    os.setEnv("UPPED_HOME", orig)
-    removeDirTree(tmp)
-    rep.agentsDetected = sc.agentsDetected
-    rep.secretsRedacted = sc.secretsRedacted
-    rep.warnings = sc.warnings
+    try {
+        sc = scannerScanAll("")
+        after = storeLoadManifest()
+        rep.agentsDetected = sc.agentsDetected
+        rep.secretsRedacted = sc.secretsRedacted
+        rep.warnings = sc.warnings
+    } finally {
+        os.setEnv("UPPED_HOME", orig)
+        removeDirTree(tmp)
+    }
     return after
 }
 

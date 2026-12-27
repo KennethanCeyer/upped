@@ -234,19 +234,7 @@ func shellQuote(s: str) -> str {
     if os.platform() == "windows" {
         return "\"" + s + "\""
     }
-    sb = StrBuf()
-    sb.append("'")
-    n = len(s)
-    for i in range(n) {
-        b = s.byteAt(i)
-        if b == 39 {
-            sb.append("'\\''")
-        } else {
-            sb.appendByte(byte(b))
-        }
-    }
-    sb.append("'")
-    return sb.str()
+    return process.shellQuote(s)
 }
 
 func nullRedir() -> str {

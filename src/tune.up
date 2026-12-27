@@ -95,7 +95,7 @@ func tuneRun(doApply: bool) -> TuneReport {
 
     # 3. Analyze duplicate personal prompt memory
     mems = memList()
-    seen = Map<str, int>()
+    seen = Set<str>()
     dupCount = 0
     dupToks = 0
     for i in range(len(mems)) {
@@ -104,7 +104,7 @@ func tuneRun(doApply: bool) -> TuneReport {
             dupCount += 1
             dupToks += estimateTokens(mems[i].text)
         } else {
-            seen[k] = 1
+            seen.add(k)
         }
     }
     if dupCount > 0 {

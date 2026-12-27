@@ -17,14 +17,14 @@ export func DocsPage({ slug, navigate }) {
         if ch.title.toLowerCase().indexOf(q) >= 0 { return true }
         if ch.group.toLowerCase().indexOf(q) >= 0 { return true }
         if ch.description.toLowerCase().indexOf(q) >= 0 { return true }
-        for (let i = 0; i < ch.sections.length; i = i + 1) {
+        for (let i = 0; i < ch.sections.length; i += 1) {
             if ch.sections[i].heading.toLowerCase().indexOf(q) >= 0 { return true }
         }
         return false
     })
 
     let curIdx = 0
-    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < DOC_CHAPTERS.length; i += 1) {
         if DOC_CHAPTERS[i].slug === chapter.slug {
             curIdx = i
             break
@@ -35,9 +35,9 @@ export func DocsPage({ slug, navigate }) {
 
     const relatedChapters = []
     if chapter.related && chapter.related.length > 0 {
-        for (let i = 0; i < chapter.related.length; i = i + 1) {
+        for (let i = 0; i < chapter.related.length; i += 1) {
             const relSlug = chapter.related[i]
-            for (let j = 0; j < DOC_CHAPTERS.length; j = j + 1) {
+            for (let j = 0; j < DOC_CHAPTERS.length; j += 1) {
                 if DOC_CHAPTERS[j].slug === relSlug {
                     relatedChapters.push(DOC_CHAPTERS[j])
                     break

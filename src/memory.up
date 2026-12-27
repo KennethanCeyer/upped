@@ -136,7 +136,7 @@ func memRemove(id: str) -> bool {
 func memDeduplicate() -> int {
     doc = memLoadDoc()
     items = doc.get("items")
-    seen = Map<str, int>()
+    seen = Set<str>()
     next = json.array()
     removed = 0
     for i in range(items.len()) {
@@ -145,7 +145,7 @@ func memDeduplicate() -> int {
         if seen.has(key) {
             removed += 1
         } else {
-            seen[key] = 1
+            seen.add(key)
             next.push(it)
         }
     }

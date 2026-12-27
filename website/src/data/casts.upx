@@ -16,7 +16,7 @@ func buildCast(title, width, height, events) {
         title: title
     })
     const lines = [header]
-    for (let i = 0; i < events.length; i = i + 1) {
+    for (let i = 0; i < events.length; i += 1) {
         lines.push(JSON.stringify(events[i]))
     }
     return lines.join("\n")

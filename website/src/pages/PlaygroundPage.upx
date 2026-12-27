@@ -300,7 +300,7 @@ export func PlaygroundPage({ navigate }) {
 
     // Evaluate selection and fallback chain in priority order
     let selectedIdx = -1
-    for (let i = 0; i < agents.length; i = i + 1) {
+    for (let i = 0; i < agents.length; i += 1) {
         if agents[i].enabled && agents[i].quotaPct > 0 {
             selectedIdx = i
             break
@@ -310,7 +310,7 @@ export func PlaygroundPage({ navigate }) {
 
     const chain = []
     let fallbackRank = 1
-    for (let i = 0; i < agents.length; i = i + 1) {
+    for (let i = 0; i < agents.length; i += 1) {
         const ag = agents[i]
         let status = "Skipped (0% quota)"
         let active = false
@@ -322,7 +322,7 @@ export func PlaygroundPage({ navigate }) {
             status = "Selected (Primary)"
             active = true
         } else {
-            fallbackRank = fallbackRank + 1
+            fallbackRank += 1
             status = "Fallback #" + fallbackRank
         }
         chain.push({

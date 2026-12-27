@@ -5,6 +5,7 @@ import file
 import path
 import json
 import crypto
+import process
 
 const UPPED_CURRENT_VERSION = "0.1.0"
 const UPPED_DEFAULT_REPO = "KennethanCeyer/upped"
@@ -52,7 +53,7 @@ func uppedUpdShellQuote(s: str) -> str {
     if os.platform() == "windows" {
         return "\"" + s.replace("\"", "\\\"") + "\""
     }
-    return "'" + s.replace("'", "'\\''") + "'"
+    return process.shellQuote(s)
 }
 
 func uppedUpdIsDigits(s: str) -> bool {
