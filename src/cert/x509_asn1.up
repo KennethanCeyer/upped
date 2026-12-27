@@ -1,5 +1,6 @@
 # Pure-Up PEM/Base64 decoder and ASN.1/DER parser for X.509v3 certificates, PKCS#10 CSRs, and X.509 CRLs
 
+import bytes
 import date
 import encoding
 
@@ -183,17 +184,10 @@ func derReadElem(buf: List<int>, pos: int, limit: int) -> DerElem {
 }
 
 func derBytesToHex(buf: List<int>, start: int, length: int) -> str {
-    hexChars = "0123456789ABCDEF"
-    sb = StrBuf()
     s = start
     e = start + length
     while s < e - 1 && buf[s] == 0 { s += 1 }
-    for i in range(s, e) {
-        b = buf[i]
-        sb.append(hexChars.readN((b >> 4) & 15, 1).toStr())
-        sb.append(hexChars.readN(b & 15, 1).toStr())
-    }
-    return sb.str()
+    return bytes.fromList(buf).slice(s, e).toHex().toUpper()
 }
 
 func derBytesToStr(buf: List<int>, start: int, length: int) -> str {

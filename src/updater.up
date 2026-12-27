@@ -7,6 +7,7 @@ import path
 import time
 import json
 import compress
+import http
 import process
 import term
 import copyDirTree from paths
@@ -44,13 +45,16 @@ func uppedUpdFetchText(url: str) -> str {
         return ""
     }
     if file.exists(url) && !file.isDir(url) { return file.readAll(url) }
-    curlBin = "curl"
-    if os.platform() == "windows" { curlBin = "curl.exe" }
-    r1 = process.run([curlBin, "-fsSL", "--connect-timeout", "3", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: upped", url], "", "", 10000)
-    if r1.ok() && r1.stdout() != "" { return r1.stdout() }
-    if os.platform() != "windows" {
-        r2 = process.run(["wget", "-qO-", "--timeout=5", "--header=Accept: application/vnd.github+json", "--header=User-Agent: upped", url], "", "", 10000)
-        if r2.ok() { return r2.stdout() }
+    hdrs = Map<str, str>()
+    hdrs["Accept"] = "application/vnd.github+json"
+    hdrs["User-Agent"] = "upped"
+    tmpFp = path.join(file.tempDir(), "upped-http-" + str(os.pid()) + "-" + str(time.nowMs()) + ".tmp")
+    out {
+        if file.exists(tmpFp) { _ = file.remove(tmpFp) }
+    }
+    st = http.downloadFile(url, tmpFp, hdrs, 10000)
+    if st >= 200 && st < 300 && file.exists(tmpFp) {
+        return file.readAll(tmpFp)
     }
     return ""
 }
@@ -64,19 +68,10 @@ func uppedUpdDownloadFile(url: str, destPath: str) -> bool {
     if url == "" || destPath == "" { return false }
     if url.startsWith("file://") { return uppedUpdCopyFile(url.slice(7, len(url)), destPath) }
     if file.exists(url) && !file.isDir(url) { return uppedUpdCopyFile(url, destPath) }
-    curlBin = "curl"
-    outPath = destPath
-    if os.platform() == "windows" {
-        curlBin = "curl.exe"
-        outPath = destPath.replace("/", "\\")
-    }
-    if process.run([curlBin, "-fsSL", "--connect-timeout", "5", "--max-time", "60", "-o", outPath, url], "", "", 65000).ok() && file.exists(destPath) {
-        return true
-    }
-    if os.platform() != "windows" {
-        return process.run(["wget", "-qO", destPath, url], "", "", 65000).ok() && file.exists(destPath)
-    }
-    return false
+    hdrs = Map<str, str>()
+    hdrs["User-Agent"] = "upped"
+    st = http.downloadFile(url, destPath, hdrs, 60000)
+    return st >= 200 && st < 300 && file.exists(destPath)
 }
 
 func uppedUpdRefreshCacheSync(cachePath: str, nowSec: int) -> UppedCacheState {

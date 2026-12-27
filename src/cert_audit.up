@@ -1,5 +1,6 @@
 # Tamper-evident SHA-256 hash-chained audit log manager for certificate & access control events
 
+import csv
 import file
 import path
 import json
@@ -343,13 +344,6 @@ func certAuditStats() -> CertAuditStats {
     return st
 }
 
-func certAuditCsvEscape(val: str) -> str {
-    if val.contains(",") || val.contains("\"") || val.contains("\n") || val.contains("\r") {
-        return "\"" + val.replace("\"", "\"\"") + "\""
-    }
-    return val
-}
-
 func certAuditExport(outPath: str, fmt: str, entries: List<CertAuditEntry>) -> bool {
     if outPath.trim() == "" { return false }
     f = fmt.trim().toLower()
@@ -362,17 +356,31 @@ func certAuditExport(outPath: str, fmt: str, entries: List<CertAuditEntry>) -> b
         }
         sb.append(arr.stringify() + "\n")
     } else if f == "csv" {
-        sb.append("seq,ts,event,severity,actor,peer,ip,certId,fingerprint,decision,reason,detail,prevHash,hash\n")
+        rows = json.array()
+        hdr = json.array()
+        hdrCols = ["seq", "ts", "event", "severity", "actor", "peer", "ip", "certId", "fingerprint", "decision", "reason", "detail", "prevHash", "hash"]
+        for hi in range(len(hdrCols)) { hdr.pushStr(hdrCols[hi]) }
+        rows.push(hdr)
         for i in range(len(entries)) {
             e = entries[i]
-            sb.append(str(e.seq) + "," + str(e.ts) + "," +
-                certAuditCsvEscape(e.event) + "," + certAuditCsvEscape(e.severity) + "," +
-                certAuditCsvEscape(e.actor) + "," + certAuditCsvEscape(e.peer) + "," +
-                certAuditCsvEscape(e.ip) + "," + certAuditCsvEscape(e.certId) + "," +
-                certAuditCsvEscape(e.fingerprint) + "," + certAuditCsvEscape(e.decision) + "," +
-                certAuditCsvEscape(e.reason) + "," + certAuditCsvEscape(e.detail) + "," +
-                e.prevHash + "," + e.hash + "\n")
+            row = json.array()
+            row.pushStr(str(e.seq))
+            row.pushStr(str(e.ts))
+            row.pushStr(e.event)
+            row.pushStr(e.severity)
+            row.pushStr(e.actor)
+            row.pushStr(e.peer)
+            row.pushStr(e.ip)
+            row.pushStr(e.certId)
+            row.pushStr(e.fingerprint)
+            row.pushStr(e.decision)
+            row.pushStr(e.reason)
+            row.pushStr(e.detail)
+            row.pushStr(e.prevHash)
+            row.pushStr(e.hash)
+            rows.push(row)
         }
+        sb.append(csv.stringify(rows))
     } else {
         for i in range(len(entries)) {
             sb.append(entries[i].toJson().stringify() + "\n")
