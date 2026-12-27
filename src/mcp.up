@@ -1,6 +1,5 @@
 # Built-in local stdio JSON-RPC 2.0 MCP server (`upped mcp`)
 
-import c
 import io
 import json
 import os
@@ -437,26 +436,8 @@ func mcpHandleRequest(raw: str) -> str {
     return out
 }
 
-const MCP_POSIX_LIB = "libc.so.6|libSystem.B.dylib"
-
-@c.extern(lib = MCP_POSIX_LIB, sym = "poll")
-func mcpPosixPoll(fds: Ptr, nfds: int32, timeoutMs: int32) -> int32
-
 func mcpStdinReady(timeoutMs: int) -> bool {
-    if os.platform().toLower().contains("win") || !c.has_sym(MCP_POSIX_LIB, "poll") {
-        return true
-    }
-    buf = c.alloc(8)
-    buf.writeI32(0, 0)
-    buf.writeU8(4, 1)
-    buf.writeU8(5, 0)
-    buf.writeU8(6, 0)
-    buf.writeU8(7, 0)
-    rc = mcpPosixPoll(buf.ptr(), 1, timeoutMs)
-    if rc < 0 { return true }
-    if rc == 0 { return false }
-    rev = buf.readU8(6)
-    return (rev & 57) != 0
+    return io.stdinReady(timeoutMs)
 }
 
 func mcpPumpWhileWaitingStdin(state: CommSessionState) {
@@ -488,13 +469,8 @@ func mcpServeStdio() -> int {
                 h = term.readLinePrompt("")
                 if h.trim() == "" || term.eof() { break }
             }
-            sb = StrBuf()
-            for i in range(clen) {
-                b = io.read_byte()
-                if b < 0 { break }
-                sb.appendByte(byte(b))
-            }
-            reply = mcpHandleRequestWithState(state, sb.str())
+            bodyBytes = io.readExact(clen)
+            reply = mcpHandleRequestWithState(state, bodyBytes.toStr())
             if reply != "" {
                 io.print("Content-Length: " + str(len(reply)) + "\r\n\r\n" + reply)
                 io.flush()
