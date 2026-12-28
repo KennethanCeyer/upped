@@ -11,7 +11,7 @@ import certAuditAppend, certAuditVerify, certAuditReadAll from cert_audit
 import dlpContainsPrivateKey, dlpMaskPrivateKeys from cert.dlp
 import x509ParseCertPem, x509ParseCertDer, x509ParseCsrPem, x509ParseCrlPem, derDaysFromCivil from cert.x509_asn1
 import PkiPolicy, pkiLoadPolicy, pkiSavePolicy, pkiEvaluateCert, pkiEvaluateCsr, pkiDomainMatchesRule from cert.pki_policy
-import X509VerifyOptions, x509FindOpenSsl, x509RunOpenSsl, x509GenPrivateKeyAtomic, x509SignLeafFromCa, x509VerifyChain, x509CheckOcsp, x509ParseOcspStatusText, x509GenerateCsr, x509InspectCsr, x509IssueMtlsBundle, x509VerifyMtls, x509SanDnsMatch from cert.x509_verify
+import X509VerifyOptions, x509FindOpenSsl, x509RunOpenSslArgv, x509GenPrivateKeyAtomic, x509SignLeafFromCa, x509VerifyChain, x509CheckOcsp, x509ParseOcspStatusText, x509GenerateCsr, x509InspectCsr, x509IssueMtlsBundle, x509VerifyMtls, x509SanDnsMatch from cert.x509_verify
 import certIssueDevice, certFind, certList, certLoadRegistry, certSaveRegistry, certSetSans from cert.registry
 import certEvaluateAccess from cert.access
 import certRotateGraceful from cert.lifecycle
@@ -50,7 +50,7 @@ func makeCaCert(dir: str, prefix: str, cn: str, pathLen: int, isCa: bool, keyTyp
     if signCaCert == "" {
         cnf = "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = v3_ca\n[dn]\nCN = " + cn + "\n[v3_ca]\nbasicConstraints = " + bc + "\nkeyUsage = " + ku + "\n"
         file.writeAll(cnfP, cnf)
-        rc = x509RunOpenSsl("req -x509 -new -key " + shellQuote(keyP) + " -out " + shellQuote(certP) + " -days 30 -sha256 -config " + shellQuote(cnfP))
+        rc = x509RunOpenSslArgv(["req", "-x509", "-new", "-key", keyP, "-out", certP, "-days", "30", "-sha256", "-config", cnfP])
         file.remove(cnfP)
         assertEq(rc, 0)
         return [certP, keyP]
@@ -58,11 +58,11 @@ func makeCaCert(dir: str, prefix: str, cn: str, pathLen: int, isCa: bool, keyTyp
     csrP = path.join(dir, prefix + ".csr.pem")
     reqCnf = path.join(dir, "." + prefix + ".req.cnf")
     file.writeAll(reqCnf, "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = " + cn + "\n")
-    rc1 = x509RunOpenSsl("req -new -key " + shellQuote(keyP) + " -config " + shellQuote(reqCnf) + " -out " + shellQuote(csrP))
+    rc1 = x509RunOpenSslArgv(["req", "-new", "-key", keyP, "-config", reqCnf, "-out", csrP])
     file.remove(reqCnf)
     assertEq(rc1, 0)
     file.writeAll(cnfP, "[v3_ca]\nbasicConstraints = " + bc + "\nkeyUsage = " + ku + "\n")
-    rc2 = x509RunOpenSsl("x509 -req -in " + shellQuote(csrP) + " -CA " + shellQuote(signCaCert) + " -CAkey " + shellQuote(signCaKey) + " -CAcreateserial -out " + shellQuote(certP) + " -days 30 -sha256 -extfile " + shellQuote(cnfP) + " -extensions v3_ca")
+    rc2 = x509RunOpenSslArgv(["x509", "-req", "-in", csrP, "-CA", signCaCert, "-CAkey", signCaKey, "-CAcreateserial", "-out", certP, "-days", "30", "-sha256", "-extfile", cnfP, "-extensions", "v3_ca"])
     file.remove(csrP)
     file.remove(cnfP)
     assertEq(rc2, 0)
@@ -80,9 +80,9 @@ func makeRealCrl(dir: str, caCert: str, caKey: str, revokeCertPath: str) -> str 
     file.writeAll(crlNumFile, "01\n")
     cnf = "[ca]\ndefault_ca = CA_default\n[CA_default]\ndatabase = " + idxFile.replace("\\", "/") + "\ncrlnumber = " + crlNumFile.replace("\\", "/") + "\ndefault_md = sha256\ndefault_crl_days = 7\n"
     file.writeAll(cnfFile, cnf)
-    rc1 = x509RunOpenSsl("ca -config " + shellQuote(cnfFile) + " -cert " + shellQuote(caCert) + " -keyfile " + shellQuote(caKey) + " -revoke " + shellQuote(revokeCertPath))
+    rc1 = x509RunOpenSslArgv(["ca", "-config", cnfFile, "-cert", caCert, "-keyfile", caKey, "-revoke", revokeCertPath])
     assertEq(rc1, 0)
-    rc2 = x509RunOpenSsl("ca -config " + shellQuote(cnfFile) + " -cert " + shellQuote(caCert) + " -keyfile " + shellQuote(caKey) + " -gencrl -out " + shellQuote(crlOut))
+    rc2 = x509RunOpenSslArgv(["ca", "-config", cnfFile, "-cert", caCert, "-keyfile", caKey, "-gencrl", "-out", crlOut])
     assertEq(rc2, 0)
     return file.readAll(crlOut)
 }

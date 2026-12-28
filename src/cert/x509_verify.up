@@ -142,14 +142,6 @@ func x509FindOpenSsl() -> str {
     return ""
 }
 
-func x509RunOpenSsl(args: str) -> int {
-    bin = x509FindOpenSsl()
-    if bin == "" { return 127 }
-    redir = " >/dev/null 2>&1"
-    if isWindows() { redir = " >NUL 2>&1" }
-    return process.exec(execBin(bin) + " " + args + redir)
-}
-
 func x509RunOpenSslArgv(args: List<str>) -> int {
     bin = x509FindOpenSsl()
     if bin == "" { return 127 }
