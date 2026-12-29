@@ -276,31 +276,34 @@ func commShellRunHost(hub: GroupHub) -> int {
     prompt = term.bold(term.cyan(hub.hostName)) + term.dim(" > ")
     ed = CommShellPrompt(prompt)
     useRaw = term.isStdinTty() && term.rawMode(true)
-    if useRaw { ed.redraw() }
-    while hub.running {
-        hub.step(20)
-        commFlushHostInbox(hub, ed)
-        if useRaw && !ed.shown { ed.redraw() }
-        if !term.stdinReady(40) { continue }
-        if !useRaw {
-            raw = term.readLinePrompt(prompt)
-            if term.eof() && raw == "" { break }
-            if raw.trim() != "" { term.historyAdd(raw.trim()) }
-            if commShellExecHostLine(hub, raw) < 0 { break }
-            continue
+    try {
+        if useRaw { ed.redraw() }
+        while hub.running {
+            hub.step(20)
+            commFlushHostInbox(hub, ed)
+            if useRaw && !ed.shown { ed.redraw() }
+            if !term.stdinReady(40) { continue }
+            if !useRaw {
+                raw = term.readLinePrompt(prompt)
+                if term.eof() && raw == "" { break }
+                if raw.trim() != "" { term.historyAdd(raw.trim()) }
+                if commShellExecHostLine(hub, raw) < 0 { break }
+                continue
+            }
+            ev = ed.feedKey(term.readKey())
+            if ev == "eof" { break }
+            if ev == "line" {
+                raw = ed.takeLine()
+                if raw.trim() != "" { term.historyAdd(raw.trim()) }
+                if commShellExecHostLine(hub, raw) < 0 { break }
+                ed.redraw()
+            }
         }
-        ev = ed.feedKey(term.readKey())
-        if ev == "eof" { break }
-        if ev == "line" {
-            raw = ed.takeLine()
-            if raw.trim() != "" { term.historyAdd(raw.trim()) }
-            if commShellExecHostLine(hub, raw) < 0 { break }
-            ed.redraw()
-        }
+    } finally {
+        if useRaw { term.rawMode(false) }
+        term.historySave(hist)
+        term.historyClear()
     }
-    if useRaw { term.rawMode(false) }
-    term.historySave(hist)
-    term.historyClear()
     return 0
 }
 
@@ -310,30 +313,33 @@ func commShellRunClient(client: GroupClient) -> int {
     prompt = term.bold(term.cyan(client.channel.peerId)) + term.dim(" > ")
     ed = CommShellPrompt(prompt)
     useRaw = term.isStdinTty() && term.rawMode(true)
-    if useRaw { ed.redraw() }
-    while client.isConnected() {
-        client.waitReactive(20)
-        commFlushClientInbox(client, ed)
-        if useRaw && !ed.shown { ed.redraw() }
-        if !term.stdinReady(40) { continue }
-        if !useRaw {
-            raw = term.readLinePrompt(prompt)
-            if term.eof() && raw == "" { break }
-            if raw.trim() != "" { term.historyAdd(raw.trim()) }
-            if commShellExecClientLine(client, raw) < 0 { break }
-            continue
+    try {
+        if useRaw { ed.redraw() }
+        while client.isConnected() {
+            client.waitReactive(20)
+            commFlushClientInbox(client, ed)
+            if useRaw && !ed.shown { ed.redraw() }
+            if !term.stdinReady(40) { continue }
+            if !useRaw {
+                raw = term.readLinePrompt(prompt)
+                if term.eof() && raw == "" { break }
+                if raw.trim() != "" { term.historyAdd(raw.trim()) }
+                if commShellExecClientLine(client, raw) < 0 { break }
+                continue
+            }
+            ev = ed.feedKey(term.readKey())
+            if ev == "eof" { break }
+            if ev == "line" {
+                raw = ed.takeLine()
+                if raw.trim() != "" { term.historyAdd(raw.trim()) }
+                if commShellExecClientLine(client, raw) < 0 { break }
+                ed.redraw()
+            }
         }
-        ev = ed.feedKey(term.readKey())
-        if ev == "eof" { break }
-        if ev == "line" {
-            raw = ed.takeLine()
-            if raw.trim() != "" { term.historyAdd(raw.trim()) }
-            if commShellExecClientLine(client, raw) < 0 { break }
-            ed.redraw()
-        }
+    } finally {
+        if useRaw { term.rawMode(false) }
+        term.historySave(hist)
+        term.historyClear()
     }
-    if useRaw { term.rawMode(false) }
-    term.historySave(hist)
-    term.historyClear()
     return 0
 }

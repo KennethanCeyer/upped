@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const websiteDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const websiteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(websiteDir, "src");
 const distDir = path.join(websiteDir, "dist");
 const ssrDir = path.join(websiteDir, ".ssr");
@@ -139,7 +140,7 @@ export function verifyEntities() {
   };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
   const res = verifyEntities();
   console.log(

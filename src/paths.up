@@ -11,9 +11,7 @@ func isWindows() -> bool {
 }
 
 func isAbsPath(p: str) -> bool {
-    if p.startsWith("/") || p.startsWith("\\\\") { return true }
-    if len(p) >= 2 && p.byteAt(1) == 58 { return true }
-    return false
+    return path.isAbs(p)
 }
 
 func upHomeDir() -> str {
@@ -149,9 +147,13 @@ func writePrivateFileAtomic(destPath: str, content: str) -> bool {
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
     oldMask = os.umask(0o077)
-    wOk = file.writeAll(tmpPath, content) >= 0
-    if wOk { setPrivateFilePerms(tmpPath) }
-    _ = os.umask(oldMask)
+    wOk = false
+    try {
+        wOk = file.writeAll(tmpPath, content) >= 0
+        if wOk { setPrivateFilePerms(tmpPath) }
+    } finally {
+        _ = os.umask(oldMask)
+    }
     if !wOk {
         _ = file.remove(tmpPath)
         return false
@@ -164,9 +166,13 @@ func writePrivateHexAtomic(destPath: str, rawHex: str) -> bool {
     if parent != "" && parent != "." { _ = file.mkdirAll(parent) }
     tmpPath = destPath + ".tmp." + str(os.pid()) + "." + str(time.nowMs())
     oldMask = os.umask(0o077)
-    wOk = file.writeHex(tmpPath, rawHex) >= 0
-    if wOk { setPrivateFilePerms(tmpPath) }
-    _ = os.umask(oldMask)
+    wOk = false
+    try {
+        wOk = file.writeHex(tmpPath, rawHex) >= 0
+        if wOk { setPrivateFilePerms(tmpPath) }
+    } finally {
+        _ = os.umask(oldMask)
+    }
     if !wOk {
         _ = file.remove(tmpPath)
         return false
@@ -216,7 +222,7 @@ func uppedEnsureDirs() -> bool {
 
 func shellQuote(s: str) -> str {
     if os.platform() == "windows" {
-        return "\"" + s + "\""
+        return "\"" + s.replace("\"", "\\\"") + "\""
     }
     return process.shellQuote(s)
 }

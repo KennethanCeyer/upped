@@ -403,11 +403,10 @@ func certAuditRotate(keepCount: int, actor: str) -> CertAuditRotateResult {
         res.message = "audit log empty; nothing to rotate"
         return res
     }
-    raw = file.readAll(fp)
     stamp = str(time.nowMs()) + "-" + crypto.randomHex(3)
     archName = "audit-" + stamp + ".jsonl"
     archPath = path.join(uppedCertAuditArchiveDir(), archName)
-    if file.writeAll(archPath, raw) < 0 {
+    if !file.copy(fp, archPath) {
         res.message = "failed writing archive " + archPath
         return res
     }

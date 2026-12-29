@@ -40,13 +40,7 @@ func uiCaution(title: str, detail: str) -> str {
 func uiPadRight(s: str, width: int) -> str {
     vis = term.visibleLen(s)
     if vis >= width { return s }
-    diff = width - vis
-    sb = StrBuf()
-    sb.append(s)
-    for i in range(diff) {
-        sb.append(" ")
-    }
-    return sb.str()
+    return s + " ".repeat(width - vis)
 }
 
 func uiKv(label: str, val: str) -> str {

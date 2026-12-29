@@ -157,14 +157,12 @@ test "upped updater: end-to-end upgrade flow, sha256 verification, layouts, and 
     binName = uppedUpdBinName(osName)
     archiveName = uppedUpdAssetName("v0.5.0", osName, archName)
 
+    fakeBinContent = "#!/bin/sh\necho 'upped 0.5.0'\n"
     fakeBin = path.join(pkgDir, binName)
-    _ = file.writeAll(fakeBin, "#!/bin/sh\necho 'upped 0.5.0'\n")
+    _ = file.writeAll(fakeBin, fakeBinContent)
     archivePath = path.join(tmp, archiveName)
-    tarCmd = "tar -czf " + uppedUpdShellQuote(archivePath) + " -C " + uppedUpdShellQuote(pkgDir) + " " + uppedUpdShellQuote(binName)
-    if os.platform() == "windows" {
-        tarCmd = "C:\\Windows\\System32\\tar.exe -czf \"" + archivePath.replace("/", "\\") + "\" -C \"" + pkgDir.replace("/", "\\") + "\" \"" + binName + "\""
-    }
-    assertEq(process.exec(tarCmd), 0)
+    tarRaw = compress.tarPack([binName], [bytes.fromStr(fakeBinContent)])
+    assertTrue(file.writeBytes(archivePath, compress.gzipCompressBytes(tarRaw)) > 0)
 
     digest = uppedUpdComputeFileSha256(archivePath)
     assertEq(len(digest), 64)
@@ -217,11 +215,8 @@ test "upped updater: end-to-end upgrade flow, sha256 verification, layouts, and 
     _ = file.mkdirAll(emptyDir)
     _ = file.writeAll(path.join(emptyDir, "README.txt"), "hi")
     emptyTar = path.join(tmp, "upped-v0.5.3-" + osName + "-" + archName + ".tar.gz")
-    tarEmpty = "tar -czf " + uppedUpdShellQuote(emptyTar) + " -C " + uppedUpdShellQuote(emptyDir) + " README.txt"
-    if os.platform() == "windows" {
-        tarEmpty = "C:\\Windows\\System32\\tar.exe -czf \"" + emptyTar.replace("/", "\\") + "\" -C \"" + emptyDir.replace("/", "\\") + "\" README.txt"
-    }
-    assertEq(process.exec(tarEmpty), 0)
+    emptyTarRaw = compress.tarPack(["README.txt"], [bytes.fromStr("hi")])
+    assertTrue(file.writeBytes(emptyTar, compress.gzipCompressBytes(emptyTarRaw)) > 0)
     _ = os.setEnv("UPPED_UPDATE_MOCK_JSON", "[{\"tag_name\":\"v0.5.3\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"upped-v0.5.3-" + osName + "-" + archName + ".tar.gz\",\"browser_download_url\":\"" + emptyTar + "\"}]}]")
     assertEq(cmdDispatch(["upgrade", "--pre"]), 1)
 

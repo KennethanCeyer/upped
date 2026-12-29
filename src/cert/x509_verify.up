@@ -6,7 +6,7 @@ import path
 import time
 import crypto
 import process
-import isWindows, hasCommand, execBin, runBin, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
+import isWindows, hasCommand, runBin, removeDirTree, writePrivateFileAtomic, setPrivateFilePerms from paths
 import ipIsValid, ipNormalize, ipMatchesCidr from cert_net
 import X509ParsedCert, X509ParsedCsr, X509ParsedCrl, x509ParseCertPem, x509ParseCsrPem, x509ParseCrlPem from cert.x509_asn1
 import PkiPolicy, PkiPolicyEvalResult, pkiEvaluateCert, pkiLoadPolicy from cert.pki_policy

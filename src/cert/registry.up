@@ -240,10 +240,9 @@ func certDetectKind(filePath: str, content: str) -> str {
 }
 
 func certFileExt(filePath: str) -> str {
-    base = path.base(filePath)
-    dot = base.lastIndexOf(".")
-    if dot <= 0 || dot >= len(base) - 1 { return ".cert" }
-    return base.slice(dot, len(base))
+    ext = path.ext(filePath)
+    if ext == "" || ext == "." { return ".cert" }
+    return ext
 }
 
 func certRegisterHex(rawHex: str, originalName: str, name: str, kind: str, subject: str, ttlSec: int, hosts: List<str>, replacesId: str) -> CertRecord {

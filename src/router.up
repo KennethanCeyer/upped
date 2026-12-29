@@ -61,6 +61,7 @@ class RouteDecision {
     budgetTokens: int
     remainingTokens: int
     commandLine: str
+    argv: List<str>
     reason: str
 
     func init(ok: bool, reason: str) {
@@ -73,6 +74,7 @@ class RouteDecision {
         this.budgetTokens = 0
         this.remainingTokens = 0
         this.commandLine = ""
+        this.argv = List<str>()
         this.reason = reason
     }
 }
@@ -287,7 +289,7 @@ func routeBinaryAvailable(binPath: str) -> bool {
     return hasCommand(binPath)
 }
 
-func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: List<str>) -> str {
+func routeBuildArgv(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: List<str>) -> List<str> {
     bin = routeResolveBinary(rule)
     ag = rule.agent.toLower().trim()
     mdl = rule.model
@@ -295,23 +297,42 @@ func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, 
     md = routeNormalizeMode(rule.defaultMode)
     if modeOv.trim() != "" { md = routeNormalizeMode(modeOv) }
 
-    parts = List<str>()
-    parts.push(shellQuote(bin))
-    if ag == "codex" { parts.push("exec") }
-    else if ag == "opencode" { parts.push("run") }
+    argv = List<str>()
+    argv.push(bin)
+    if ag == "codex" { argv.push("exec") }
+    else if ag == "opencode" { argv.push("run") }
 
     if mdl != "" && mdl != "default" {
-        if ag == "claude" || ag == "copilot" { parts.push("--model"); parts.push(shellQuote(mdl)) }
-        else { parts.push("-m"); parts.push(shellQuote(mdl)) }
+        if ag == "claude" || ag == "copilot" { argv.push("--model"); argv.push(mdl) }
+        else { argv.push("-m"); argv.push(mdl) }
     }
     mArgs = routeModeArgs(ag, md)
-    for i in range(len(mArgs)) { parts.push(shellQuote(mArgs[i])) }
-    for i in range(len(rule.extraArgs)) { parts.push(shellQuote(rule.extraArgs[i])) }
-    for i in range(len(passthroughArgs)) { parts.push(shellQuote(passthroughArgs[i])) }
+    for i in range(len(mArgs)) { argv.push(mArgs[i]) }
+    for i in range(len(rule.extraArgs)) { argv.push(rule.extraArgs[i]) }
+    for i in range(len(passthroughArgs)) { argv.push(passthroughArgs[i]) }
 
-    if ag == "claude" || ag == "gemini" || ag == "copilot" { parts.push("-p"); parts.push(shellQuote(prompt)) }
-    else { parts.push(shellQuote(prompt)) }
+    if ag == "claude" || ag == "gemini" || ag == "copilot" { argv.push("-p"); argv.push(prompt) }
+    else { argv.push(prompt) }
+    return argv
+}
+
+func routeFormatArgvCommand(argv: List<str>) -> str {
+    parts = List<str>()
+    for i in range(len(argv)) {
+        a = argv[i]
+        isPromptArg = (i == len(argv) - 1 && i > 0)
+        if !isPromptArg && i > 0 && (a == "exec" || a == "run" || a == "--model" || a == "-m" || a == "-p") {
+            parts.push(a)
+        } else {
+            parts.push(shellQuote(a))
+        }
+    }
     return parts.join(" ")
+}
+
+func routeBuildCommand(rule: RouteRule, prompt: str, modelOv: str, modeOv: str, passthroughArgs: List<str>) -> str {
+    argv = routeBuildArgv(rule, prompt, modelOv, modeOv, passthroughArgs)
+    return routeFormatArgvCommand(argv)
 }
 
 func routeSortedIndices(rules: List<RouteRule>) -> List<int> {
@@ -370,7 +391,8 @@ func routeSelectCandidatesTagged(cfg: RouteConfig, prompt: str, forceAgent: str,
         d.usedTokens = used
         d.budgetTokens = r.budgetTokens
         d.remainingTokens = rem
-        d.commandLine = routeBuildCommand(r, prompt, modelOv, modeOv, passthroughArgs)
+        d.argv = routeBuildArgv(r, prompt, modelOv, modeOv, passthroughArgs)
+        d.commandLine = routeFormatArgvCommand(d.argv)
         out.push(d)
     }
     return out
@@ -380,22 +402,39 @@ func routeSelectCandidates(cfg: RouteConfig, prompt: str, forceAgent: str, model
     return routeSelectCandidatesTagged(cfg, prompt, forceAgent, modelOv, modeOv, "", passthroughArgs, requireBinary)
 }
 
-func routeFormatProcessResult(pr: ProcessResult) -> List<str> {
+func routeFormatProcessResult(pr: ProcessResult) -> (int, str) {
     combined = pr.stdout()
     if pr.stderr() != "" {
         if combined != "" && !combined.endsWith("\n") { combined = combined + "\n" }
         combined += pr.stderr()
     }
-    return [str(pr.code()), combined.trimEnd()]
+    return (pr.code(), combined.trimEnd())
 }
 
-func routeRunShellCapture(cmdLine: str) -> List<str> {
+func routeRunArgvCapture(argv: List<str>, fallbackCmdLine: str) -> (int, str) {
+    if len(argv) == 0 {
+        return routeRunShellCapture(fallbackCmdLine)
+    }
+    if isWindows() {
+        low = argv[0].toLower()
+        resolved = os.lookPath(argv[0]).toLower()
+        if low.endsWith(".cmd") || low.endsWith(".bat") || resolved.endsWith(".cmd") || resolved.endsWith(".bat") {
+            return routeRunShellCapture(fallbackCmdLine)
+        }
+    }
+    return routeFormatProcessResult(process.run(argv))
+}
+
+func routeRunShellCapture(cmdLine: str) -> (int, str) {
     if isWindows() {
         bat = path.join(file.tempDir(), "upped_route_" + str(os.pid()) + "_" + str(time.nowMs()) + ".cmd")
         file.writeAll(bat, "@echo off\r\ncall " + cmdLine + "\r\n")
-        pr = process.run(["cmd.exe", "/d", "/c", bat])
-        _ = file.remove(bat)
-        return routeFormatProcessResult(pr)
+        try {
+            pr = process.run(["cmd.exe", "/d", "/c", bat])
+            return routeFormatProcessResult(pr)
+        } finally {
+            _ = file.remove(bat)
+        }
     }
     return routeFormatProcessResult(process.run(["sh", "-c", cmdLine]))
 }
@@ -426,9 +465,7 @@ func routeExecuteTagged(prompt: str, forceAgent: str, modelOv: str, modeOv: str,
     lastRc = 1
     for i in range(len(cands)) {
         c = cands[i]
-        resPair = routeRunShellCapture(c.commandLine)
-        rc = resPair[0].toInt()
-        outText = resPair[1]
+        rc, outText = routeRunArgvCapture(c.argv, c.commandLine)
         if rc == 0 {
             routeCbRecordSuccess(c.agent)
             inTok = estimateTokens(cleanPrompt) + 120

@@ -131,18 +131,13 @@ class X509ParsedCrl {
 }
 
 func b64DecodeBytes(raw: str) -> List<int> {
-    out = List<int>()
     clean = raw.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "")
-    if clean == "" { return out }
+    if clean == "" { return List<int>() }
     try {
-        dec = encoding.base64DecodeBytes(clean)
-        for i in range(dec.len()) {
-            out.push(dec.get(i))
-        }
+        return encoding.base64DecodeBytes(clean).toList()
     } catch {
-        out.clear()
+        return List<int>()
     }
-    return out
 }
 
 func pemDecodeFirst(pemText: str, label: str) -> List<int> {
