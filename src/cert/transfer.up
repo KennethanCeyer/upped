@@ -335,7 +335,7 @@ class CertShareSession {
         for i in range(len(this.hub.hostInbox)) {
             m = this.hub.hostInbox[i]
             if m.kind != "msg" || !m.body.startsWith(pref) { continue }
-            doc = json.parse(m.body.readN(len(pref), len(m.body) - len(pref)).toStr())
+            doc = json.parse(m.body.stripPrefix(pref))
             if !doc.isValid() || doc.kind() != "object" { continue }
             op = doc.get("op").asStr()
             if op == "req" {
@@ -397,7 +397,7 @@ func certReceiveFromHost(codeStr: str, peerName: str, passphrase: str, outDir: s
         for i in range(len(cli.inbox)) {
             m = cli.inbox[i]
             if m.kind != "msg" || !m.body.startsWith(pref) { continue }
-            doc = json.parse(m.body.readN(len(pref), len(m.body) - len(pref)).toStr())
+            doc = json.parse(m.body.stripPrefix(pref))
             if !doc.isValid() || doc.kind() != "object" { continue }
             op = doc.get("op").asStr()
             if op == "bundle" {

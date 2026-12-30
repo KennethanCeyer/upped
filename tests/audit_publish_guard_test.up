@@ -147,7 +147,7 @@ test "scanner redacts raw MCP headers and imports serverUrl safely" {
 test "MCP upped_sync enforces 2-stage audit and llmReviewed gate before public publish" {
     iso = makeAuditSandbox("mcp_gate")
     bare = path.join(iso, "pub_remote.git")
-    process.exec("git init -q --bare " + shellQuote(bare))
+    _ = process.run(["git", "init", "-q", "--bare", bare])
     ghName = "mock_gh.sh"
     if isWindows() { ghName = "mock_gh.cmd" }
     ghMock = path.join(iso, ghName)

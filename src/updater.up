@@ -151,14 +151,14 @@ func uppedUpdSafeArchiveEntry(rawEntry: str) -> str {
 func uppedUpdExtractArchive(archivePath: str, destDir: str) -> bool {
     _ = file.mkdirAll(destDir)
     raw = file.readBytes(archivePath)
-    if raw.len() == 0 { return false }
+    if raw.isEmpty() { return false }
     isZip = archivePath.toLower().endsWith(".zip")
     data = raw
     entries = List<str>()
     try {
         if !isZip {
             data = compress.gzipDecompressBounded(raw, UPPED_MAX_ARCHIVE_BYTES)
-            if data.len() == 0 { return false }
+            if data.isEmpty() { return false }
             entries = compress.tarList(data)
         } else {
             entries = compress.zipList(data)
